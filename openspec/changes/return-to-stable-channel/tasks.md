@@ -12,7 +12,7 @@
 ## 3. Integration and publication
 
 - [x] 3.1 Run installer core tests, UI typecheck/tests/build, relevant version/identifier checks and strict OpenSpec validation; update release notes and verify the built Updates screen against fake Moonraker.
-- [ ] 3.2 Review the final scoped diff, publish the branch and open a separate PR targeting dev; verify its exact head and description.
+- [x] 3.2 Review the final scoped diff, publish the branch and open a separate PR targeting dev; verify its exact head and description.
 
 ## Workflow follow-up
 
