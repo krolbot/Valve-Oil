@@ -809,7 +809,7 @@ setInterval(() => {
 // Pick a starting state with --updates, or switch at runtime with `VO_UPDATES NAME=<scenario>`. Update now runs a
 // simulated update; with QIDI or board firmware waiting it takes Moonraker and this API away for a while, as the real
 // one restarts them.
-const UPDATE_SCENARIOS = ['none', 'release-off', 'firmware-printing', 'boards', 'running', 'failed', 'interrupted', 'refused', 'firmware-failed', 'firmware-rescue', 'closed-loop', 'thr-waiting', 'reinstall', 'dev', 'absent', 'uninstall-fails']
+const UPDATE_SCENARIOS = ['none', 'release-off', 'firmware-printing', 'boards', 'running', 'failed', 'interrupted', 'refused', 'firmware-failed', 'firmware-rescue', 'closed-loop', 'thr-waiting', 'reinstall', 'dev', 'dev-current', 'stable-return', 'absent', 'uninstall-fails']
 const ISSUE_URL =
   'https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml&title=Box+1+bootloader+not+supported&printer=QIDI+Max+4&firmware=01.01.07.01&board=box1'
 // vo_status.py support_issue_url: the bug report form with what the printer knows filled in.
@@ -947,6 +947,11 @@ function applyUpdates(name) {
   } else if (name === 'reinstall') {
     // QIDI's firmware package emptied the config folder: the installed release has to be installed again.
     vo.pending = [{ kind: 'release', version: vo.release, current: vo.release, board: null, reinstall: true }]
+  }
+  if (name === 'dev-current' || name === 'stable-return') {
+    Object.assign(vo, { channel: 'dev', commit: 'a8dda52', auto: false, availableBuild: 'b'.repeat(64),
+      experimental: name === 'dev-current', checkedExperimental: name === 'dev-current' })
+    if (name === 'stable-return') vo.pending = [{ ...release, version: '26.11.10.1', source_change: true }]
   }
   if (name === 'dev') {
     // A dev build's check fails until a release publishes the archive it looks for; the UIs leave that out.

@@ -1520,10 +1520,8 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual((result.action, result.checksum), ("checked", "2" * 64))
         self.assertEqual(sum(url.endswith(".sha256") for url in state["opened"]), 1)
 
-    def test_manual_dev_install_records_provenance_and_waits_for_stable_at_least_as_new(self):
-        # Turning experimental updates off never installs an older stable release: the dev build stays until a stable
-        # release at least as new is out. A manual install leaves no checksum, so the next check mustn't take the same
-        # release for a new one either.
+    def test_manual_dev_install_records_provenance_and_offers_latest_stable(self):
+        # Manual dev installs also return to stable; a missing checksum must not hide their channel provenance.
         printer_root, paths, _ = self._fixture("01.01.07.01", source_variant="sync-reset")
         bundle = temp_path("manual-dev-bundle-")
         shutil.copytree(REPO_ROOT / "installer", bundle / "installer")
@@ -1540,13 +1538,17 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertIsNone(recorded["installed_checksum"])
         self.assertFalse(auto_update.experimental_updates(paths))
 
-        def release_waiting(latest):
-            result = run_auto_update_check(paths=paths, reporter=PlainReporter(io.StringIO()), enrolled=False,
-                                          latest=latest, urlopen=self._fixture_urlopen(printer_root))
+        def release_waiting(latest, *, reconcile=False):
+            with mock.patch.object(auto_update, "_installation_requires_reconciliation", return_value=reconcile):
+                result = run_auto_update_check(paths=paths, reporter=PlainReporter(io.StringIO()), enrolled=False,
+                                              latest=latest, urlopen=self._fixture_urlopen(printer_root))
             self.assertEqual(result.action, "checked")
             return [item for item in valve_oil_status.load_status(paths).pending if item.kind == valve_oil_status.RELEASE]
 
-        self.assertEqual(release_waiting(("f" * 64, "1.0.0")), [])
+        waiting = release_waiting(("f" * 64, "1.0.0"))
+        self.assertEqual([(item.version, item.source_change, item.reinstall) for item in waiting], [("1.0.0", True, False)])
+        waiting = release_waiting(("f" * 64, "1.0.0"), reconcile=True)
+        self.assertEqual([(item.version, item.reinstall) for item in waiting], [("1.0.0", False)])
         waiting = release_waiting(("e" * 64, version))
         self.assertEqual([(item.version, item.source_change) for item in waiting], [(version, True)])
         # A failed same-version candidate cannot replace the last successful build's provenance.
@@ -1614,12 +1616,70 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertFalse(any(url.endswith(".tar.gz") for url in opened))
         self.assertTrue(any(url == auto_update.DEFAULT_DEV_CHECKSUM_URL for url in opened))
 
-    def test_experimental_feed_uses_checksums_and_leaving_it_waits_for_stable_at_least_as_new(self):
-        """The mutable prerelease's checksum, not package.version, drives the dev feed; turning it off installs no
-        older stable release."""
+    def test_compatible_older_package_accepts_newer_state_without_losing_preimages(self):
+        printer_root, paths, _ = self._fixture("01.01.07.01", source_variant="sync-reset")
+        self._run_install(paths)
+        state_file = printer_root / "config/vo_state.yaml"
+        before = load_installed_state(state_file)
+        config = paths.config_root / "printer.cfg"
+        config.write_text(config.read_text() + "\n# Operator calibration notes\n")
+        older = dataclasses.replace(self.manifest, package=dataclasses.replace(self.manifest.package, version="1.0.0"))
+        run_install(paths, older, PlainReporter(io.StringIO()), urlopen=self._fixture_urlopen(printer_root))
+        after = load_installed_state(state_file)
+        self.assertEqual(after.package_version, "1.0.0")
+        self.assertEqual([(p.original_sha256, p.original_bytes) for p in after.source_patches],
+                         [(p.original_sha256, p.original_bytes) for p in before.source_patches])
+        self.assertIn("# Operator calibration notes", config.read_text())
+
+    def test_older_archive_admission_and_failed_stable_return_restore_the_bundle(self):
+        # Exercise the shared download/swap boundary, not a second installer for channel returns.
+        cases = (("dev", False, False, False), ("release", False, False, False),
+                 (None, False, False, False), ("dev", True, False, False),
+                 ("dev", False, True, False), ("dev", False, False, True))
+        for installed_channel, experimental, fail_child, change_channel in cases:
+            with self.subTest(channel=installed_channel, experimental=experimental,
+                              fail_child=fail_child, change_channel=change_channel):
+                printer_root, paths, _ = self._fixture("01.01.07.01", source_variant="sync-reset")
+                self._run_install(paths)
+                bundle = self._installed_bundle(printer_root, "stable-return-")
+                paths = dataclasses.replace(paths, bundle_root=bundle)
+                auto_update.record_installed_build(paths, "a" * 64, installed_channel)
+                auto_update.set_experimental_updates(paths, experimental)
+                channel = auto_update.selected_update_channel(paths)
+                archive = _release_archive(metadata=f'package_version: "1.0.0"\nchannel: {channel.value}\n'.encode())
+                checksum = hashlib.sha256(archive).hexdigest()
+                before = (printer_root / "config/vo_state.yaml").read_bytes()
+                called = []
+
+                def download(*args, **kwargs):
+                    if change_channel:
+                        auto_update.set_experimental_updates(paths, True)
+                    return _BytesResponse(archive)
+
+                def child(args, **kwargs):
+                    called.append(args)
+                    return subprocess.CompletedProcess(args, 1) if fail_child else subprocess.run(args, **kwargs)
+
+                allowed = installed_channel == "dev" and not experimental and not change_channel
+                succeeds = allowed and not fail_child
+                with contextlib.nullcontext() if succeeds else self.assertRaises(auto_update.AutoUpdateError):
+                    auto_update.run_latest_installer(
+                        paths=paths, archive_url=auto_update.release_archive_url({}, channel), channel=channel,
+                        expected_checksum=checksum, urlopen=download, run=child, environ={})
+                if succeeds:
+                    self.assertIn('package_version: "1.0.0"', (bundle / "RELEASE_METADATA.yaml").read_text())
+                else:
+                    self.assertEqual((bundle / "install.sh").read_text(), "#!/bin/sh\n")
+                    self.assertTrue((bundle / "installer").is_symlink())
+                self.assertEqual(bool(called), allowed)
+                self.assertEqual((printer_root / "config/vo_state.yaml").read_bytes(), before)
+                self.assertEqual(list(staging_root(paths).iterdir()), [])
+
+    def test_experimental_feed_uses_checksums_and_returns_to_older_stable(self):
+        """Changing channels preserves enrollment and installed provenance until the selected build succeeds."""
         from installer.runtime import update_check
 
-        printer_root, paths, urlopen, forbidden, _ = self._waiting_printer()
+        printer_root, paths, urlopen, forbidden, printer_state = self._waiting_printer()
         paths.restart_marker_path.unlink()
         state = state_path(paths)
         installed = "99.1.1"
@@ -1668,24 +1728,39 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
 
         auto_update.set_experimental_updates(paths, False)
         with patched(install):
-            # An older stable release isn't waiting and isn't installed.
+            # Without enrollment the older stable release waits for an explicit install.
             run_auto_update_check(**{**common, "enrolled": False}, latest=("4" * 64, "1.0.0"))
-        self.assertFalse(any(item.kind == valve_oil_status.RELEASE for item in valve_oil_status.load_status(paths).pending))
+        waiting = [item for item in valve_oil_status.load_status(paths).pending if item.kind == valve_oil_status.RELEASE]
+        self.assertEqual([(item.version, item.source_change) for item in waiting], [("1.0.0", True)])
         self.assertEqual(len(installs), 2)
+        for printing in ("printing", "paused"):
+            with self.subTest(printing=printing), patched(install):
+                printer_state["print"] = printing
+                result = run_auto_update_check(**common, latest=("4" * 64, "1.0.0"))
+                self.assertEqual(result.action, "skipped-active-print")
+                self.assertEqual(len(installs), 2)
+        printer_state["print"] = "standby"
+        hour = datetime.now(ZoneInfo("UTC")).hour
+        update_window.set_window(paths, update_window.Window((hour + 1) % 24, hour))
+        with patched(install):
+            result = run_auto_update_check(**common, latest=("4" * 64, "1.0.0"))
+        self.assertEqual(result.action, "skipped-outside-window")
+        self.assertEqual(len(installs), 2)
+        update_window.set_window(paths, None)
 
         before_failure = state.read_bytes()
         with patched(AutoUpdateError("download failed")):
             with self.assertRaises(AutoUpdateError):
-                run_auto_update_check(**common, latest=("5" * 64, installed))
+                run_auto_update_check(**common, latest=("5" * 64, "1.0.0"))
         # A failed stable install never rewrites either the choice or the installed build's state.
         failed = json.loads(state.read_text())
         self.assertEqual(failed["installed_checksum"], json.loads(before_failure)["installed_checksum"])
         self.assertEqual(failed["installed_channel"], "dev")
         self.assertFalse(auto_update.experimental_updates(paths))
 
-        # The stable release of the installed dev build's version is the next one at least as new.
+        # An enrolled check returns to the older stable release through the ordinary installer.
         with patched(install):
-            result = run_auto_update_check(**common, latest=("5" * 64, installed))
+            result = run_auto_update_check(**common, latest=("5" * 64, "1.0.0"))
         self.assertEqual(result.action, "updated")
         self.assertEqual(installs[-1], (auto_update.DEFAULT_ARCHIVE_URL, "5" * 64))
         self.assertEqual(json.loads(state.read_text()), {"keep": "me",

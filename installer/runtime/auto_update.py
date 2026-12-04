@@ -425,6 +425,7 @@ def run_auto_update_check(
             run_latest_installer(
                 paths=paths,
                 archive_url=release_archive_url(env, channel),
+                channel=channel,
                 expected_checksum=checksum,
                 urlopen=urlopen,
                 run=run,
@@ -471,7 +472,7 @@ def _release_changed(state: dict[str, object], *, channel: UpdateChannel, checks
                      installed_version: str | None, installed_channel: str | None) -> bool:
     """Whether the selected feed's archive is another build than the installed one.
 
-    Switching feeds counts as a change; update_check.discover still leaves out a release older than the installed one.
+    Switching feeds counts as a change; discovery admits an older version only for a dev-to-stable return.
     Without a recorded checksum for the installed build (a manual install, or one an earlier updater recorded over),
     a stable release is compared by version, and a dev build by whether the feed changed since the last check."""
     if installed_channel is not None and installed_channel != channel.value:
@@ -606,11 +607,13 @@ def newer_release(latest: str | None, installed: str | None) -> bool:
 
 
 def older_release(latest: str | None, installed: str | None) -> bool:
-    """Whether the latest release is known to be older than the installed one: a release withdrawn after printers
-    updated to it, a build newer than any release, or a stable release after leaving dev builds. It isn't installed;
-    run_latest_installer refuses it before it replaces the installed bundle."""
+    """Whether the candidate version is known to be lower than the installed version."""
     latest_key, installed_key = version_key(latest), version_key(installed)
     return latest_key is not None and installed_key is not None and latest_key < installed_key
+
+
+def returning_to_stable(paths: RuntimePaths, channel: UpdateChannel) -> bool:
+    return channel == UpdateChannel.STABLE and installed_release_channel(paths) == UpdateChannel.EXPERIMENTAL.value
 
 
 # ---- installing a release ---------------------------------------------------------------------------------------------
@@ -624,6 +627,7 @@ def run_latest_installer(
     *,
     paths: RuntimePaths,
     archive_url: str,
+    channel: UpdateChannel,
     expected_checksum: str,
     urlopen: UrlOpenFn,
     run: RunFn,
@@ -652,8 +656,10 @@ def run_latest_installer(
         if not (staged_bundle / "install.sh").is_file():
             raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
         staged_version = _bundle_version(staged_bundle)
-        if older_release(staged_version, installed_version):
-            # Its installer would refuse the newer installed state; refuse it here, before the bundle is replaced.
+        if channel != selected_update_channel(paths):
+            raise AutoUpdateError("The update source changed during the download; try again.")
+        if older_release(staged_version, installed_version) and not returning_to_stable(paths, channel):
+            # Only leaving an identified dev build authorizes an older stable release.
             _record_refused_build(paths, expected_checksum, staged_version)
             raise OlderReleaseError(messages.AUTO_UPDATE_OLDER_RELEASE.format(version=staged_version,
                                                                               installed=installed_version))

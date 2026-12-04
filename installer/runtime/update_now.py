@@ -79,7 +79,7 @@ def run_update_now(*, paths: RuntimePaths, reporter, environ: dict[str, str], ur
             reporter.line("Installing the latest Valve Oil release...")
             run_latest_installer(
                 paths=paths, archive_url=release_archive_url(environ, channel), expected_checksum=checksum, urlopen=urlopen, run=run,
-                environ={**environ, KIND_ENV: "update_now"},
+                environ={**environ, KIND_ENV: "update_now"}, channel=channel,
             )
             write_state(paths, checksum, channel=channel)
             record_installed_build(paths, checksum, channel)

@@ -245,9 +245,9 @@ A board the update check tried and couldn't bring to Valve Oil's firmware isn't 
 
 On Valve Oil UI's **Updates** screen, **Receive experimental updates** switches the update check and **Update now** from releases to the development builds published from the `dev` branch. It's off by default, saved on the printer, and separate from **Automatic updates**, which still decides whether the check installs anything. A development build often keeps the version of the release before it, so the check finds a new one by its archive's checksum. The screen shows the installed build and the one available.
 
-Turning it on doesn't install anything by itself. **Update now** installs the latest development build at once, and with automatic updates on the check installs it in the update window. Turning it off installs nothing older. The development build stays until a stable release at least as new is out, and that release then installs as any release does. Until then the screen says the development build stays installed.
+Changing the channel does not install anything by itself. Turning experimental updates off selects the latest stable release, even when its version is lower than the installed development build. **Update now** installs from the selected channel while the printer is idle. With automatic updates on, the check installs it while idle and within the update window; with them off, it waits for **Update now**.
 
-An update never installs a Valve Oil older than the one installed. It reads the downloaded installer's version before it puts it in `~/valve-oil`, refuses an older one, and doesn't download that build again. An installer that fails before it changes anything puts the previous one back in `~/valve-oil`. Uninstall turns experimental updates off.
+Returning an identified development build to stable is the only channel transition that permits an older Valve Oil version. Other older builds are refused before replacing `~/valve-oil`, and the same refused archive is not downloaded repeatedly. Archive verification and the target installer's compatibility checks still apply. If the channel changes during download, the candidate is not installed. An installer that fails before it changes installed state puts the previous bundle back in `~/valve-oil`. Uninstall turns experimental updates off.
 
 #### Update window
 

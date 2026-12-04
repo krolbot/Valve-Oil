@@ -18,7 +18,7 @@ import urllib.request
 from dataclasses import dataclass, field, replace
 
 from . import board_firmware, firmware_update, qidi_package, valve_oil_status
-from .auto_update import installed_release, newer_release, older_release
+from .auto_update import installed_release, newer_release, older_release, returning_to_stable, selected_update_channel
 from .board_firmware import (
     CURRENT,
     HELD,
@@ -106,15 +106,14 @@ def discover(paths, *, enrolled: bool, latest_version: str | None, reconciliatio
     installed_version = installed_release(paths, manifest)
     bundle = manifest.package.version
     newer = newer_release(latest_version, installed_version or bundle)
-    # A latest release older than the installed one is never installed, as a new release, to reconcile, or after
-    # leaving dev builds: turning experimental updates off waits for a stable release at least as new.
-    older = older_release(latest_version, installed_version or bundle)
+    stable_return = returning_to_stable(paths, selected_update_channel(paths))
+    older = older_release(latest_version, installed_version or bundle) and not stable_return
     release_changed = release_changed and not older
     reconciliation_required = reconciliation_required and not older
     if newer:
         item = PendingItem(kind=valve_oil_status.RELEASE, version=latest_version, current=installed_version,
                            source_change=source_change)
-    elif reconciliation_required:
+    elif reconciliation_required and not stable_return:
         # Valve Oil is no longer installed as this release installs it, such as after QIDI's package cleaned the config:
         # this release is installed again. Marked, so readers don't take it for a release the printer already runs.
         item = PendingItem(kind=valve_oil_status.RELEASE, version=bundle, current=installed_version, reinstall=True)

@@ -258,9 +258,7 @@ class StatusServiceTests(unittest.TestCase):
             settings.unlink(missing_ok=True)
 
     def test_source_switch_does_not_offer_a_release_from_the_previous_feed(self) -> None:
-        # A dev build with experimental updates off waits for the stable release of its own version; that release is
-        # listed although its version is the installed one, and goes once a stable build is installed. Switching feeds
-        # drops what the last check found on the other feed until a check reads the selected one.
+        # An older stable return stays visible despite its lower version. Switching feeds drops stale candidates.
         state = self.server.AUTO_UPDATE_STATE_FILE
         state.parent.mkdir(exist_ok=True)
         recorded = {"available_channel": "release", "available_checksum": "a" * 64,
@@ -269,12 +267,12 @@ class StatusServiceTests(unittest.TestCase):
         try:
             status_file.record_check(self.paths, enrolled=False, printer=status_file.PrinterInfo(),
                                      installed_release="26.11.11.3", pending=(status_file.PendingItem(
-                                         kind=status_file.RELEASE, version="26.11.11.3", current="26.11.11.3",
+                                         kind=status_file.RELEASE, version="26.11.10.1", current="26.11.11.3",
                                          source_change=True),))
             self.server.set_experimental_updates(False)
             body = self.request("/api/status", method="GET")[1]
             self.assertEqual([(item["version"], item["source_change"]) for item in body["pending"]],
-                             [("26.11.11.3", True)])
+                             [("26.11.10.1", True)])
             self.assertTrue(body["auto_update"]["source_checked"])
             code, body = self.request("/api/auto-update", headers=self.GOOD, body=b'{"experimental": true}')
             self.assertEqual(code, 200)
@@ -876,6 +874,7 @@ class UpdateNowRunTests(unittest.TestCase):
             with self.assertRaises(auto_update.AutoUpdateError):
                 auto_update.run_latest_installer(
                     paths=paths, archive_url="https://example.invalid/bundle.tar.gz", expected_checksum="a" * 64,
+                    channel=auto_update.UpdateChannel.STABLE,
                     urlopen=mock.Mock(), run=lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1), environ={},
                 )
         self.assertEqual((paths.bundle_root / "identity").read_text(encoding="utf-8"), "previous")
@@ -891,7 +890,7 @@ class UpdateNowRunTests(unittest.TestCase):
         installs = []
 
         def install(**kwargs):
-            installs.append(kwargs["archive_url"])
+            installs.append((kwargs["archive_url"], kwargs["channel"]))
 
         seams = [
             mock.patch.object(update_now.firmware_update, "load_record", return_value=None),
@@ -905,7 +904,7 @@ class UpdateNowRunTests(unittest.TestCase):
             for seam in seams:
                 stack.enter_context(seam)
             self.assertTrue(update_now.run_update_now(paths=paths, reporter=create_reporter(io.StringIO(), prefer_plain=True), environ={}))
-        self.assertEqual(installs, [auto_update.DEFAULT_DEV_ARCHIVE_URL])
+        self.assertEqual(installs, [(auto_update.DEFAULT_DEV_ARCHIVE_URL, auto_update.UpdateChannel.EXPERIMENTAL)])
         self.assertEqual(json.loads(auto_update.state_path(paths).read_text())["latest_channel"], "dev")
 
         auto_update.set_experimental_updates(paths, False)
@@ -913,7 +912,8 @@ class UpdateNowRunTests(unittest.TestCase):
             for seam in seams:
                 stack.enter_context(seam)
             self.assertTrue(update_now.run_update_now(paths=paths, reporter=create_reporter(io.StringIO(), prefer_plain=True), environ={}))
-        self.assertEqual(installs, [auto_update.DEFAULT_DEV_ARCHIVE_URL, auto_update.DEFAULT_ARCHIVE_URL])
+        self.assertEqual(installs, [(auto_update.DEFAULT_DEV_ARCHIVE_URL, auto_update.UpdateChannel.EXPERIMENTAL),
+                                    (auto_update.DEFAULT_ARCHIVE_URL, auto_update.UpdateChannel.STABLE)])
 
     def test_pending_firmware_cannot_replace_a_run_started_after_attach(self):
         from installer.runtime import update_now

@@ -353,10 +353,8 @@ export interface VoUpdateView {
 }
 
 export interface VoStatusView {
-  /** Experimental updates were just turned on and no check has read the dev feed yet; Update now installs its latest build. */
+  /** The selected channel differs from the installed build and its feed has not been checked yet. */
   sourceChanged: boolean;
-  /** A dev build with experimental updates off: it stays until a stable release at least as new is out. */
-  leavingDev: boolean;
   release: string | null;
   /** A dev build's short commit, or '' for a dev build that doesn't say; null for a release. */
   devBuild: string | null;
@@ -926,10 +924,11 @@ const updateView = (status: VoStatus): VoUpdateView | null => {
   return null
 }
 
-// Only turning experimental updates on offers anything before the next check: turning them off installs nothing older,
-// and what the check then finds on either feed comes in pending.
+// Before the next check, Update now can already install from the selected channel.
 const updateSourceChanged = (status: VoStatus): boolean =>
-  status.auto_update.experimental === true && status.release.channel !== 'dev' && status.auto_update.source_checked === false
+  status.auto_update.source_checked !== true && (status.auto_update.experimental === true
+    ? status.release.channel !== 'dev'
+    : status.auto_update.experimental === false && status.release.channel === 'dev')
 
 /** What Update now would do, and whether it can start; the printer's own answer, or for an older service, busy and printing. */
 const updateNowView = (status: VoStatus, update: VoUpdateView | null): VoUpdateNowView => {
@@ -1065,7 +1064,6 @@ export const voStatusView = (status: VoStatus, now: number = Date.now()): VoStat
 
   return {
     sourceChanged: updateSourceChanged(status),
-    leavingDev: status.auto_update.experimental === false && dev && !waiting.some(item => item.kind === 'release'),
     release: status.release.installed,
     devBuild: dev ? status.release.commit ?? '' : null,
     printerName: status.printer.name,

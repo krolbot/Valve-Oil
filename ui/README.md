@@ -47,6 +47,8 @@ It also stands in for Valve Oil's status service at `/vo-status/api`, which feed
 | `thr-waiting` | QIDI firmware waiting, with the THR and mainboard updated after it in the same update |
 | `reinstall` | Valve Oil's installed files are missing or changed, so the installed release waits to be installed again |
 | `dev` | A dev prerelease whose update check failed, which the screen leaves out |
+| `dev-current` | An installed dev build with experimental updates on and automatic updates off; turn experimental updates off to test the channel transition before the next check |
+| `stable-return` | An installed dev build with an older stable release waiting, automatic updates off |
 | `absent` | No status service (404), as on a printer without it |
 | `uninstall-fails` | The next **Uninstall** stops partway with its output. Any other scenario's uninstall runs for about 15 seconds, with the service gone for 6 of them, then answers the status service and `version.json` with Fluidd's page, as nginx does once Valve Oil UI is removed |
 

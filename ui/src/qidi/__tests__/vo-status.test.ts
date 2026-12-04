@@ -301,12 +301,14 @@ describe('voIssueUrlValid', () => {
 })
 
 describe('voStatusView', () => {
-  it('offers Update now right after experimental updates are turned on, before a check reads the dev feed', () => {
-    const status = parseVoStatus({ ...base, release: { ...base.release, channel: 'release' },
-      auto_update: { ...base.auto_update, experimental: true, installed_build: 'a'.repeat(64), available_build: null, source_checked: false } })!
+  it.each([['release', true], ['dev', false]] as const)('offers Update now when %s changes channel before the next check', (channel, experimental) => {
+    const status = parseVoStatus({ ...base, release: { ...base.release, channel },
+      auto_update: { ...base.auto_update, experimental, installed_build: 'a'.repeat(64), available_build: null, source_checked: false } })!
     expect(voStatusView(status).sourceChanged).toBe(true)
     expect(voStatusView(status).updateNow).toMatchObject({ offered: true, action: 'install', allowed: true })
-    // Once a check has read the dev feed, what it found waiting decides, as a dev build older than the installed release isn't.
+    status.auto_update.source_checked = null
+    expect(voStatusView(status).sourceChanged).toBe(true)
+    // Once the selected feed has been checked, its pending items decide.
     status.auto_update.source_checked = true
     expect(voStatusView(status).sourceChanged).toBe(false)
     expect(voStatusView(status).updateNow.offered).toBe(false)
@@ -314,8 +316,7 @@ describe('voStatusView', () => {
 
   it.each([
     ['a fresh install before its first check', { experimental: false, source_checked: null }, 'release'],
-    ['a stable install with no build recorded yet', { experimental: false, source_checked: true, available_build: null }, 'release'],
-    ['a dev build just after experimental updates were turned off', { experimental: false, source_checked: false }, 'dev']
+    ['a stable install with no build recorded yet', { experimental: false, source_checked: true, available_build: null }, 'release']
   ])('offers nothing for %s', (_, autoUpdate, channel) => {
     const status = parseVoStatus({ ...base, release: { ...base.release, channel },
       auto_update: { ...base.auto_update, installed_build: 'a'.repeat(64), ...autoUpdate } })!
@@ -323,14 +324,21 @@ describe('voStatusView', () => {
     expect(voStatusView(status).updateNow.offered).toBe(false)
   })
 
-  it('says a dev build with experimental updates off stays until a stable release at least as new', () => {
+  it('offers an older stable release without claiming the installed dev build has changed', () => {
     const status = parseVoStatus({ ...base, release: { ...base.release, channel: 'dev' },
       auto_update: { ...base.auto_update, experimental: false, source_checked: true } })!
-    expect(voStatusView(status).leavingDev).toBe(true)
-    status.pending = [{ kind: 'release', version: '26.11.30.1', current: '26.11.30.1', board: null, reinstall: false,
+    status.pending = [{ kind: 'release', version: '26.11.01.1', current: '26.11.30.1', board: null, reinstall: false,
       source_change: true, blocked_by: [] }]
-    expect(voStatusView(status).leavingDev).toBe(false)
+    expect(voStatusView(status).devBuild).not.toBeNull()
+    expect(voStatusView(status).waiting[0].version).toBe('26.11.01.1')
     expect(voStatusView(status).updateNow.offered).toBe(true)
+  })
+
+  it('keeps a channel-return action disabled while printing or paused', () => {
+    const status = parseVoStatus({ ...base, release: { ...base.release, channel: 'dev' },
+      auto_update: { ...base.auto_update, experimental: false, source_checked: false },
+      printer_busy: true, update_now: { allowed: false, blocked_by: [{ code: 'printing', message: 'Printing or paused' }] } })!
+    expect(voStatusView(status).updateNow).toMatchObject({ offered: true, allowed: false, action: 'install' })
   })
 
   it('shows experimental feed failures when the printer supports feed selection', () => {

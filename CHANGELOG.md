@@ -1,6 +1,7 @@
 # Changelog
 
 ## 26.12.03.2
+- Turning experimental updates off now returns a dev build to the latest stable release, even if its version is lower. The existing update check installs it only with automatic updates enabled and while idle in the update window; otherwise use **Update now**. Other older-version transitions remain blocked.
 - Set up an existing Spoolman server in Valve Oil UI under **Settings → Add-ons** without editing `moonraker.conf`. It accepts HTTP and HTTPS and keeps the spool assignments already saved for your slots. The printer checks the address before saving and restarts Moonraker only while it's idle. If Moonraker doesn't restart, the address you had is put back. See [Spoolman](docs/spoolman.md).
 - Pending configuration changes now track values against confirmed saved state. Repeating or reverting a value no longer leaves a false warning, and a successful background mesh save clears its saved changes. Newer edits remain pending; failed writes, flushes or read-back keep the warning until saving is confirmed. The notice now says what isn't saved to printer.cfg yet, or that the last save couldn't be confirmed.
 - Calibration no longer claims the printer is ready merely because its axes are homed. Russian labels clarify bed-soak completion and mesh lines. The unsaved-changes notice gives its heading a full-width row above the description and save button; saving remains disabled during a print or pause.
