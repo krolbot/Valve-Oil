@@ -67,7 +67,7 @@
 .th-head .sum { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; color: var(--ink-3); }
 .th-body { padding: 0 0 14px; }
 
-.th-move { display: grid; grid-template-columns: 74px minmax(0, 1fr) 64px; align-items: center; gap: 10px; }
+.th-move { display: grid; grid-template-columns: minmax(74px, min-content) minmax(0, 1fr) 64px; align-items: center; gap: 10px; }
 .th-move .jw { max-width: 280px; justify-self: center; }
 .zrock { display: flex; flex-direction: column; gap: 2px; align-self: stretch; justify-content: center; }
 .zrock .cap, .steprock .cap { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-3); text-align: center; padding: 2px 0; }
