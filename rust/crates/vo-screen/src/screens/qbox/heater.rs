@@ -166,7 +166,7 @@ fn off(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Climat
                 format!("QIDI's filament settings give {types} a Box heating limit of 0 °C, so Heat stays off while it's in {where_}.")
             }
             crate::data::i18n::Language::Russian => {
-                format!("В настройках QIDI для {types} задан предел нагрева QIDI Box 0 °C, поэтому нагрев недоступен, пока этот филамент находится в {where_}.")
+                format!("В настройках QIDI для {types} задан предел нагрева Box 0 °C, поэтому нагрев недоступен, пока этот филамент находится в {where_}.")
             }
         };
         warn(ui, inner.x, y, inner.w, &text, 4);

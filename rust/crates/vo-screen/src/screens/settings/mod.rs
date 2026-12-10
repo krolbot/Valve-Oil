@@ -298,8 +298,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local, title: R
             action: Action::Settings(Act::Pane(*pane)),
             enabled: true,
         })
-        .collect();
-    segments::segments(ui, title.x, title.center_y() - 22.0, 38.0, 8.0, tabs);
+        .collect::<Vec<_>>();
+    // VO UI's 16 px either side, narrowed only when the names don't fit left of the clock, as Russian's don't.
+    let pad = if segments::width(ui, &tabs, 16.0) <= title.w { 16.0 } else { 8.0 };
+    segments::segments(ui, title.x, title.center_y() - 22.0, 38.0, pad, tabs);
     match local.pane {
         Pane::Screen => screen::draw(ui, s, look),
         Pane::Updates => updates::draw(ui, s),
@@ -551,4 +553,4 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
 }
 
 const UNINSTALL_CONFIRM: &str = "Uninstall Valve Oil from this printer? It puts back everything Valve Oil changed in QIDI's files: QIDI's Fluidd, Klipper and Moonraker files, and QIDI's touchscreen app, which offers QIDI's firmware updates again. It removes Valve Oil UI and this screen, and turns automatic updates off. It also puts QIDI's firmware back on the toolhead board (THR), the mainboard, and the USB Boxes that run Valve Oil's. The QIDI firmware version stays as it is. Klipper and Moonraker restart several times while it runs, so the printer can't be used for up to ten minutes. Keep it powered on until it finishes.";
-const UNINSTALL_CONFIRM_RU: &str = "Удалить Valve Oil с этого принтера? Будут восстановлены все изменённые Valve Oil файлы QIDI: Fluidd, файлы Klipper и Moonraker, а также сенсорное приложение QIDI, которое снова предложит обновления прошивки QIDI. Valve Oil UI и этот экран будут удалены, автоматические обновления отключены. На плату печатающей головки (THR), основную плату и USB-боксы с прошивкой Valve Oil вернётся прошивка QIDI. Версия прошивки QIDI не изменится. Во время удаления Klipper и Moonraker несколько раз перезапустятся, поэтому принтер будет недоступен до десяти минут. Не выключайте принтер до завершения.";
+const UNINSTALL_CONFIRM_RU: &str = "Удалить Valve Oil с этого принтера? Будут восстановлены все изменённые Valve Oil файлы QIDI: Fluidd, файлы Klipper и Moonraker, а также сенсорное приложение QIDI, которое снова предложит обновления прошивки QIDI. Valve Oil UI и этот экран будут удалены, автоматические обновления отключены. На плату печатающей головки (THR), основную плату и USB Box с прошивкой Valve Oil вернётся прошивка QIDI. Версия прошивки QIDI не изменится. Во время удаления Klipper и Moonraker несколько раз перезапустятся, поэтому принтер будет недоступен до десяти минут. Не выключайте принтер до завершения.";

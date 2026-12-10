@@ -108,7 +108,7 @@ fn refusal(layout: &str, reason: Option<&str>, language: crate::data::i18n::Lang
     if let Some(brand) = brand {
         return match language {
             crate::data::i18n::Language::English => format!("It holds {brand} data, which the Box already reads. Valve Oil writes only blank tags, QIDI spools’ tags, and tags it wrote before."),
-            crate::data::i18n::Language::Russian => format!("Метка содержит данные {brand}, которые QIDI Box уже читает. Valve Oil записывает только пустые метки, метки катушек QIDI и ранее записанные им метки."),
+            crate::data::i18n::Language::Russian => format!("Метка содержит данные {brand}, которые Box уже читает. Valve Oil записывает только пустые метки, метки катушек QIDI и ранее записанные им метки."),
         };
     }
     match (language, layout, reason) {
@@ -116,7 +116,7 @@ fn refusal(layout: &str, reason: Option<&str>, language: crate::data::i18n::Lang
             "It’s a Bambu Lab tag, which the Box already reads. Bambu tags can’t be rewritten.".into()
         }
         (crate::data::i18n::Language::Russian, "bambu", _) => {
-            "Это метка Bambu Lab, которую QIDI Box уже читает. Метки Bambu нельзя перезаписать.".into()
+            "Это метка Bambu Lab, которую Box уже читает. Метки Bambu нельзя перезаписать.".into()
         }
         (crate::data::i18n::Language::English, "locked", _) => "The tag is locked against writing.".into(),
         (crate::data::i18n::Language::Russian, "locked", _) => "Метка защищена от записи.".into(),
@@ -124,8 +124,7 @@ fn refusal(layout: &str, reason: Option<&str>, language: crate::data::i18n::Lang
             "The Box can’t write this kind of tag. Use a MIFARE Classic 1K or NTAG213, 215, or 216 tag.".into()
         }
         (crate::data::i18n::Language::Russian, "unsupported", _) => {
-            "QIDI Box не может записать метку этого типа. Используйте MIFARE Classic 1K либо NTAG213, 215 или 216."
-                .into()
+            "Box не может записать метку этого типа. Используйте MIFARE Classic 1K либо NTAG213, 215 или 216.".into()
         }
         (crate::data::i18n::Language::English, _, Some(r)) => format!("The tag {r}."),
         (crate::data::i18n::Language::Russian, _, Some(r)) => format!("Метка: {r}."),
@@ -187,10 +186,9 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool) {
                     crate::data::i18n::Language::English => {
                         format!("Whenever this spool is loaded into a Box slot, the slot is set to {}.", run.filament)
                     }
-                    crate::data::i18n::Language::Russian => format!(
-                        "При загрузке этой катушки в ячейку QIDI Box для ячейки будет задано: {}.",
-                        run.filament
-                    ),
+                    crate::data::i18n::Language::Russian => {
+                        format!("При загрузке этой катушки в ячейку Box для ячейки будет задано: {}.", run.filament)
+                    }
                 },
                 body,
                 ink_2,
@@ -228,7 +226,7 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool) {
             format!("Write tag · Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot))
         }
         crate::data::i18n::Language::Russian => {
-            format!("Запись метки · QIDI Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot))
+            format!("Запись метки · Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot))
         }
     };
     widgets::section_label(ui, tx, inner.y + 4.0, &label);

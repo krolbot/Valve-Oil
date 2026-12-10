@@ -48,7 +48,6 @@ pub fn text(language: Language, source: &str) -> &str {
     match source {
         "Home" => "Главная",
         "Files" => "Файлы",
-        "Box" => "Бокс",
         "Control" => "Управление",
         "Settings" => "Настройки",
         "Screen" => "Экран",
@@ -183,7 +182,7 @@ pub fn text(language: Language, source: &str) -> &str {
         "No files here" => "Здесь нет файлов",
         "No prints yet" => "Печатей ещё нет",
         "No networks found" => "Сети не найдены",
-        "No Box" => "Нет бокса",
+        "No Box" => "Нет Box",
         "External spool" => "Внешняя катушка",
         "Use QIDI Box" => "Использовать QIDI Box",
         "Load" => "Загрузить",
@@ -219,7 +218,7 @@ pub fn text(language: Language, source: &str) -> &str {
         "Print from the external spool" => "Печать с внешней катушки",
         "Filament is loaded from the external spool" => "Филамент загружен с внешней катушки",
         "The toolhead has filament and the Box hub is empty. Print every filament from the external spool, or cancel the print." => {
-            "В печатающей головке есть филамент, а разветвитель QIDI Box пуст. Печатайте все материалы с внешней катушки либо отмените печать."
+            "В печатающей головке есть филамент, а разветвитель Box пуст. Печатайте все материалы с внешней катушки либо отмените печать."
         }
         "Stop the printer now?" => "Остановить принтер сейчас?",
         "Cancel this print?" => "Отменить эту печать?",
@@ -254,7 +253,7 @@ pub fn text(language: Language, source: &str) -> &str {
         "The printer won't move or heat until Klipper restarts." => {
             "До перезапуска Klipper принтер не будет двигаться или нагреваться."
         }
-        "Box busy" => "Бокс занят",
+        "Box busy" => "Box занят",
         "RGB effect" => "Эффект RGB",
         "Holding" => "Держит",
         "Steady" => "Стабильно",
@@ -327,7 +326,7 @@ pub fn text(language: Language, source: &str) -> &str {
         "Check again" => "Проверить снова",
         "Switch" => "Переключить",
         "A Box slot loads through the Box hub, so its tube has to reach the toolhead." => {
-            "Филамент из ячейки QIDI Box проходит через разветвитель, поэтому трубка должна доходить до печатающей головки."
+            "Филамент из ячейки Box проходит через разветвитель, поэтому трубка должна доходить до печатающей головки."
         }
         "A motor slipped" => "Двигатель пропустил шаги",
         "A print is running. Start this one after it finishes." => {
@@ -335,7 +334,7 @@ pub fn text(language: Language, source: &str) -> &str {
         }
         "Automatic reload is off" => "Автоматическая перезагрузка выключена",
         "Choose a Box slot or the external spool for every filament." => {
-            "Для каждого филамента выберите ячейку QIDI Box или внешнюю катушку."
+            "Для каждого филамента выберите ячейку Box или внешнюю катушку."
         }
         "Command" => "Команда",
         "Cutting filament" => "Обрезка филамента",
@@ -344,7 +343,7 @@ pub fn text(language: Language, source: &str) -> &str {
         "External · not loaded" => "Внешняя · не загружена",
         "Extrude speed" => "Скорость подачи",
         "Filament is fed from this slot, so the Box can’t turn the spool. Turn it slowly backward by hand for up to a minute." => {
-            "Филамент подаётся из этой ячейки, поэтому QIDI Box не может вращать катушку. Медленно вращайте её назад вручную не более минуты."
+            "Филамент подаётся из этой ячейки, поэтому Box не может вращать катушку. Медленно вращайте её назад вручную не более минуты."
         }
         "Gripping the external spool's filament" => "Захват филамента внешней катушки",
         "If the spool has a tag on the other side, flip it over before writing again." => {
@@ -365,7 +364,7 @@ pub fn text(language: Language, source: &str) -> &str {
         }
         "No files yet. Send one from your slicer." => "Файлов ещё нет. Отправьте файл из слайсера.",
         "No folders yet." => "Папок ещё нет.",
-        "No matching filament is loaded in the Box." => "В QIDI Box не загружен подходящий филамент.",
+        "No matching filament is loaded in the Box." => "В Box не загружен подходящий филамент.",
         "No presets yet. Add them in Valve Oil UI’s Temperatures card." => {
             "Профилей ещё нет. Добавьте их в карточке «Температуры» интерфейса Valve Oil."
         }
@@ -379,7 +378,7 @@ pub fn text(language: Language, source: &str) -> &str {
             "Штатная индикация QIDI: плавно пульсирует в простое и заполняется по мере печати. Другой эффект заменит её, пока вы снова не выберете состояние принтера."
         }
         "Retry runs the step again; Stop ends the Box operation." => {
-            "«Повторить» снова выполняет шаг, «Стоп» завершает операцию QIDI Box."
+            "«Повторить» снова выполняет шаг, «Стоп» завершает операцию Box."
         }
         "Retry runs the step again; Stop ends the operation." => {
             "«Повторить» снова выполняет шаг, «Стоп» завершает операцию."
@@ -389,14 +388,14 @@ pub fn text(language: Language, source: &str) -> &str {
         "Tag not written." => "Метка не записана.",
         "Tag written and checked." => "Метка записана и проверена.",
         "Temp step" => "Шаг температуры",
-        "The Box couldn't reload" => "QIDI Box не смог перезагрузить филамент",
+        "The Box couldn't reload" => "Box не смог перезагрузить филамент",
         "The Box reads a tag only on the side of the spool facing the reader. If the tag is on the other side, turn the spool over and try again." => {
-            "QIDI Box считывает метку только со стороны катушки, обращённой к считывателю. Если метка с другой стороны, переверните катушку и повторите."
+            "Box считывает метку только со стороны катушки, обращённой к считывателю. Если метка с другой стороны, переверните катушку и повторите."
         }
         "The Box turns the spool backward until its tag comes past the reader, about one turn at most." => {
-            "QIDI Box вращает катушку назад, пока метка не пройдёт мимо считывателя — не более одного оборота."
+            "Box вращает катушку назад, пока метка не пройдёт мимо считывателя — не более одного оборота."
         }
-        "The QIDI Box is off. Turn it on from the Box tab." => "QIDI Box выключен. Включите его на вкладке QIDI Box.",
+        "The QIDI Box is off. Turn it on from the Box tab." => "QIDI Box выключен. Включите его на вкладке Box.",
         "The QIDI Box stopped" => "QIDI Box остановился",
         "The external spool ran out" => "Филамент на внешней катушке закончился",
         "The filament list qidi_filament_config/filament-0.4.json lists no filaments. Check it is valid JSON, then restart the printer." => {
@@ -418,7 +417,7 @@ pub fn text(language: Language, source: &str) -> &str {
         "Working…" => "Выполняется…",
         "Z step" => "Шаг Z",
         "humidity" => "влажность",
-        "in the Box" => "в QIDI Box",
+        "in the Box" => "в Box",
         "left" => "осталось",
         "loaded" => "загружено",
         "not loaded" => "не загружено",
@@ -505,7 +504,7 @@ pub fn text(language: Language, source: &str) -> &str {
             "Филамент закончился у печатающей головки. Загрузите внешнюю катушку и продолжите печать."
         }
         "A Box slot ran out and the automatic reload didn't load another slot. Load a spool, then resume." => {
-            "Филамент в ячейке QIDI Box закончился, а автозагрузка не смогла загрузить другую ячейку. Загрузите катушку и продолжите печать."
+            "Филамент в ячейке Box закончился, а автозагрузка не смогла загрузить другую ячейку. Загрузите катушку и продолжите печать."
         }
         "The toolhead may be off position. Resume homes X and Y first." => {
             "Положение печатающей головки могло сбиться. Перед продолжением будут заново базированы оси X и Y."

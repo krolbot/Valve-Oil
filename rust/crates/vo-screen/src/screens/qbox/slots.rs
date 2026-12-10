@@ -54,8 +54,7 @@ fn top_row(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, unit: usize, s
     let mid = r.center_y();
     let mut x = r.x;
     if b.base.box_count > 1 {
-        let labels: Vec<String> =
-            (1..=b.base.box_count).map(|n| format!("{} {n}", ui.locale().select("Box", "QIDI Box"))).collect();
+        let labels: Vec<String> = (1..=b.base.box_count).map(|n| format!("Box {n}")).collect();
         let options = labels
             .iter()
             .enumerate()
@@ -66,14 +65,9 @@ fn top_row(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, unit: usize, s
                 enabled: true,
             })
             .collect();
-        x += segments::segments(ui, x, r.y, 40.0, 2.0, options) + GAP;
+        x += segments::segments(ui, x, r.y, 40.0, 16.0, options) + GAP;
     } else {
-        x += widgets::section_label(
-            ui,
-            x,
-            mid - lh(11.0) / 2.0,
-            &format!("{} {unit}", ui.locale().select("Box", "QIDI Box")),
-        ) + GAP;
+        x += widgets::section_label(ui, x, mid - lh(11.0) / 2.0, &format!("Box {unit}")) + GAP;
     }
     let climate = b.climate(unit);
     // The heater button at the right first, so the rest knows where to stop.

@@ -32,10 +32,10 @@ fn hint(r: &Runout, label: &str, loading: Option<(usize, String)>, language: cra
             format!("Загрузка {name} и продолжение печати…")
         }
         (crate::data::i18n::Language::Russian, None) if r.external() && family.is_empty() => {
-            "Для внешней катушки не задан филамент, поэтому доступны все загруженные слоты бокса. Можно также загрузить внешнюю катушку и продолжить.".into()
+            "Для внешней катушки не задан филамент, поэтому доступны все загруженные слоты Box. Можно также загрузить внешнюю катушку и продолжить.".into()
         }
         (crate::data::i18n::Language::Russian, None) if r.external() => {
-            format!("Продолжите из слота бокса с {family} или загрузите внешнюю катушку.")
+            format!("Продолжите из слота Box с {family} или загрузите внешнюю катушку.")
         }
         (crate::data::i18n::Language::Russian, None) if family.is_empty() => {
             format!("Для филамента {label} не задан материал, поэтому доступны все загруженные слоты. Продолжение повторно попробует {label}.")
@@ -62,13 +62,13 @@ fn hint(r: &Runout, label: &str, loading: Option<(usize, String)>, language: cra
 fn none_offered(r: &Runout, language: crate::data::i18n::Language) -> String {
     match (language, r.external(), r.family.as_str()) {
         (crate::data::i18n::Language::Russian, true, "") => {
-            "Ни в одном слоте бокса нет филамента. Загрузите внешнюю катушку и продолжите.".into()
+            "Ни в одном слоте Box нет филамента. Загрузите внешнюю катушку и продолжите.".into()
         }
         (crate::data::i18n::Language::Russian, true, family) => {
-            format!("Ни в одном слоте бокса нет {family}. Загрузите внешнюю катушку и продолжите.")
+            format!("Ни в одном слоте Box нет {family}. Загрузите внешнюю катушку и продолжите.")
         }
         (crate::data::i18n::Language::Russian, false, "") => {
-            "Ни в одном слоте бокса нет филамента. Загрузите катушку, чтобы продолжить.".into()
+            "Ни в одном слоте Box нет филамента. Загрузите катушку, чтобы продолжить.".into()
         }
         (crate::data::i18n::Language::Russian, false, family) => {
             format!("Ни в одном загруженном слоте нет {family}. Загрузите катушку, чтобы продолжить.")

@@ -286,7 +286,7 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState) {
         if sl.index == EXTERNAL_SLOT {
             parts.push(ui.tr("External spool").to_string());
         } else {
-            parts.push(format!("{} {}", s.language().select("Box", "QIDI Box"), sl.index / 4 + 1));
+            parts.push(format!("Box {}", sl.index / 4 + 1));
             parts.push(sl.label.clone());
         }
         if let Some(tools) = b.tools.get(&sl.index) {
@@ -420,24 +420,18 @@ fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[cra
             let climate = [first.humidity.map(|v| format!("{v:.0}%")), first.temperature.map(|v| format!("{v:.0} °C"))]
                 .into_iter()
                 .flatten();
-            let second = std::iter::once(format!("{} {}", s.language().select("Box", "QIDI Box"), first.number))
-                .chain(climate)
-                .collect::<Vec<_>>()
-                .join(" · ");
+            let second =
+                std::iter::once(format!("Box {}", first.number)).chain(climate).collect::<Vec<_>>().join(" · ");
             (what, left_of(first), second)
         } else {
             let soonest = heating
                 .iter()
                 .filter_map(|c| left_of(c))
                 .fold(None, |m: Option<f64>, l| Some(m.map_or(l, |m| m.min(l))));
-            let names = heating
-                .iter()
-                .map(|c| format!("{} {}", s.language().select("Box", "QIDI Box"), c.number))
-                .collect::<Vec<_>>()
-                .join(", ");
+            let names = heating.iter().map(|c| format!("Box {}", c.number)).collect::<Vec<_>>().join(", ");
             let what = match s.language() {
                 crate::data::i18n::Language::English => format!("{} Boxes heating", heating.len()),
-                crate::data::i18n::Language::Russian => format!("QIDI Box с нагревом: {}", heating.len()),
+                crate::data::i18n::Language::Russian => format!("Box с нагревом: {}", heating.len()),
             };
             (what, soonest, names)
         };

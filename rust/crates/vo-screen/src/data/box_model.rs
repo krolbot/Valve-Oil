@@ -173,7 +173,7 @@ pub fn task_text(p: &Printer, t: &Task, language: crate::data::i18n::Language) -
             return match (language, t.paused) {
                 (crate::data::i18n::Language::English, true) => "Box step failed".into(),
                 (crate::data::i18n::Language::English, false) => "Working…".into(),
-                (crate::data::i18n::Language::Russian, true) => "Сбой операции QIDI Box".into(),
+                (crate::data::i18n::Language::Russian, true) => "Сбой операции Box".into(),
                 (crate::data::i18n::Language::Russian, false) => "Выполняется…".into(),
             };
         }
@@ -565,8 +565,8 @@ pub fn stranded_hint(b: &BoxModel, slot: &Slot, language: crate::data::i18n::Lan
             let label = slot_label(at);
             format!("{label}'s filament is stopped between the hub and the toolhead. Unload or eject {label} first.")
         }
-        (crate::data::i18n::Language::Russian, None) => "Филамент остановился между разветвителем и печатающей головкой. «Выгрузить» втянет его в QIDI Box, а «Извлечь» удалит из QIDI Box.".into(),
-        (crate::data::i18n::Language::Russian, Some(at)) if at == slot.index => format!("Филамент из {} остановился между разветвителем и печатающей головкой. «Выгрузить» втянет его в QIDI Box, а «Извлечь» удалит из QIDI Box.", slot_label(at)),
+        (crate::data::i18n::Language::Russian, None) => "Филамент остановился между разветвителем и печатающей головкой. «Выгрузить» втянет его в Box, а «Извлечь» удалит из Box.".into(),
+        (crate::data::i18n::Language::Russian, Some(at)) if at == slot.index => format!("Филамент из {} остановился между разветвителем и печатающей головкой. «Выгрузить» втянет его в Box, а «Извлечь» удалит из Box.", slot_label(at)),
         (crate::data::i18n::Language::Russian, Some(at)) => {
             let label = slot_label(at);
             format!("Филамент из {label} остановился между разветвителем и печатающей головкой. Сначала выгрузите или извлеките {label}.")
@@ -629,7 +629,7 @@ pub fn overline(b: &BoxModel, slot: &Slot, language: crate::data::i18n::Language
     let mut parts: Vec<String> = if slot.index == EXTERNAL_SLOT {
         vec![crate::data::i18n::text(language, "External spool").into()]
     } else {
-        vec![format!("{} {}", language.select("Box", "QIDI Box"), slot.index / 4 + 1), slot.label.clone()]
+        vec![format!("Box {}", slot.index / 4 + 1), slot.label.clone()]
     };
     parts.extend(b.base.tools.get(&slot.index).cloned().unwrap_or_default());
     if b.base.loaded == Some(slot.index) {

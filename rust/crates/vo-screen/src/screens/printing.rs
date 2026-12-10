@@ -56,7 +56,7 @@ pub fn title(ui: &mut Ui<Action>, inner: Rect, s: &State, job: &Job, right: Opti
         if sl.index == EXTERNAL_SLOT {
             crate::data::i18n::text(s.language(), "the external spool").to_string()
         } else {
-            format!("{} {} · {}", s.language().select("Box", "QIDI Box"), sl.index / 4 + 1, sl.label)
+            format!("Box {} · {}", sl.index / 4 + 1, sl.label)
         }
     });
     let sub = match (kind, from) {
@@ -259,7 +259,7 @@ pub fn pause_reason(s: &State) -> Option<PauseReason> {
             let body = match s.language() {
                 crate::data::i18n::Language::English => format!("{step}. Fix it on the Box card, then resume."),
                 crate::data::i18n::Language::Russian => {
-                    format!("{step}. Устраните проблему на карточке бокса и продолжите печать.")
+                    format!("{step}. Устраните проблему на карточке Box и продолжите печать.")
                 }
             };
             return Some(PauseReason {

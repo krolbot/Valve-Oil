@@ -376,7 +376,7 @@ fn spools<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     let width = 800.0 - 64.0 - 56.0;
     for (k, unit) in shown.iter().enumerate() {
         let top = (24.0 + room_y + k as f32 * (row_h + room_y) + dy).round();
-        let label = format!("{} {unit}", s.language().select("Box", "QIDI Box"));
+        let label = format!("Box {unit}");
         let lw = widgets::section_label(ui, left, top, &label);
         let air = b.base.climates.iter().find(|c| c.number == *unit);
         let mut right = left + width;

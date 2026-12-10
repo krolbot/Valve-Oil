@@ -15,7 +15,7 @@
 
 | Класс | Примеры | Почему остаётся дословно |
 |---|---|---|
-| Названия продуктов и компонентов | Valve Oil, QIDI, QIDI Box, Klipper, Moonraker, Fluidd, Spoolman, Bambu Lab, MIFARE, NTAG, RGB, USB, Wi‑Fi | Собственные имена и технические стандарты |
+| Названия продуктов и компонентов | Valve Oil, QIDI, QIDI Box, Box, Klipper, Moonraker, Fluidd, Spoolman, Bambu Lab, MIFARE, NTAG, RGB, USB, Wi‑Fi | Собственные имена и технические стандарты. Box и QIDI Box пишутся так же, как в английском тексте |
 | Пользовательские данные | QIDI Max 4, Workshop, Workshop-2G, имена файлов и папок, QIDI PLA Matte, Polymaker PolyLite PETG | Имя принтера, SSID, файл, папка, материал или профиль должны сохраняться дословно |
 | Внешняя диагностика | `Moonraker request timed out`, `MCU … shutdown`, `Internal error on command: G28`, ответы status service | Неизвестный текст Klipper/Moonraker/status service не переводится и показывается после русского app-owned пояснения |
 | Идентификаторы и обозначения | X, Y, Z, XYZ, THR, G-code, API, QD_Update, версии, IP-адреса | Команды, коды и идентификаторы не локализуются |

@@ -422,7 +422,7 @@ fn box_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, tools: &[Fi
                                 crate::data::i18n::Language::English => {
                                     format!("No {kind} filament is loaded in the Box.")
                                 }
-                                crate::data::i18n::Language::Russian => format!("В боксе не загружен филамент {kind}."),
+                                crate::data::i18n::Language::Russian => format!("В Box не загружен филамент {kind}."),
                             }
                         };
                         let r = cell(1);
