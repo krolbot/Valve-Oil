@@ -11,7 +11,3 @@
 - [x] 2.2 Widen the existing Home print-action requirement rather than adding a second label rule; retain its print scenarios and describe only observable behavior.
 - [x] 2.3 Verify the built UI in English, Spanish and Russian at phone, touchscreen and desktop widths through homing, motors-off and both no-homing states; check label containment and stable wheel geometry.
 - [x] 2.4 Run changed-path checks and strict OpenSpec validation and review the implementation diff independently.
-
-## Workflow follow-up
-
-- Publish the verified fix separately from updater changes and keep the change open for review.

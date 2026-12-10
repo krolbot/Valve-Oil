@@ -2,7 +2,7 @@
 
 ## Why
 
-Home's “No homing” label can paint outside its button in Russian. Sizing the movement column from only the currently visible labels also makes the jog wheel move or resize when homing completes or motor state changes.
+Home's “No homing” label can paint outside its button in Russian, because the movement column is a fixed 74px wide. A column that sized itself from only the labels on screen would move or resize the jog wheel when homing completes or motor state changes.
 
 ## What Changes
 
