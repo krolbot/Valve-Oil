@@ -54,19 +54,18 @@ impl Stage {
 
 /// `stageName`.
 pub fn label(name: &str, language: crate::data::i18n::Language) -> String {
-    let english = match name {
-        "heat_bed" => "Heating the bed".into(),
-        "heat_chamber" => "Heating the chamber".into(),
-        "homing" => "Homing".into(),
-        "load" => "Loading filament".into(),
-        "clean_nozzle" => "Cleaning the nozzle".into(),
-        "level" => "Leveling".into(),
-        "home_z" => "Homing Z".into(),
-        "mesh" => "Bed mesh".into(),
-        "prime" => "Heating and prime line".into(),
+    match name {
+        "heat_bed" => crate::data::i18n::text(language, "Heating the bed").into(),
+        "heat_chamber" => crate::data::i18n::text(language, "Heating the chamber").into(),
+        "homing" => crate::data::i18n::text(language, "Homing").into(),
+        "load" => crate::data::i18n::text(language, "Loading filament").into(),
+        "clean_nozzle" => crate::data::i18n::text(language, "Cleaning the nozzle").into(),
+        "level" => crate::data::i18n::text(language, "Leveling").into(),
+        "home_z" => crate::data::i18n::text(language, "Homing Z").into(),
+        "mesh" => crate::data::i18n::text(language, "Bed mesh").into(),
+        "prime" => crate::data::i18n::text(language, "Heating and prime line").into(),
         other => other.replace('_', " "),
-    };
-    crate::data::i18n::text(language, &english).into()
+    }
 }
 
 fn detail(name: &str, value: &Value) -> Option<Detail> {
@@ -138,6 +137,7 @@ mod tests {
         assert_eq!(stages[6].detail_text(crate::data::i18n::Language::English).as_deref(), Some("To 250°"));
         assert_eq!(stages[6].label(crate::data::i18n::Language::English), "Heating and prime line");
         assert_eq!(label("new_stage", crate::data::i18n::Language::English), "new stage");
+        assert_eq!(label("Settings", crate::data::i18n::Language::Russian), "Settings");
     }
 
     #[test]

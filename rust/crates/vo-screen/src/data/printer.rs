@@ -400,6 +400,16 @@ pub fn heater_name(object: &str) -> String {
     }
 }
 
+/// The selected-language label for a built-in heater. Unknown Klipper object names remain external data.
+pub fn heater_label(object: &str, language: super::i18n::Language) -> String {
+    match object {
+        "extruder" => super::i18n::text(language, "Nozzle").into(),
+        "heater_bed" => super::i18n::text(language, "Bed").into(),
+        "heater_generic chamber" => super::i18n::text(language, "Chamber").into(),
+        _ => heater_name(object),
+    }
+}
+
 /// `prettyName`: the object's name without its type, in title case; QIDI's chamber is "Chamber".
 pub fn pretty_name(object: &str) -> String {
     let name = object.split_once(' ').map_or(object, |(_, n)| n);
@@ -588,5 +598,7 @@ mod tests {
         assert_eq!(pretty_name("heater_generic chamber"), "Chamber");
         assert_eq!(pretty_name("fan_generic auxiliary_cooling_fan"), "Auxiliary Cooling Fan");
         assert_eq!(heater_name("heater_generic heater_box2"), "Box 2");
+        assert_eq!(heater_label("heater_generic chamber", crate::data::i18n::Language::Russian), "Камера");
+        assert_eq!(heater_label("heater_generic settings", crate::data::i18n::Language::Russian), "Settings");
     }
 }

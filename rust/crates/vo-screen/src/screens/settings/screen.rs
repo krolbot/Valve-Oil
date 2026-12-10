@@ -48,8 +48,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
     } else if !u.screen_error.is_empty() {
         Some(if u.screen_blocked_by.is_empty() {
             match s.language() {
-                Language::English => format!("The touchscreen wasn't switched: {}", u.screen_error),
-                Language::Russian => format!("Не удалось переключить сенсорный экран: {}", u.screen_error),
+                Language::English => format!("Error: {}", u.screen_error),
+                Language::Russian => format!("Ошибка: {}", u.screen_error),
             }
         } else {
             screen_blocked_text(&u.screen_blocked_by, s.language())

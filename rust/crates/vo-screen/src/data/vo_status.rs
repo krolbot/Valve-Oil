@@ -655,7 +655,7 @@ pub fn job_message(message: &str, language: Language) -> &str {
         (
             Language::Russian,
             "This drive mixes Valve Oil releases. Empty its QD_Update folder and extract the USB download to the drive again.",
-        ) => "На накопителе смешаны разные версии Valve Oil. Очистите папку QD_Update и снова распакуйте загрузку на накопитель.",
+        ) => "На накопителе смешаны версии. Очистите QD_Update и снова распакуйте загрузку.",
         _ => message,
     }
 }
@@ -685,16 +685,14 @@ pub fn usb_reason(st: &Status, d: &UsbDrive, language: Language) -> Option<Strin
                 None => language.select("Older than the installed release", "Старее установленной версии").into(),
             })
         }
-        "mixed" => {
-            return Some(
-                language
-                    .select(
-                        "This drive mixes Valve Oil releases. Empty its QD_Update folder and extract the download again.",
-                        "На накопителе смешаны разные версии Valve Oil. Очистите папку QD_Update и снова распакуйте загрузку.",
-                    )
-                    .into(),
-            )
-        }
+        "mixed" => return Some(
+            language
+                .select(
+                    "This drive mixes Valve Oil releases. Empty its QD_Update folder and extract the download again.",
+                    "На накопителе смешаны версии. Очистите QD_Update и снова распакуйте загрузку.",
+                )
+                .into(),
+        ),
         _ => {}
     }
     let shown: Vec<&Blocker> = d.start.blocked_by.iter().filter(|b| b.code != "usb_checking").collect();
@@ -884,6 +882,51 @@ pub fn error_text(status: u16, body: &Value) -> String {
     opt_text(&body["error"]).unwrap_or_else(|| if status == 0 { "No answer".into() } else { format!("{status}") })
 }
 
+/// A known installer progress step in the selected language. Unknown service text stays untouched.
+pub fn progress_step(step: &str, language: Language) -> String {
+    if language != Language::Russian {
+        return step.into();
+    }
+    match step {
+        "Check the printer" => "Проверка принтера".into(),
+        "Back up your configuration" => "Резервная копия настроек".into(),
+        "Macros and Klipper fixes" => "Макросы и правки Klipper".into(),
+        "System changes" => "Системные изменения".into(),
+        "Restart Klipper and verify" => "Перезапуск и проверка Klipper".into(),
+        "Toolhead and mainboard firmware" => "Прошивка головки и платы".into(),
+        "Finish" => "Завершение".into(),
+        "Remove Valve Oil's configuration" => "Удаление настроек Valve Oil".into(),
+        "Restore system changes" => "Откат системных изменений".into(),
+        "Continuing the firmware update" => "Продолжение обновления прошивки".into(),
+        "Checking that the printer is idle" => "Проверка готовности принтера".into(),
+        "Downloading the latest Valve Oil release" => "Загрузка последней версии Valve Oil".into(),
+        "Installing the latest Valve Oil release" => "Установка последней версии Valve Oil".into(),
+        "Checking that the printer can be updated" => "Проверка готовности принтера к обновлению".into(),
+        "Updating the closed-loop motor drivers" => "Обновление драйверов двигателей".into(),
+        "Stopping Klipper, Moonraker, and the touchscreen" => "Остановка Klipper, Moonraker и экрана".into(),
+        "Updating QIDI's update folder" => "Обновление папки обновлений QIDI".into(),
+        "Updating the board firmware" => "Обновление прошивки плат".into(),
+        "Starting the printer again" => "Повторный запуск принтера".into(),
+        _ => {
+            if let Some(target) = step.strip_prefix("QIDI firmware ") {
+                format!("Прошивка QIDI {target}")
+            } else if let Some(target) = step.strip_prefix("Unpacking QIDI firmware ") {
+                format!("Распаковка прошивки QIDI {target}")
+            } else if let Some(target) = step.strip_prefix("Installing QIDI firmware ") {
+                format!("Установка прошивки QIDI {target}")
+            } else if let Some(target) = step.strip_prefix("Installing Valve Oil for QIDI firmware ") {
+                format!("Установка Valve Oil для прошивки QIDI {target}")
+            } else if let Some(version) = step.strip_prefix("Installing Valve Oil ") {
+                format!("Установка Valve Oil {version}")
+            } else if step.starts_with("QIDI Box ") && step.ends_with(" firmware") {
+                format!("Прошивка {}", step.trim_end_matches(" firmware"))
+            } else {
+                step.into()
+            }
+        }
+    }
+}
+
 /// "Updating Valve Oil from 26.11.30.1 to 26.12.06.1" (VO UI's `installTitle`).
 pub fn install_title(p: &Progress, language: Language) -> String {
     match (language, &p.from_version, &p.to_version) {
@@ -997,7 +1040,7 @@ mod tests {
                 "This drive mixes Valve Oil releases. Empty its QD_Update folder and extract the USB download to the drive again.",
                 Language::Russian,
             ),
-            "На накопителе смешаны разные версии Valve Oil. Очистите папку QD_Update и снова распакуйте загрузку на накопитель."
+            "На накопителе смешаны версии. Очистите QD_Update и снова распакуйте загрузку."
         );
         assert_eq!(job_message("Heat", Language::Russian), "Heat", "unknown external text stays raw");
         // A refusal the service gives isn't hidden by an `allowed` that says otherwise.
@@ -1037,6 +1080,21 @@ mod tests {
         assert_eq!(s.checked_at, Some(1796551200.0));
         assert!(!s.update_now_view().offered);
         assert!(parse(&json!({"schema": 2})).is_none());
+    }
+
+    #[test]
+    fn installer_progress_translates_only_known_owned_labels() {
+        assert_eq!(progress_step("System changes", Language::Russian), "Системные изменения");
+        assert_eq!(
+            progress_step("Installing QIDI firmware 01.01.07.02", Language::Russian),
+            "Установка прошивки QIDI 01.01.07.02"
+        );
+        assert_eq!(
+            progress_step("Installing Valve Oil 26.12.11.1", Language::Russian),
+            "Установка Valve Oil 26.12.11.1"
+        );
+        assert_eq!(progress_step("Unknown status", Language::Russian), "Unknown status");
+        assert_eq!(progress_step("System changes", Language::English), "System changes");
     }
 
     #[test]

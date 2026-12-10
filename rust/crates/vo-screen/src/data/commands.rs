@@ -217,6 +217,19 @@ mod tests {
     }
 
     #[test]
+    fn screen_language_round_trips_through_the_saved_value() {
+        for language in [crate::data::i18n::Language::Russian, crate::data::i18n::Language::English] {
+            let call = screen_language(language);
+            assert_eq!(call.method, "server.database.post_item");
+            assert_eq!(call.params["namespace"], "valve_oil_ui");
+            assert_eq!(call.params["key"], "vo_screen.language");
+            let prefs =
+                crate::data::system::ScreenPrefs::from_value(&json!({"language": call.params["value"].clone()}));
+            assert_eq!(prefs.language, language);
+        }
+    }
+
+    #[test]
     fn unload_matches_vo_ui() {
         let mut p = Printer::default();
         p.set_objects(&json!({"objects": ["multi_color_controller", "print_stats"]}));

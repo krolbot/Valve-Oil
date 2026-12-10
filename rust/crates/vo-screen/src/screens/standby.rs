@@ -27,7 +27,7 @@ pub fn temperatures(s: &State) -> String {
         .filter_map(|h| {
             s.printer
                 .num(&h.object, "temperature")
-                .map(|t| format!("{} {t:.0}°", crate::data::i18n::text(s.language(), &h.name)))
+                .map(|t| format!("{} {t:.0}°", crate::data::printer::heater_label(&h.object, s.language())))
         })
         .collect::<Vec<_>>()
         .join(" · ")

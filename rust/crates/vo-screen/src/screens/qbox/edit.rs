@@ -190,14 +190,21 @@ fn pick(row: Row, value: String) -> BoxAction {
     }
 }
 
-/// The name shown beside Save: the picked filament's.
-pub fn picked_name(s: &State, b: &BoxModel, e: &Edit) -> String {
+fn picked_data_name(s: &State, b: &BoxModel, e: &Edit) -> Option<String> {
     let id = e.picked.filament.as_ref();
-    let name = match database(s, b) {
+    match database(s, b) {
         Some(db) => db.iter().find(|f| Some(&f.id) == id).map(|f| f.name.clone()),
         None => id.and_then(|id| s.filament_list.as_ref()?.get(&format!("fila{id}"))?.get("filament").cloned()),
-    };
-    name.unwrap_or_else(|| "Choose a filament".into())
+    }
+}
+
+fn picked_label(language: crate::data::i18n::Language, name: Option<String>) -> String {
+    name.unwrap_or_else(|| crate::data::i18n::text(language, "Choose a filament").into())
+}
+
+/// The picked filament's name, or the owned fallback used by tag-write state.
+pub fn picked_name(s: &State, b: &BoxModel, e: &Edit) -> String {
+    picked_data_name(s, b, e).unwrap_or_else(|| "Choose a filament".into())
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit) {
@@ -263,11 +270,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit) {
         );
         save
     };
-    let name = picked_name(s, b, e);
-    let name = crate::data::i18n::text(s.language(), &name);
+    let name = picked_label(s.language(), picked_data_name(s, b, e));
     let name_style = TextStyle::new(15.0, SEMIBOLD);
     let max_w = primary.x - 12.0 - left - 34.0 - 8.0;
-    let fitted = ui.fit(name, &name_style, max_w.max(0.0));
+    let fitted = ui.fit(&name, &name_style, max_w.max(0.0));
     let w = ui.measure(&fitted, &name_style);
     let start = if e.tag_only { left } else { primary.x - 12.0 - w - 8.0 - 34.0 };
     let mid = bottom.center_y();
@@ -372,5 +378,16 @@ fn swatches(ui: &mut Ui<Action>, r: Rect, colors: &[Color], e: &Edit, enabled: b
             BoxAction::ColorPage.into(),
             true,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_owned_fallback_is_translated() {
+        assert_eq!(picked_label(crate::data::i18n::Language::Russian, Some("Settings".into())), "Settings");
+        assert_eq!(picked_label(crate::data::i18n::Language::Russian, None), "Выберите филамент");
     }
 }

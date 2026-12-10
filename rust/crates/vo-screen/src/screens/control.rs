@@ -817,6 +817,8 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let p = &s.printer;
     let th = view.toolhead(p);
     let busy = p.job_active();
+    let free = view.moving_unhomed(p);
+    let show_unhomed = can_move_unhomed(s) && (free || !all_homed(&th));
     // The mockup's area is 412 tall inside the 424 below the bar, so its content ends 12 px above the others'.
     let area = Rect::new(CONTENT.x, CONTENT.y, CONTENT.w, CONTENT.h - 12.0);
     let t = ui.theme;
@@ -841,33 +843,59 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let row = bottom.inset_xy(12.0, 8.0);
     widgets::section_label(ui, row.x, row.center_y() - lh(11.0) / 2.0, ui.tr("Home"));
     let mut x = row.x + 52.0 + 8.0;
+    let (axis_w, gap, all_w) = if show_unhomed { (48.0, 4.0, 52.0) } else { (64.0, 8.0, 96.0) };
     for (axis, cmd) in [("X", "G28 X"), ("Y", "G28 Y"), ("Z", "G28 Z")] {
-        let r = Rect::new(x, row.y, 64.0, 52.0);
+        let r = Rect::new(x, row.y, axis_w, 52.0);
         widgets::button(ui, r, ButtonKind::Plain, Label::new(axis, 16.0), ui_act(Act::Home(cmd)), !busy);
-        x += 64.0 + 8.0;
+        x += axis_w + gap;
     }
-    let all = Rect::new(x, row.y, 96.0, 52.0);
-    row_button(ui, all, ButtonKind::Primary, Icon::House, 18.0, "All", 16.0, 6.0, Act::Home("G28"), !busy);
+    let all = Rect::new(x, row.y, all_w, 52.0);
+    if show_unhomed {
+        widgets::button(ui, all, ButtonKind::Primary, Label::new("XYZ", 16.0), ui_act(Act::Home("G28")), !busy);
+    } else {
+        row_button(ui, all, ButtonKind::Primary, Icon::House, 18.0, "All", 16.0, 6.0, Act::Home("G28"), !busy);
+    }
     // Motors off is hidden while moving without homing, which turns the motors off after each move.
-    let free = view.moving_unhomed(p);
     let mut right = row.right();
     if !free {
-        let mw = row_button_width(ui, "Motors off", 15.0, 18.0, 16.0);
+        let mw = if show_unhomed {
+            32.0 + ui.measure(ui.tr("Motors off"), &TextStyle::new(15.0, CONTROL))
+        } else {
+            row_button_width(ui, "Motors off", 15.0, 18.0, 16.0)
+        };
         let motors = Rect::new(right - mw, row.y, mw, 52.0);
         let can_off = !busy && control::steppers_on(p);
-        row_button(ui, motors, ButtonKind::Plain, Icon::Power, 18.0, "Motors off", 15.0, 7.0, Act::MotorsOff, can_off);
+        if show_unhomed {
+            widgets::button(
+                ui,
+                motors,
+                ButtonKind::Plain,
+                Label::new(ui.tr("Motors off"), 15.0),
+                ui_act(Act::MotorsOff),
+                can_off,
+            );
+        } else {
+            row_button(
+                ui,
+                motors,
+                ButtonKind::Plain,
+                Icon::Power,
+                18.0,
+                "Motors off",
+                15.0,
+                7.0,
+                Act::MotorsOff,
+                can_off,
+            );
+        }
         right = motors.x - 8.0;
     }
     // VO UI's "Move without homing" switch, beside Motors off while an axis isn't homed.
-    if can_move_unhomed(s) && (free || !all_homed(&th)) {
-        let (kind, icon, text) = if free {
-            (ButtonKind::DangerOn, Icon::LockOpen, "Unhomed")
-        } else {
-            (ButtonKind::Danger, Icon::Lock, "No homing")
-        };
-        let w = row_button_width(ui, text, 15.0, 18.0, 16.0);
+    if show_unhomed {
+        let (kind, text) = if free { (ButtonKind::DangerOn, "Unhomed") } else { (ButtonKind::Danger, "No homing") };
+        let w = 32.0 + ui.measure(ui.tr(text), &TextStyle::new(15.0, CONTROL));
         let r = Rect::new(right - w, row.y, w, 52.0);
-        row_button(ui, r, kind, icon, 18.0, text, 15.0, 7.0, Act::Unhomed, !busy);
+        widgets::button(ui, r, kind, Label::new(ui.tr(text), 15.0), ui_act(Act::Unhomed), !busy);
     }
 
     // Step sizes, the X and Y pad, the bed, and the extruder.
@@ -1094,7 +1122,7 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
             name_x,
             mid - lh(17.0) / 2.0,
             lh(17.0),
-            crate::data::i18n::text(s.language(), &heater.name),
+            &crate::data::printer::heater_label(&heater.object, s.language()),
             TextStyle::new(17.0, SEMIBOLD),
             ink,
             100.0,
@@ -1161,10 +1189,9 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
 
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
     if let Some(k) = view.keypad.as_ref().filter(|k| k.object != SPEED_KEYPAD) {
-        let name = list.iter().find(|h| h.object == k.object).map_or_else(|| k.object.clone(), |h| h.name.clone());
+        let name = crate::data::printer::heater_label(&k.object, s.language());
         let range = range_of(p, &k.object, klipper_target(p, &k.object));
         let (lo, hi) = keypad_range(range);
-        let name = crate::data::i18n::text(s.language(), &name);
         let title = match s.language() {
             crate::data::i18n::Language::English => format!("{name} target"),
             crate::data::i18n::Language::Russian => format!("Цель: {name}"),

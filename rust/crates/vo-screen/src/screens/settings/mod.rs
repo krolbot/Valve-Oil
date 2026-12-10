@@ -305,13 +305,16 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
             };
             (ui.tr(label).into(), text, strong, label, ButtonKind::Primary)
         }
-        Ask::Uninstall => (
-            ui.tr("Uninstall Valve Oil").into(),
-            s.language().select(UNINSTALL_CONFIRM, UNINSTALL_CONFIRM_RU).into(),
-            true,
-            "Uninstall",
-            ButtonKind::Danger,
-        ),
+        Ask::Uninstall => {
+            w = 680.0;
+            (
+                ui.tr("Uninstall Valve Oil").into(),
+                s.language().select(UNINSTALL_CONFIRM, UNINSTALL_CONFIRM_RU).into(),
+                true,
+                "Uninstall",
+                ButtonKind::Danger,
+            )
+        }
         Ask::Screen(app) => {
             let selected = u.status.as_ref().and_then(|st| st.screen.as_ref()).map(|sc| sc.selected.clone());
             let (title, body) = if selected.as_deref() == Some(app.as_str()) {

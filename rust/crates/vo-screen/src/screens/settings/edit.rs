@@ -58,8 +58,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, edit: &Edit) {
     let t = ui.theme;
     let (inset, accent, accent_ink, ink, ink_3) = (t.inset, t.accent, t.accent_ink, t.ink, t.ink_3);
     let secret = matches!(edit.what, Editing::Password { .. });
+    let label = ui.tr(if secret { "Join" } else { "Save" });
+    let done_w = (ui.measure(label, &TextStyle::new(16.0, widgets::CONTROL)) + 32.0).max(110.0);
     let field_row = Rect::new(c.x, c.y, c.w, 52.0);
-    let done = Rect::new(field_row.right() - 110.0, field_row.y, 110.0, 52.0);
+    let done = Rect::new(field_row.right() - done_w, field_row.y, done_w, 52.0);
     let mut field_right = done.x - 8.0;
     if secret {
         let eye = Rect::new(field_right - 56.0, field_row.y, 56.0, 52.0);
@@ -95,7 +97,6 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, edit: &Edit) {
         fill: accent_ink,
         ring: None,
     });
-    let label = ui.tr(if secret { "Join" } else { "Save" });
     let pending = s.system.network.join_pending && secret;
     widgets::button(ui, done, ButtonKind::Primary, Label::new(label, 16.0), Action::Settings(Act::Done), !pending);
 

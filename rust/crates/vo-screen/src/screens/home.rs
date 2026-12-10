@@ -100,7 +100,7 @@ fn idle_tile(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
         inner.x + 12.0,
         inner.y,
         lh(14.0),
-        crate::data::i18n::text(s.language(), &h.name),
+        &crate::data::printer::heater_label(&h.object, s.language()),
         TextStyle::new(14.0, SEMIBOLD),
         ink_2,
     );
@@ -366,17 +366,22 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState) {
         return;
     }
     let n = buttons.len() as f32;
-    let w = (row.w - 8.0 * (n - 1.0)) / n;
-    for (k, (label, icon, action, on)) in buttons.into_iter().enumerate() {
-        let r = Rect::new(row.x + k as f32 * (w + 8.0), row.y, w, row.h);
-        widgets::button(
-            ui,
-            r,
-            ButtonKind::Plain,
-            Label::new(ui.tr(label), 15.0).icon(icon, 17.0),
-            Action::Slot(action),
-            on,
-        );
+    let compact = s.language() == crate::data::i18n::Language::Russian && buttons.len() > 1;
+    let available = row.w - 8.0 * (n - 1.0);
+    let style = TextStyle::new(15.0, widgets::CONTROL);
+    let widths: Vec<f32> = buttons
+        .iter()
+        .map(|(label, _, _, _)| if compact { 0.0 } else { 17.0 + 7.0 } + ui.measure(ui.tr(label), &style))
+        .collect();
+    let total: f32 = widths.iter().sum();
+    let mut x = row.x;
+    for ((label, icon, action, on), needed) in buttons.into_iter().zip(widths) {
+        let w = available * needed / total;
+        let r = Rect::new(x, row.y, w, row.h);
+        let label =
+            if compact { Label::new(ui.tr(label), 15.0) } else { Label::new(ui.tr(label), 15.0).icon(icon, 17.0) };
+        widgets::button(ui, r, ButtonKind::Plain, label, Action::Slot(action), on);
+        x = r.right() + 8.0;
     }
 }
 

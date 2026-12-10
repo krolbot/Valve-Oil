@@ -7,7 +7,7 @@ use super::{heater_range, next, objects, pause_layer, shown, value_text, Knob, P
 use super::{TEMP_STEPS, Z_STEPS};
 use crate::data::commands::print::tune_fans;
 use crate::data::heaters;
-use crate::data::printer::heater_name;
+use crate::data::printer::heater_label;
 use crate::data::state::State;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
@@ -39,12 +39,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
             crate::data::i18n::Language::Russian => format!("сейчас {t:.0}°"),
         });
         let color = series.iter().find(|h| h.object == *o).map(|h| ui.theme.series(h.series));
-        rows.push((
-            Knob::Heater(o.to_string()),
-            crate::data::i18n::text(s.language(), &heater_name(o)).into(),
-            now,
-            color,
-        ));
+        rows.push((Knob::Heater(o.to_string()), heater_label(o, s.language()), now, color));
     }
     rows.push((Knob::Speed, ui.tr("Speed").into(), None, None));
     rows.push((Knob::Flow, ui.tr("Flow").into(), None, None));
@@ -95,7 +90,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     // Temp step beside Z step.
     let style = widgets::SECTION_LABEL;
     let label_w = ui.measure(ui.tr("Temp step"), &style).max(ui.measure(ui.tr("Z step"), &style));
-    let x0 = right.x + label_w + 8.0;
+    let x0 = right.x + label_w + 16.0;
     let chips = |ui: &mut Ui<Action>,
                  y: f32,
                  label: &str,
@@ -216,8 +211,7 @@ pub fn keypad_state(s: &State, heater: &str, entry: &str) -> (String, String, bo
     let p = &s.printer;
     let target = p.num(heater, "target").unwrap_or(0.0);
     let range = heater_range(p, heater, target);
-    let heater_name = heater_name(heater);
-    let name = crate::data::i18n::text(s.language(), &heater_name);
+    let name = heater_label(heater, s.language());
     let title = match s.language() {
         crate::data::i18n::Language::English => format!("{name} target"),
         crate::data::i18n::Language::Russian => format!("Цель: {name}"),

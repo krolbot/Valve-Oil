@@ -184,14 +184,10 @@ fn summary(s: &State, preset: &Preset) -> String {
         .map(|(o, v)| match o.as_str() {
             AUX_OBJECT => format!("{} {v:.0}%", crate::data::i18n::text(s.language(), "Aux")),
             "extruder" | "heater_bed" => format!("{v:.0}°"),
-            _ => format!("{} {v:.0}°", crate::data::i18n::text(s.language(), &heater_name(&s.printer, &o))),
+            _ => format!("{} {v:.0}°", crate::data::printer::heater_label(&o, s.language())),
         })
         .collect::<Vec<_>>()
         .join(" · ")
-}
-
-fn heater_name(p: &Printer, object: &str) -> String {
-    screen::heaters(p).into_iter().find(|h| h.object == object).map_or_else(|| object.to_string(), |h| h.name)
 }
 
 fn icon_of(object: &str) -> Icon {
@@ -283,7 +279,7 @@ fn targets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
         let name = if object == AUX_OBJECT {
             ui.tr("Aux fan").to_string()
         } else {
-            crate::data::i18n::text(s.language(), &heater_name(&s.printer, object)).to_string()
+            crate::data::printer::heater_label(object, s.language())
         };
         widgets::text(ui, row.x + 48.0, cy - lh(17.0) / 2.0, lh(17.0), &name, TextStyle::new(17.0, SEMIBOLD), ink);
         let (down, up) = steps(s, object, *value);

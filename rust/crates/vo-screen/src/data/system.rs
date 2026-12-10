@@ -334,12 +334,26 @@ impl System {
     pub fn from_fixture(v: &Value) -> System {
         let status = super::vo_status::parse(&v["vo_status"]);
         let text = |k: &str| v["versions"][k].as_str().map(String::from);
+        let network = &v["network"];
         System {
-            updates: Updates { fresh: status.is_some(), status, ..Updates::default() },
+            updates: Updates {
+                fresh: status.is_some(),
+                unavailable: v["updates"]["unavailable"].as_bool().unwrap_or(false),
+                reconnecting_since: v["updates"]["reconnecting"].as_bool().filter(|v| *v).map(|_| 0.0),
+                screen_error: v["updates"]["screen_error"].as_str().unwrap_or("").to_string(),
+                uninstall_job: super::vo_status::parse_job(&v["updates"]["uninstall_job"]),
+                usb_job: super::vo_status::parse_job(&v["updates"]["usb_job"]),
+                status,
+                ..Updates::default()
+            },
             network: Network {
-                loaded: true,
+                loaded: network["loaded"].as_bool().unwrap_or(true),
                 wifi: super::wifi::parse(&v["wifi"]),
-                scanned_on_open: true,
+                absent: network["absent"].as_bool().unwrap_or(false),
+                error: network["error"].as_str().unwrap_or("").to_string(),
+                starting: network["starting"].as_bool().unwrap_or(false),
+                lost: network["lost"].as_bool().unwrap_or(false),
+                scanned_on_open: network["scanned_on_open"].as_bool().unwrap_or(true),
                 ..Network::default()
             },
             prefs: ScreenPrefs::from_value(&v["vo_screen"]),

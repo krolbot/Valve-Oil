@@ -39,7 +39,8 @@ fn body(ui: &mut Ui<Action>, s: &State) {
     let c = CONTENT;
     let drive = u.status.as_ref().and_then(|st| st.usb_drive.as_ref().map(|d| (st, d)));
     // The reason under the drive's release takes two lines only where the page has room for them.
-    let usb_h = drive.map(|(st, d)| usb_height(ui, st, d, 2)).unwrap_or(0.0);
+    let usb_h = drive.map(|(st, d)| usb_height(ui, st, d, 3)).unwrap_or(0.0);
+    let usb_h = if usb_h > USB_ROOM { drive.map(|(st, d)| usb_height(ui, st, d, 2)).unwrap_or(0.0) } else { usb_h };
     let usb_h = if usb_h > USB_ROOM { drive.map(|(st, d)| usb_height(ui, st, d, 1)).unwrap_or(0.0) } else { usb_h };
     let usb_room = if usb_h > 0.0 { usb_h + GAP } else { 0.0 };
     let card = valve_oil_card(ui, s, u, usb_room);
@@ -56,7 +57,7 @@ fn body(ui: &mut Ui<Action>, s: &State) {
     }
     // The mockup's 68 px rows, or 60 when the first card has grown into their room.
     let button = Rect::new(c.x, c.bottom() - 52.0, c.w, 52.0);
-    let row_h = if y + 137.0 + GAP + usb_room <= button.y { 68.0 } else { 60.0 };
+    let row_h = if y + 137.0 + GAP + usb_room <= button.y { 68.0 } else { 55.0 };
     let toggles = toggles_card(ui, Rect::new(c.x, y, c.w, row_h), u);
     let above = match drive {
         Some((st, d)) => usb_card(ui, Rect::new(c.x, toggles.bottom() + GAP, c.w, usb_h), st, d, u),
@@ -149,7 +150,9 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
         if !up.step_label.is_empty() {
             text += &match s.language() {
                 crate::data::i18n::Language::English => format!(". It stopped at: {}.", up.step_label),
-                crate::data::i18n::Language::Russian => format!(". Остановлено на этапе: {}.", up.step_label),
+                crate::data::i18n::Language::Russian => {
+                    format!(". Остановлено на этапе: {}.", vo_status::progress_step(&up.step_label, s.language()))
+                }
             };
         }
         if !up.message.is_empty() {
@@ -320,7 +323,7 @@ const USB_BUTTON: &str = "Install from USB drive";
 const USB_CHECKING: &str = "Checking the drive…";
 /// The USB card's room on the page: under the first card at its smallest and the toggles' 60 px rows, above
 /// Uninstall.
-const USB_ROOM: f32 = CONTENT.h - 104.0 - GAP - 121.0 - GAP - GAP - 52.0;
+const USB_ROOM: f32 = CONTENT.h - 104.0 - GAP - 111.0 - GAP - 4.0 - 52.0;
 
 /// The USB card's height: its label, the release, and the reason under it when there's one.
 fn usb_height(ui: &Ui<Action>, st: &Status, d: &vo_status::UsbDrive, max_lines: usize) -> f32 {
@@ -358,7 +361,13 @@ fn usb_card(ui: &mut Ui<Action>, r: Rect, st: &Status, d: &vo_status::UsbDrive, 
     let x = inner.x + 22.0 + 16.0;
     let text_w = usb_text_w(ui, d);
     let reason = vo_status::usb_reason(st, d, ui.locale());
-    let max_lines = if r.h >= usb_height(ui, st, d, 2) { 2 } else { 1 };
+    let max_lines = if r.h >= usb_height(ui, st, d, 3) {
+        3
+    } else if r.h >= usb_height(ui, st, d, 2) {
+        2
+    } else {
+        1
+    };
     let reason_lines = reason
         .as_ref()
         .map(|r| widgets::wrap(ui, r, &TextStyle::new(13.0, 400), text_w, max_lines))
@@ -571,9 +580,10 @@ fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language:
             (Icon::Circle, ink_3, ink_3, 400)
         };
         ui.push(Step::Icon { icon, x: cell.x + 8.0, y: cell.center_y() - 7.5, size: 15.0, color });
+        let step = vo_status::progress_step(step, language);
         let label = match (&p.detail, n == p.index) {
             (Some(d), true) => format!("{step} · {d}"),
-            _ => step.clone(),
+            _ => step,
         };
         let style = TextStyle::new(13.0, weight);
         widgets::text_fit(
@@ -606,7 +616,7 @@ fn running_card(
     kind: &str,
     step: &str,
     resumed: bool,
-    _language: crate::data::i18n::Language,
+    language: crate::data::i18n::Language,
 ) {
     let t = ui.theme;
     let (ink, ink_2, ink_3, accent_ink, warn) = (t.ink, t.ink_2, t.ink_3, t.accent_ink, t.warn);
@@ -631,8 +641,9 @@ fn running_card(
         inner.w - 30.0,
     );
     let mut y = inner.y + lh(18.0) + 6.0;
-    let step = if step.is_empty() { ui.tr("Starting the update…") } else { step };
-    widgets::text_fit(ui, inner.x, y, lh(14.0), step, TextStyle::new(14.0, SEMIBOLD), ink_2, inner.w);
+    let step =
+        if step.is_empty() { ui.tr("Starting the update…").into() } else { vo_status::progress_step(step, language) };
+    widgets::text_fit(ui, inner.x, y, lh(14.0), &step, TextStyle::new(14.0, SEMIBOLD), ink_2, inner.w);
     y += lh(14.0);
     if resumed {
         let text = ui.tr("Picking up where the last attempt stopped.");

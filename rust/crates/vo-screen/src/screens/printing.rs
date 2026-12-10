@@ -403,26 +403,46 @@ fn spark_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
         inner.x + 12.0,
         inner.y,
         lh(14.0),
-        crate::data::i18n::text(s.language(), &h.name),
+        &crate::data::printer::heater_label(&h.object, s.language()),
         TextStyle::new(14.0, SEMIBOLD),
         ink_2,
     );
-    if let Some(power) = power.filter(|_| target > 0.0) {
-        let bar = Rect::new(inner.right() - 30.0, inner.y + 8.5, 30.0, 4.0);
-        ui.push(Step::Box { r: bar, radius: 2.0, fill: inset, ring: None });
-        let w = (30.0 * power.clamp(0.0, 1.0) as f32).round();
-        if w > 0.0 {
-            ui.push(Step::Box { r: Rect::new(bar.x, bar.y, w, 4.0), radius: 0.0, fill: accent, ring: None });
+    let log = p.logs.get(&h.object);
+    let doing = match log.and_then(|l| trend(&l.temps, target)) {
+        Some(Trend::Holding) => ui.tr("Holding").to_string(),
+        Some(Trend::Eta(secs)) => format::duration(secs, s.language()),
+        Some(Trend::Rate(r)) => crate::data::printer::rate_text(r),
+        Some(Trend::Steady) => ui.tr("Steady").to_string(),
+        None => String::new(),
+    };
+    if doing.is_empty() {
+        if let Some(power) = power.filter(|_| target > 0.0) {
+            let bar = Rect::new(inner.right() - 30.0, inner.y + 8.5, 30.0, 4.0);
+            ui.push(Step::Box { r: bar, radius: 2.0, fill: inset, ring: None });
+            let w = (30.0 * power.clamp(0.0, 1.0) as f32).round();
+            if w > 0.0 {
+                ui.push(Step::Box { r: Rect::new(bar.x, bar.y, w, 4.0), radius: 0.0, fill: accent, ring: None });
+            }
+            let text = format!("{:.0}%", power * 100.0);
+            widgets::text_right(
+                ui,
+                bar.x - 6.0,
+                inner.y + (21.0 - lh(13.0)) / 2.0,
+                lh(13.0),
+                &text,
+                TextStyle::new(13.0, SEMIBOLD),
+                ink_2,
+            );
         }
-        let text = format!("{:.0}%", power * 100.0);
+    } else {
         widgets::text_right(
             ui,
-            bar.x - 6.0,
+            inner.right(),
             inner.y + (21.0 - lh(13.0)) / 2.0,
             lh(13.0),
-            &text,
-            TextStyle::new(13.0, SEMIBOLD),
-            ink_2,
+            &doing,
+            TextStyle::new(13.0, 400),
+            ink_3,
         );
     }
 
@@ -436,17 +456,6 @@ fn spark_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
         base,
         &[(&reading, TextStyle::new(28.0, BOLD), ink, 0.0), (&aim, TextStyle::new(14.0, SEMIBOLD), ink_2, 8.0)],
     );
-    let log = p.logs.get(&h.object);
-    let doing = match log.and_then(|l| trend(&l.temps, target)) {
-        Some(Trend::Holding) => ui.tr("Holding").to_string(),
-        Some(Trend::Eta(secs)) => format::duration(secs, s.language()),
-        Some(Trend::Rate(r)) => crate::data::printer::rate_text(r),
-        Some(Trend::Steady) => ui.tr("Steady").to_string(),
-        None => String::new(),
-    };
-    let style = TextStyle::new(13.0, 400);
-    let w = ui.measure(&doing, &style);
-    ui.push_text(inner.right() - w, base, doing, style, ink_3, w);
     if let Some(log) = log {
         let spark = Rect::new(inner.x, inner.bottom() - 30.0, inner.w, 30.0);
         widgets::spark(ui, spark, log, color, (target > 0.0).then_some(target as f32), 10.0);

@@ -109,15 +109,20 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
             crate::data::i18n::Language::Russian => format!("В {label} закончился филамент"),
         }
     };
-    widgets::text_fit(ui, x, inner.y, lh(20.0), &title, TextStyle::new(20.0, BOLD), ink, w);
+    let title_style = TextStyle::new(20.0, BOLD);
+    let title_lines = widgets::wrap(ui, &title, &title_style, w, 2);
+    for (i, line) in title_lines.iter().enumerate() {
+        widgets::text(ui, x, inner.y + i as f32 * lh(20.0), lh(20.0), line, title_style, ink);
+    }
     let name = |slot: usize| b.slot(slot).map_or_else(|| slot.to_string(), |sl| sl.label.clone());
     let hint = hint(r, &label, loading.map(|slot| (slot, name(slot))), s.language());
     let style = TextStyle::new(14.0, 400);
+    let hint_y = inner.y + title_lines.len() as f32 * lh(20.0);
     let lines = widgets::wrap(ui, &hint, &style, w, 4);
     for (i, line) in lines.iter().enumerate() {
-        widgets::text(ui, x, inner.y + lh(20.0) + i as f32 * lh(14.0), lh(14.0), line, style, ink_2);
+        widgets::text(ui, x, hint_y + i as f32 * lh(14.0), lh(14.0), line, style, ink_2);
     }
-    let mut y = (inner.y + lh(20.0) + lines.len() as f32 * lh(14.0)).max(inner.y + 50.0) + GAP;
+    let mut y = (hint_y + lines.len() as f32 * lh(14.0)).max(inner.y + 50.0) + GAP;
 
     if !r.error.is_empty() && loading.is_none() {
         let h = 8.0 + lh(13.0) + 8.0;
@@ -153,7 +158,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
         );
         let sub = match s.language() {
             crate::data::i18n::Language::English => format!("tries {label} again"),
-            crate::data::i18n::Language::Russian => format!("повторно пробует {label}"),
+            crate::data::i18n::Language::Russian => format!("снова пробует {label}"),
         };
         let sub_style = TextStyle::new(11.0, CONTROL);
         let fitted = ui.fit(&sub, &sub_style, resume.w - 12.0);

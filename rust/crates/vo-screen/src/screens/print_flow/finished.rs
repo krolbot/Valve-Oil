@@ -168,7 +168,7 @@ fn idle_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
         inner.x + 12.0,
         inner.y,
         lh(14.0),
-        crate::data::i18n::text(s.language(), &h.name),
+        &crate::data::printer::heater_label(&h.object, s.language()),
         TextStyle::new(14.0, SEMIBOLD),
         ink_2,
     );
