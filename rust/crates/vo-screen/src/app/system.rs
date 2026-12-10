@@ -11,13 +11,16 @@ use crate::data::printer::Klippy;
 use crate::data::status_service::{self, Answer};
 use crate::data::system::{ScreenPrefs, Versions};
 use crate::data::time_zone;
+use crate::data::timelapse;
 use crate::data::vo_status::{self, parse_job};
 use crate::data::wifi;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::panel::backlight;
 use crate::panel::touch::Touch;
-use crate::screens::settings::{self, screen, Act, Ask, Edit, Editing, Local as SettingsView, Pane, TimeZonePage};
+use crate::screens::settings::{
+    self, screen, Act, Ask, Edit, Editing, Local as SettingsView, Pane, TimeZonePage, TimelapsePage,
+};
 use crate::screens::{klipper, Action, Tab, View};
 use crate::ui::keyboard::Keys;
 use crate::ui::slider;
@@ -95,8 +98,6 @@ pub struct Local {
     caselight_sleep_pending: bool,
     /// True once `configfile.settings` has been loaded for the current Klipper session.
     settings_ready: bool,
-    /// Whether Moonraker reported the `timelapse` component on connect.
-    has_timelapse: bool,
     /// True while `machine.timelapse.get_settings` is in flight.
     timelapse_inflight: bool,
     /// Whether a print was running at the previous tick, to refresh timelapse settings on print start.
@@ -167,7 +168,6 @@ impl Local {
             caselight_restore_inflight: false,
             caselight_sleep_pending: false,
             settings_ready: false,
-            has_timelapse: false,
             timelapse_inflight: false,
             was_printing: false,
             start_asked: false,
@@ -299,6 +299,8 @@ impl App {
                 Some(Pane::Network) => {
                     self.load_wifi();
                 }
+                // Timelapse's row says whether it's on, as the printer has it now.
+                Some(Pane::Printer) => self.refresh_timelapse(),
                 Some(Pane::About) => {
                     self.load_time_zone();
                     self.request("printer.info", Value::Null, Req::System(MrReq::PrinterInfo));
@@ -311,11 +313,17 @@ impl App {
         self.saver_pictures();
         let settings = &self.view.settings;
         if self.view.tab != Tab::Settings
-            && (settings.edit.is_some() || settings.ask.is_some() || settings.time_zone.is_some())
+            && (settings.edit.is_some()
+                || settings.ask.is_some()
+                || settings.time_zone.is_some()
+                || settings.timelapse.is_some()
+                || settings.choose.is_some())
         {
             self.view.settings.edit = None;
             self.view.settings.ask = None;
             self.view.settings.time_zone = None;
+            self.view.settings.timelapse = None;
+            self.view.settings.choose = None;
             self.state.system.time_zone.error.clear();
         }
 
@@ -382,7 +390,7 @@ impl App {
             self.woke();
         } else if self.view.standby
             && print_running
-            && self.state.timelapse_enabled
+            && self.state.timelapse.enabled()
             && self.sys.caselight_sleep.is_slept()
         {
             // A timelapse print started while the screen was already asleep: restore the case light.
@@ -399,11 +407,12 @@ impl App {
             self.view.control.leave_move();
             self.view.settings.ask = None;
             self.view.settings.picker = false;
+            self.view.settings.choose = None;
             self.pressed = None;
             self.sys.standby_key = None;
             self.dirty = true;
             if print_running
-                && self.sys.has_timelapse
+                && self.state.timelapse.present
                 && self.state.system.prefs.caselight_sleep
                 && lights::has_caselight(&self.state.printer)
                 && lights::caselight_on(&self.state.printer)
@@ -518,7 +527,7 @@ impl App {
         if should_sleep_caselight(
             self.state.system.prefs.caselight_sleep,
             print_running,
-            self.state.timelapse_enabled,
+            self.state.timelapse.enabled(),
             has_light,
             value,
         ) {
@@ -598,32 +607,82 @@ impl App {
     }
 
     pub(super) fn timelapse_component(&mut self, present: bool) {
-        self.sys.has_timelapse = present;
+        self.state.timelapse.present = present;
         if present {
             self.refresh_timelapse();
         } else {
-            self.state.timelapse_enabled = false;
+            self.state.timelapse.settings = None;
         }
     }
 
     fn refresh_timelapse(&mut self) {
-        if self.state.connected && self.sys.has_timelapse && !self.sys.timelapse_inflight {
+        if self.state.connected && self.state.timelapse.present && !self.sys.timelapse_inflight {
             self.sys.timelapse_inflight = true;
             self.request("machine.timelapse.get_settings", Value::Null, Req::Timelapse);
         }
     }
 
+    /// Saves one timelapse setting, as VO UI's `save`: shown at once, then as moonraker-timelapse answers. A setting
+    /// the printer's moonraker.conf sets isn't sent.
+    fn timelapse_save(&mut self, key: &'static str, value: Value) {
+        let tl = &mut self.state.timelapse;
+        if !self.state.connected || tl.locked(key) {
+            return;
+        }
+        let Some(settings) = tl.settings.as_mut() else { return };
+        settings.insert(key.to_string(), value.clone());
+        let call = commands::timelapse_setting(key, value);
+        self.request(call.method, call.params, Req::TimelapsePost);
+    }
+
+    /// moonraker-timelapse's answer to a change: the settings it now has, or, when it refused, a fresh read to show
+    /// them as they are.
+    pub(super) fn timelapse_saved(&mut self, v: Option<&Value>) {
+        match v {
+            Some(v) => self.state.timelapse.set(v),
+            None => self.refresh_timelapse(),
+        }
+    }
+
+    /// A finger went down: where a drag of the Timelapse page's rows starts from.
+    pub(super) fn timelapse_press(&mut self) {
+        if let Some(page) = self.view.settings.timelapse.as_mut() {
+            page.drag_from = Some(page.top);
+        }
+    }
+
+    /// Dragging the Timelapse page's rows scrolls them a row at a time.
+    pub(super) fn timelapse_drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        if self.view.tab != Tab::Settings
+            || self.view.settings.choose.is_some()
+            || !settings::timelapse::list_rect().contains(from.0, from.1)
+        {
+            return;
+        }
+        let Some(page) = self.view.settings.timelapse.as_mut() else { return };
+        let Some(base) = page.drag_from else { return };
+        let last = settings::timelapse::last_top(self.state.timelapse.rows(page.group).len());
+        let rows = ((from.1 - to.1) / settings::timelapse::ROW).round() as isize;
+        let top = (base as isize + rows).clamp(0, last as isize) as usize;
+        if top != page.top {
+            page.top = top;
+            self.dirty = true;
+        }
+    }
+
     pub(super) fn timelapse_reply(&mut self, v: Option<&Value>) {
         self.sys.timelapse_inflight = false;
-        if let Some(v) = v {
-            self.state.timelapse_enabled = v["enabled"].as_bool().unwrap_or(false);
+        self.dirty = true;
+        match v {
+            Some(v) => self.state.timelapse.set(v),
+            None => self.state.timelapse.failed = true,
         }
         let print_running = self.print_running();
         if std::mem::take(&mut self.sys.caselight_sleep_pending) && self.view.standby {
             self.sleep_caselight(print_running);
         } else if self.view.standby
             && print_running
-            && self.state.timelapse_enabled
+            && self.state.timelapse.enabled()
             && self.sys.caselight_sleep.is_slept()
         {
             self.wake_caselight();
@@ -678,6 +737,8 @@ impl App {
                 local.ask = None;
                 local.page = 0;
                 local.time_zone = None;
+                local.timelapse = None;
+                local.choose = None;
             }
             Act::TimeZone => {
                 let Some(info) = &self.state.system.time_zone.info else { return };
@@ -732,6 +793,48 @@ impl App {
                 self.send(commands::caselight_sleep(enabled));
             }
             Act::MotorsOff(m) => self.send(commands::motors_off_minutes(m)),
+            Act::Choose(c) => local.choose = c,
+            Act::Tune(tune) => {
+                local.choose = None;
+                if self.state.printer.klippy == Klippy::Ready {
+                    self.send(commands::vo_choice("vo_load_alert_tune", &tune));
+                }
+            }
+            Act::PlayTune => {
+                let tune = settings::printer::tune(&self.state.printer);
+                if self.state.printer.klippy == Klippy::Ready && tune != "off" {
+                    self.send(commands::load_alert_test(tune));
+                }
+            }
+            Act::AlertLight(on) => {
+                if self.state.printer.klippy == Klippy::Ready {
+                    self.send(commands::vo_switch("vo_load_alert_light", on));
+                }
+            }
+            Act::Timelapse => {
+                local.timelapse = Some(TimelapsePage::default());
+                local.choose = None;
+                self.refresh_timelapse();
+                let call = commands::webcams();
+                self.request(call.method, call.params, Req::Webcams);
+            }
+            Act::TimelapseGroup(group) => {
+                if let Some(page) = local.timelapse.as_mut() {
+                    *page = TimelapsePage { group, top: 0, drag_from: None };
+                }
+            }
+            Act::TimelapseSwitch(key, on) => self.timelapse_save(key, json!(on)),
+            Act::TimelapseStep(key, up) => {
+                let Some(row) = timelapse::find(key) else { return };
+                let value = self.state.timelapse.number(key);
+                if let Some(next) = timelapse::step(row.kind, value, up) {
+                    self.timelapse_save(key, timelapse::json_number(next));
+                }
+            }
+            Act::TimelapseChoice(key, value) => {
+                local.choose = None;
+                self.timelapse_save(key, json!(value));
+            }
             Act::SaverPicker(open) => {
                 local.picker = open;
                 if open {
@@ -854,6 +957,8 @@ impl App {
             Act::Back => {
                 local.edit = None;
                 local.time_zone = None;
+                local.timelapse = None;
+                local.choose = None;
                 self.state.system.time_zone.error.clear();
             }
             Act::Done => self.done(),
@@ -1469,6 +1574,86 @@ mod tests {
         app.status_reply(Reply { call: Call::SetClock, result: Ok(Answer { status: 503, body }) });
         assert_eq!(app.state.system.time_zone.clock_error, "Moonraker didn't answer, so the clock wasn't changed.");
         assert!(!app.state.twelve_hour);
+    }
+
+    fn asked(app: &App, f: fn(&Req) -> bool) -> usize {
+        app.pending.values().filter(|r| f(r)).count()
+    }
+
+    #[test]
+    fn the_timelapse_page_saves_each_change_as_vo_ui_does() {
+        let mut app = app("tests/fixtures/settings-printer.json");
+        app.state.connected = true;
+        app.state.timelapse.cameras.clear();
+        app.settings_act(Act::Timelapse);
+        assert!(app.view.settings.timelapse.is_some());
+        assert_eq!(asked(&app, |r| matches!(r, Req::Webcams)), 1, "the cameras are read");
+        assert_eq!(asked(&app, |r| matches!(r, Req::Timelapse)), 1, "and the settings again");
+        app.reply(Req::Webcams, json!({"webcams": [{"name": "Chamber", "uid": "5c1e8a", "enabled": true}]}));
+        assert_eq!(app.state.timelapse.cameras.len(), 1);
+
+        // − on Delay Compensation shows at once and is posted.
+        app.settings_act(Act::TimelapseStep("stream_delay_compensation", false));
+        assert_eq!(app.state.timelapse.number("stream_delay_compensation"), 0.04);
+        assert_eq!(asked(&app, |r| matches!(r, Req::TimelapsePost)), 1);
+        app.settings_act(Act::TimelapseSwitch("enabled", false));
+        assert!(!app.state.timelapse.enabled());
+        // moonraker-timelapse's answer is what shows.
+        app.reply(Req::TimelapsePost, json!({"enabled": true, "stream_delay_compensation": 0.04}));
+        assert!(app.state.timelapse.enabled());
+
+        // A setting the printer's moonraker.conf sets isn't sent.
+        app.state.timelapse.settings.as_mut().unwrap().insert("blockedsettings".into(), json!(["mode"]));
+        let before = asked(&app, |r| matches!(r, Req::TimelapsePost));
+        app.settings_act(Act::TimelapseChoice("mode", "hyperlapse".into()));
+        assert_eq!(asked(&app, |r| matches!(r, Req::TimelapsePost)), before);
+        assert_eq!(app.state.timelapse.text("mode"), "");
+
+        // A list closes when one is picked.
+        app.settings_act(Act::Choose(Some(settings::Choose::ParkPosition)));
+        app.settings_act(Act::TimelapseChoice("parkpos", "center".into()));
+        assert_eq!(app.view.settings.choose, None);
+        assert_eq!(app.state.timelapse.text("parkpos"), "center");
+
+        // A change from VO UI or Fluidd shows here.
+        app.notify("notify_timelapse_event", json!([{"action": "newsetting", "parkpos": "back_right"}]));
+        assert_eq!(app.state.timelapse.text("parkpos"), "back_right");
+
+        app.settings_act(Act::Back);
+        assert!(app.view.settings.timelapse.is_none());
+    }
+
+    #[test]
+    fn dragging_the_timelapse_page_scrolls_a_row_at_a_time() {
+        let mut app = app("tests/fixtures/settings-timelapse-parking.json");
+        let rows = app.state.timelapse.rows(crate::data::timelapse::Group::Parking).len();
+        assert_eq!(rows, 10, "parked at a corner without firmware retraction");
+        let last = settings::timelapse::last_top(rows);
+        app.view.settings.timelapse.as_mut().unwrap().top = 0;
+        app.timelapse_press();
+        app.timelapse_drag((400.0, 300.0), (400.0, 300.0 - 2.0 * settings::timelapse::ROW));
+        assert_eq!(app.view.settings.timelapse.as_ref().unwrap().top, 2);
+        app.timelapse_drag((400.0, 300.0), (400.0, 0.0));
+        assert_eq!(app.view.settings.timelapse.as_ref().unwrap().top, last, "no further than the last row");
+        app.timelapse_press();
+        app.timelapse_drag((400.0, 100.0), (400.0, 470.0));
+        assert_eq!(app.view.settings.timelapse.as_ref().unwrap().top, 0);
+    }
+
+    #[test]
+    fn the_load_alert_is_saved_and_played_with_klipper_ready() {
+        let mut app = app("tests/fixtures/settings-printer.json");
+        app.state.printer.klippy = Klippy::Ready;
+        app.settings_act(Act::Choose(Some(settings::Choose::Tune)));
+        app.settings_act(Act::Tune("morse".into()));
+        assert_eq!(app.view.settings.choose, None);
+        app.settings_act(Act::PlayTune);
+        app.settings_act(Act::AlertLight(false));
+        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 3);
+        app.state.printer.klippy = Klippy::Shutdown;
+        app.settings_act(Act::PlayTune);
+        app.settings_act(Act::AlertLight(true));
+        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 3, "nothing while Klipper isn't ready");
     }
 
     #[test]

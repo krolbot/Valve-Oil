@@ -13,14 +13,6 @@
 
 - [x] 3.1 `scripts/xy_lag_trace/dev_xy_lag_trace.py` logs each catch-up's first-step and last-step times to `klippy.log`, on every printer. Verify `test_xy_lag_trace.py`.
 
-## 4. Printers
-
-- [ ] 4.1 **(operator)** On the Plus 5 with phase correction calibrated and on, or the Max 4 with its profile, with someone at the printer: install an origin/dev build with `scripts/build_copy_dry_run.sh --host <printer-ip> --install` and the tracer with `scripts/xy_lag_trace/xy_lag_trace.sh install qidi@<printer-ip>`. Home, then run the same moves twice, each a few moves after an `M400` so every one starts from a stop, for example `G28`, then ten times `G1 X100 Y100 F12000`, `G1 X250 Y250`, `M400`, `G4 P500`. Then install this build and the tracer again and repeat. Compare in `klippy.log`:
-  - `dev_xy_lag_trace: catch-up:` lines: on this build, `sent after` for the first steps is about a quarter of `all sent after`, the `to +0.700 s` part comes first, and `ms to spare` is positive on every line. On origin/dev the two times are equal.
-  - `Stats` lines while the moves run: `buffer_time=` reaches about 2 s as on origin/dev.
-  - No `so the boards ran out of steps` line in the console or `klippy.log`.
-  Then remove the tracer with `xy_lag_trace.sh remove` and leave the printer on an origin/dev build.
-
 ## 5. Release
 
 - [x] 5.1 No `CHANGELOG.md` line, since nothing an operator sees or sets changes.

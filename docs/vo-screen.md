@@ -54,6 +54,10 @@ Control's **Move** tab moves only homed axes, unless you turn on **No homing**, 
 
 The VO screen's clock is in the printer's [time zone](settings.md#time-zone). **Settings → About** shows it with the printer's time, and tapping it lists the zones by region, each with its time now. Tapping one sets the printer's zone, and the clock follows. Under it, **Clock** picks the printer's [clock](settings.md#clock), 12-hour or 24-hour, or the one the time zone gives, for the VO screen, Valve Oil UI, and Fluidd.
 
+## Printer settings
+
+The VO screen's **Settings → Printer** has **Motors off when idle**, the [load alert](qidi-box.md#load-alert)'s tune with **Play** and its RGB light, and **Timelapse**. **Timelapse** opens the [timelapse](https://github.com/mainsail-crew/moonraker-timelapse) settings that Valve Oil UI's Settings → Timelapse and Fluidd's timelapse settings have, in three tabs: **Capture**, **Parking**, and **Render**. Drag a tab's list to see the rest of it. A setting your `moonraker.conf` sets is shown but can't be changed. A change on any of them shows on the others.
+
 ## If the VO screen keeps stopping
 
 When the VO screen stops again and again, or doesn't support the printer's touchscreen, QIDI's app takes the touchscreen until the printer restarts. **Settings → Touchscreen** in Valve Oil UI says so, with the VO screen's last message. **Try the VO screen again** starts it once more, and restarting the printer does too. The VO screen stays your choice.

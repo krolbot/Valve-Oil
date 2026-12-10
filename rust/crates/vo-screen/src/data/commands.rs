@@ -141,6 +141,34 @@ pub fn motors_off_minutes(minutes: u32) -> Call {
     Call::gcode(format!("SAVE_VARIABLE VARIABLE=vo_motors_off_minutes VALUE={minutes}"))
 }
 
+/// A switch in Settings → Printer (`voSettingCommand`): 1 or 0.
+pub fn vo_switch(name: &str, on: bool) -> Call {
+    Call::gcode(format!("SAVE_VARIABLE VARIABLE={name} VALUE={}", u8::from(on)))
+}
+
+/// A choice in Settings → Printer (`voSettingCommand`), saved quoted.
+pub fn vo_choice(name: &str, value: &str) -> Call {
+    let value = value.replace('\\', "\\\\").replace('"', "\\\"");
+    Call::gcode(format!("SAVE_VARIABLE VARIABLE={name} VALUE='\"{value}\"'"))
+}
+
+/// The load alert's Play (`PrinterSettings.tsx` `Choice`): the tune chosen, once.
+pub fn load_alert_test(tune: &str) -> Call {
+    Call::gcode(format!("VO_LOAD_ALERT_TEST TUNE={tune}"))
+}
+
+/// One timelapse setting (`components/settings/Timelapse.tsx` `save`).
+pub fn timelapse_setting(key: &str, value: Value) -> Call {
+    let mut params = serde_json::Map::new();
+    params.insert(key.to_string(), value);
+    Call::new("machine.timelapse.post_settings", Value::Object(params))
+}
+
+/// The webcams for the timelapse's camera (`components/settings/Cameras.tsx` `useWebcams`).
+pub fn webcams() -> Call {
+    Call::new("server.webcams.list", Value::Null)
+}
+
 pub fn screensaver(saver: crate::data::system::Saver) -> Call {
     post_item("valve_oil_ui", "vo_screen.screensaver", json!(saver.id()))
 }
@@ -212,6 +240,21 @@ mod tests {
         );
         assert_eq!(motors_off_minutes(30), Call::gcode("SAVE_VARIABLE VARIABLE=vo_motors_off_minutes VALUE=30".into()));
         assert_eq!(motors_off_minutes(0), Call::gcode("SAVE_VARIABLE VARIABLE=vo_motors_off_minutes VALUE=0".into()));
+        assert_eq!(
+            vo_switch("vo_load_alert_light", false),
+            Call::gcode("SAVE_VARIABLE VARIABLE=vo_load_alert_light VALUE=0".into())
+        );
+        assert_eq!(
+            vo_choice("vo_load_alert_tune", "sonar"),
+            Call::gcode(r#"SAVE_VARIABLE VARIABLE=vo_load_alert_tune VALUE='"sonar"'"#.into())
+        );
+        assert_eq!(vo_choice("x", r#"a"b\"#), Call::gcode(r#"SAVE_VARIABLE VARIABLE=x VALUE='"a\"b\\"'"#.into()));
+        assert_eq!(load_alert_test("morse"), Call::gcode("VO_LOAD_ALERT_TEST TUNE=morse".into()));
+        assert_eq!(
+            timelapse_setting("park_time", json!(0.5)),
+            Call::new("machine.timelapse.post_settings", json!({"park_time": 0.5}))
+        );
+        assert_eq!(webcams().method, "server.webcams.list");
         assert_eq!(firmware_restart().method, "printer.firmware_restart");
         assert_eq!(restart_klipper().method, "printer.restart");
     }

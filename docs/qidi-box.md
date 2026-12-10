@@ -22,7 +22,7 @@ To load the external spool with a Box attached, select the external spool on the
 
 When an external spool load is ready for filament, the printer plays a tune on its beeper, with or without a Box. The RGB light breathes amber on the Max 4, Plus 5, and Smart 5. When the filament reaches the toolhead, the printer answers with the tune's second half, the light shows green for a moment, and then the light goes back to how you had it. If you haven't pushed the filament in, the tune plays again after 20 seconds, then every 45 seconds for 5 minutes. The light keeps breathing until the load ends.
 
-Choose the tune, or turn it off, under **Alerts** in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings). **Play** lets you hear it first. The tunes are rhythms, since the beeper has one pitch:
+Choose the tune, or turn it off, under **Alerts** in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings) or on the VO screen's [Settings → Printer](vo-screen.md#printer-settings). **Play** lets you hear it first. The tunes are rhythms, since the beeper has one pitch:
 
 | Tune | While waiting | When the filament goes in |
 |---|---|---|
