@@ -1,8 +1,9 @@
 // Reloads open tabs once after a new build is installed: the build writes version.json, which the
-// web server serves uncached; check it every 5 minutes and whenever the tab is shown again.
+// web server serves uncached; check it every 5 minutes while the tab is shown, and whenever it is shown again.
 const INTERVAL = 5 * 60 * 1000
 
 async function check() {
+  if (document.hidden) return
   try {
     const r = await fetch('./version.json', { cache: 'no-store' })
     if (!r.ok) return
