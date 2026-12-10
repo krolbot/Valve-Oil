@@ -14,7 +14,7 @@
 
 - [x] 3.1 Add Russian fixtures for representative home, printing, settings, error, and screensaver states; verify every fixture remains redraw-equivalent with `cargo test -p vo-screen`.
 - [x] 3.2 Render all native fixtures in Russian and English at 800×480 outside the repository and inspect Cyrillic, wrapping, containment, and controls.
-- [ ] 3.3 Verify `cargo fmt --all --check`, `cargo clippy -p vo-screen --all-targets -- -D warnings`, OpenSpec strict validation, and `python3 scripts/check_changed.py`. The local changed-path check remains incomplete if its supported Docker ARM64 build reaches the host's missing emulation and fails with `exec format error`; project CI must run that build for the published exact head.
+- [x] 3.3 Verify `cargo fmt --all --check`, `cargo clippy -p vo-screen --all-targets -- -D warnings`, OpenSpec strict validation, and `python3 scripts/check_changed.py`. The local changed-path check reached its supported Docker ARM64 build and failed with the host's missing emulation (`exec format error`); the exact PR head passed the full changed-path workflow on its native ARM64 runner, including the reproducible `vo-services` build.
 
 ## Workflow follow-up
 
