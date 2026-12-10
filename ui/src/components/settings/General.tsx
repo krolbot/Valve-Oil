@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Globe, Monitor, Moon, RotateCcw, SlidersHorizontal, Sun, TriangleAlert, Upload, X } from 'lucide-react'
 import { confirm, Segmented } from '../ui'
 import { attempt, toast } from '../toast'
@@ -16,7 +16,7 @@ import { clockPick, type ClockPick } from './clock'
 import { pickClock, printerClock } from '../../state/printer-clock'
 import { ICON_MAX_BYTES, iconFileProblem, iconHref, isSvgIcon, PALETTE } from '../../lib/identity'
 import type { MessageKey } from '../../i18n'
-import { previewColor, useAccentColor, useCurrentIcon, useIcon } from '../../state/identity'
+import { previewColor as showPreview, useAccentColor, useCurrentIcon, useIcon } from '../../state/identity'
 import { fmtBytes } from '../../lib/format'
 
 export function GeneralSettings() {
@@ -66,8 +66,25 @@ export function GeneralSettings() {
   )
 }
 
-/** How often the printer's time beside its zone is read again. */
-const CLOCK_MS = 15_000
+/** The time in the printer's zone, beside it: changed at each new minute while the tab is shown. */
+function ZoneTime({ zone }: { zone: string }) {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const tick = () => {
+      clearTimeout(timer)
+      if (document.hidden) return
+      const date = new Date()
+      setNow(date)
+      timer = setTimeout(tick, 60_000 - (date.getTime() % 60_000) + 50)
+    }
+    tick()
+    document.addEventListener('visibilitychange', tick)
+    return () => (clearTimeout(timer), document.removeEventListener('visibilitychange', tick))
+  }, [zone])
+  const clock = zoneClock(zone, locale(), now)
+  return <>{clock ? t('settings.general.time_zone_sub_clock', { time: clock }) : t('settings.general.time_zone_sub')}</>
+}
 
 /** The printer's system time zone, which its clock, the VO screen, and the update window use. Set as root by the status
  * service; this browser's zone is offered when it differs. */
@@ -76,8 +93,22 @@ function TimeZoneRow() {
   // An older Valve Oil, whose status service doesn't set the zone.
   const [absent, setAbsent] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [now, setNow] = useState(() => new Date())
   const [browser] = useState(voBrowserTimezone)
+  // About 420 zones; built again only when the list or the zone changes.
+  const options = useMemo(
+    () =>
+      status &&
+      zoneGroups(status.zones, status.zone).map((group) => (
+        <optgroup key={group.region} label={group.region}>
+          {group.zones.map((zone) => (
+            <option key={zone} value={zone}>
+              {zoneLabel(zone)}
+            </option>
+          ))}
+        </optgroup>
+      )),
+    [status],
+  )
 
   useEffect(() => {
     const controller = new AbortController()
@@ -86,8 +117,7 @@ function TimeZoneRow() {
       .catch((e) => {
         if (e instanceof VoStatusRequestError && e.status === 404) setAbsent(true)
       })
-    const timer = setInterval(() => setNow(new Date()), CLOCK_MS)
-    return () => (controller.abort(), clearInterval(timer))
+    return () => controller.abort()
   }, [])
 
   if (absent) return null
@@ -97,7 +127,6 @@ function TimeZoneRow() {
     try {
       const parsed = parseTimeZone(await statusRequest('/time-zone', 'POST', undefined, { zone }))
       if (parsed) setStatus(parsed)
-      setNow(new Date())
       // The Updates screen reads its window in this zone.
       void poll()
     } catch (e) {
@@ -106,22 +135,12 @@ function TimeZoneRow() {
       setSaving(false)
     }
   }
-  const clock = status && zoneClock(status.zone, locale(), now)
   const offered = status && browser && browser !== status.zone && status.zones.includes(browser) ? browser : null
   return (
-    <Row id="time-zone" title={t('settings.general.time_zone')} sub={clock ? t('settings.general.time_zone_sub_clock', { time: clock }) : t('settings.general.time_zone_sub')}>
+    <Row id="time-zone" title={t('settings.general.time_zone')} sub={status ? <ZoneTime zone={status.zone} /> : t('settings.general.time_zone_sub')}>
       <select className="field w-auto max-w-full" aria-label={t('settings.general.time_zone')} value={status?.zone ?? ''} disabled={!status || saving} onChange={(e) => void set(e.target.value)}>
         {!status && <option value="">…</option>}
-        {status &&
-          zoneGroups(status.zones, status.zone).map((group) => (
-            <optgroup key={group.region} label={group.region}>
-              {group.zones.map((zone) => (
-                <option key={zone} value={zone}>
-                  {zoneLabel(zone)}
-                </option>
-              ))}
-            </optgroup>
-          ))}
+        {options}
       </select>
       {offered && (
         <button className="btn btn-sm" disabled={saving} onClick={() => void set(offered)}>
@@ -179,6 +198,22 @@ function ClockRow() {
 }
 
 /** The accent color: shown while it's picked, saved once the picker closes. */
+// Dragging in the color picker restyles the page and redraws the tab icon; once a frame is as often as anyone sees it.
+let previewFrame = 0
+let previewed: string | null = null
+function previewSoon(color: string) {
+  previewed = color
+  previewFrame ||= requestAnimationFrame(() => {
+    previewFrame = 0
+    showPreview(previewed)
+  })
+}
+function previewColor(color: null) {
+  cancelAnimationFrame(previewFrame)
+  previewFrame = 0
+  showPreview(color)
+}
+
 function ColorRow() {
   const [color, setColor] = useAccentColor()
   const [draft, setDraft] = useState<string | null>(null)
@@ -231,7 +266,7 @@ function ColorRow() {
         aria-label={t('settings.general.color')}
         // i18n-ignore: Valve Oil's amber, the default accent
         value={draft ?? color ?? '#f2b05a'}
-        onChange={(e) => (setDraft(e.target.value), previewColor(e.target.value))}
+        onChange={(e) => (setDraft(e.target.value), previewSoon(e.target.value))}
       />
       <button className="btn btn-sm" disabled={!color} onClick={() => void attempt(() => setColor(null))}>
         <RotateCcw size={13} /> {t('settings.general.color_default')}
@@ -298,7 +333,7 @@ async function resetPreferences() {
   if (!ok) return
   await attempt(async () => {
     const stored = await getItem<Record<string, unknown>>(VALVE_OIL_UI)
-    for (const key of Object.keys(stored ?? {})) if (!KEEP_DB.has(key)) await deleteItem(VALVE_OIL_UI, key)
+    await Promise.all(Object.keys(stored ?? {}).filter((key) => !KEEP_DB.has(key)).map((key) => deleteItem(VALVE_OIL_UI, key)))
     try {
       for (const key of Object.keys(localStorage)) if (key.startsWith('vo-') && !KEEP.has(key)) localStorage.removeItem(key)
     } catch {

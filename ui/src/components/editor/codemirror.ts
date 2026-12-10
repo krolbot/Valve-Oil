@@ -3,7 +3,7 @@
 
 import { basicSetup } from 'codemirror'
 import { EditorView, keymap } from '@codemirror/view'
-import { Compartment, EditorState, type Extension } from '@codemirror/state'
+import { Compartment, EditorState, Text, type Extension } from '@codemirror/state'
 import { HighlightStyle, StreamLanguage, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { indentWithTab } from '@codemirror/commands'
 import { closeSearchPanel, openSearchPanel, search, searchPanelOpen } from '@codemirror/search'
@@ -19,6 +19,10 @@ import { t as tr } from '../../i18n'
 
 export type EditorHandle = {
   getText: () => string
+  /** The text now, as CodeMirror holds it; cheap, for marking it saved once the save finishes. */
+  getDoc: () => Text
+  /** The text that is saved now: the editor says it's changed only while it differs from this. */
+  markSaved: (doc: Text) => void
   focus: () => void
   toggleSearch: () => void
   setDark: (dark: boolean) => void
@@ -92,8 +96,22 @@ const theme = (dark: boolean) =>
     { dark },
   )
 
-export function createEditor(parent: HTMLElement, opts: { doc: string; filename: string; readOnly: boolean; dark: boolean; onChange: (text: string) => void; onSave: () => void }): EditorHandle {
+/** The text as CodeMirror splits it into lines. */
+const toDoc = (text: string) => Text.of(text.split(/\r\n?|\n/))
+
+/**
+ * `doc` is the text to edit and `saved` the file's text, which differ for a kept draft. `onDirty` says when the text
+ * starts or stops differing from what's saved. CodeMirror compares its own document trees, which share every part an
+ * edit didn't touch, so a keystroke doesn't copy or compare the whole file.
+ */
+export function createEditor(parent: HTMLElement, opts: { doc: string; saved: string; filename: string; readOnly: boolean; dark: boolean; onDirty: (dirty: boolean) => void; onSave: () => void }): EditorHandle {
   const themeSlot = new Compartment()
+  let savedDoc: Text | null = null
+  let dirty = false
+  const check = (doc: Text) => {
+    const now = !doc.eq(savedDoc!)
+    if (now !== dirty) (dirty = now), opts.onDirty(now)
+  }
   const view = new EditorView({
     parent,
     state: EditorState.create({
@@ -134,12 +152,20 @@ export function createEditor(parent: HTMLElement, opts: { doc: string; filename:
         EditorView.editable.of(!opts.readOnly),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' }),
-        EditorView.updateListener.of((u) => u.docChanged && opts.onChange(u.state.doc.toString())),
+        EditorView.updateListener.of((u) => u.docChanged && check(u.state.doc)),
       ],
     }),
   })
+  savedDoc = opts.saved === opts.doc ? view.state.doc : toDoc(opts.saved)
+  dirty = !view.state.doc.eq(savedDoc)
   return {
     getText: () => view.state.doc.toString(),
+    getDoc: () => view.state.doc,
+    markSaved: (doc) => {
+      savedDoc = doc
+      dirty = false
+      check(view.state.doc)
+    },
     focus: () => view.focus(),
     toggleSearch: () => (searchPanelOpen(view.state) ? closeSearchPanel(view) : openSearchPanel(view)),
     setDark: (dark) => view.dispatch({ effects: themeSlot.reconfigure(theme(dark)) }),

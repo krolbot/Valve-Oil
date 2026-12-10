@@ -3,7 +3,7 @@ import { ExternalLink, Info } from 'lucide-react'
 import { Card, KV } from '../ui'
 import { fluiddUrl } from '../../lib/links'
 import { client, useConnected } from '../../state/printer'
-import { useValveOil, useValveOilView, watchValveOil } from '../../state/valve-oil'
+import { readValveOilOnce, useValveOil, useValveOilView } from '../../state/valve-oil'
 import { href } from '../../lib/router'
 import { t } from '../../i18n'
 import { klipperVersion, moonrakerVersion } from './versions'
@@ -35,7 +35,8 @@ function useVersions(): Versions {
 }
 
 export function AboutSettings() {
-  useEffect(watchValveOil, [])
+  // The versions here change only with an update, which the page hears of through Klipper's warnings.
+  useEffect(readValveOilOnce, [])
   const s = useValveOil()
   const view = useValveOilView()
   const v = useVersions()
