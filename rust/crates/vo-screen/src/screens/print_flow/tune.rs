@@ -1,11 +1,13 @@
 //! Tune (mockup `tune`, approved 2026-12-06): VO UI's Tune panel as − value + rows. The heater targets the printer
-//! has, speed, flow, and Z offset on the left; the fans it has, Objects and Pause at layer when the print offers them,
-//! and the temperature and Z offset steps on the right. Touching a heater's target opens the keypad.
+//! has, speed, flow, and Z offset on the left; the fans it has and the polar cooler's switch where it is offered,
+//! Objects and Pause at layer when the print offers them, and the Z offset steps on the right. Heater targets step by
+//! 5°, and touching one opens the keypad for any other.
 
 use super::super::frame::CONTENT;
+use super::Z_STEPS;
 use super::{heater_range, next, objects, pause_layer, shown, value_text, Knob, PrintAction, PrintView};
-use super::{TEMP_STEPS, Z_STEPS};
 use crate::data::commands::print::tune_fans;
+use crate::data::control::polar_cooler;
 use crate::data::heaters;
 use crate::data::printer::heater_label;
 use crate::data::state::State;
@@ -15,6 +17,7 @@ use crate::gfx::text::{baseline, TextStyle};
 use crate::ui::frame::Ui;
 use crate::ui::keypad::{self, Key};
 use crate::ui::step::{Ring, Step};
+use crate::ui::toggle;
 use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL, SEMIBOLD};
 
 use super::super::Action;
@@ -54,15 +57,21 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
         step_row(ui, r, s, view, knob, name, sub.as_deref(), *color, i > 0);
     }
 
-    // Fans, Objects and Pause at layer, and the temperature and Z steps.
+    // Fans and the polar cooler, Objects and Pause at layer, and the Z steps.
     let mut y = right.y;
     let fans = tune_fans(p);
-    if !fans.is_empty() {
-        let card = Rect::new(right.x, y, right.w, ROW * fans.len() as f32);
+    let polar = polar_cooler(p);
+    let rows = fans.len() + polar.is_some() as usize;
+    if rows > 0 {
+        let card = Rect::new(right.x, y, right.w, ROW * rows as f32);
         widgets::card(ui, card);
         for (i, fan) in fans.iter().enumerate() {
             let r = Rect::new(card.x, card.y + i as f32 * ROW, card.w, ROW);
             step_row(ui, r, s, view, &Knob::Fan(fan.object.clone()), fan.label, None, None, i > 0);
+        }
+        if let Some(on) = polar {
+            let r = Rect::new(card.x, card.y + fans.len() as f32 * ROW, card.w, ROW);
+            switch_row(ui, r, "Polar cooler", on, Action::Print(PrintAction::PolarCooler), !fans.is_empty());
         }
         y = card.bottom() + GAP;
     }
@@ -86,31 +95,32 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
         two_line_button(ui, r, title, &sub, Action::Print(action));
     }
 
-    // Two rows of chips, 48 tall and 8 apart, their chips starting after the longer label, as VO UI's Tune puts
-    // Temp step beside Z step.
-    let style = widgets::SECTION_LABEL;
-    let label_w =
-        ["Temp step", "Z step"].iter().map(|l| ui.measure(&ui.tr(l).to_uppercase(), &style)).fold(0.0, f32::max);
-    let x0 = right.x + label_w + 8.0;
-    let chips = |ui: &mut Ui<Action>,
-                 y: f32,
-                 label: &'static str,
-                 texts: &[String],
-                 chosen: usize,
-                 act: &dyn Fn(usize) -> PrintAction| {
-        let row = Rect::new(right.x, y, right.w, 48.0);
-        widgets::section_label(ui, row.x, row.center_y() - lh(11.0) / 2.0, ui.tr(label));
-        let w = (row.right() - x0 - 8.0 * (Z_STEPS.len() as f32 - 1.0)) / Z_STEPS.len() as f32;
-        for (i, text) in texts.iter().enumerate() {
-            let kind = if i == chosen { ButtonKind::On } else { ButtonKind::Plain };
-            let r = Rect::new(x0 + i as f32 * (w + 8.0), row.y, w, row.h);
-            widgets::button(ui, r, kind, Label::new(text, 15.0), Action::Print(act(i)), true);
-        }
-    };
-    let temps: Vec<String> = TEMP_STEPS.iter().map(|s| format!("{s}°")).collect();
-    let zs: Vec<String> = Z_STEPS.iter().map(|s| format!("{s}")).collect();
-    chips(ui, right.bottom() - 104.0, "Temp step", &temps, view.temp_step, &PrintAction::TempStep);
-    chips(ui, right.bottom() - 48.0, "Z step", &zs, view.z_step, &PrintAction::ZStep);
+    // The Z steps along the bottom, 48 tall, their chips after the label.
+    let row = Rect::new(right.x, right.bottom() - 48.0, right.w, 48.0);
+    let label = ui.tr("Z step");
+    let x0 = right.x + ui.measure(&label.to_uppercase(), &widgets::SECTION_LABEL) + 8.0;
+    widgets::section_label(ui, row.x, row.center_y() - lh(11.0) / 2.0, label);
+    let w = (row.right() - x0 - 8.0 * (Z_STEPS.len() as f32 - 1.0)) / Z_STEPS.len() as f32;
+    for (i, step) in Z_STEPS.iter().enumerate() {
+        let kind = if i == view.z_step { ButtonKind::On } else { ButtonKind::Plain };
+        let r = Rect::new(x0 + i as f32 * (w + 8.0), row.y, w, row.h);
+        widgets::button(ui, r, kind, Label::new(&format!("{step}"), 15.0), Action::Print(PrintAction::ZStep(i)), true);
+    }
+}
+
+/// A row with its name and a switch at the right, the whole row its touch target. A row after the first has a line
+/// along its top.
+fn switch_row(ui: &mut Ui<Action>, r: Rect, name: &'static str, on: bool, action: Action, line: bool) {
+    let t = ui.theme;
+    let (ink, line_color) = (t.ink, t.line);
+    if line {
+        ui.push(Step::Box { r: Rect::new(r.x, r.y, r.w, 1.0), radius: 0.0, fill: line_color, ring: None });
+    }
+    let name_h = 15.0 * 1.25;
+    let name = ui.tr(name);
+    widgets::text(ui, r.x + 12.0, r.center_y() - name_h / 2.0, name_h, name, TextStyle::new(15.0, SEMIBOLD), ink);
+    let x = r.right() - 12.0 - toggle::WIDTH;
+    toggle::toggle(ui, x, r.center_y() - toggle::HEIGHT / 2.0, on, r, action, true);
 }
 
 /// The mockup's `StepRow`: an optional swatch, the name over a line, and − value +. A row after the first has a line
@@ -254,7 +264,25 @@ pub fn keypad(ui: &mut Ui<Action>, s: &State, screen: Rect, heater: &str, entry:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gfx::color::Theme;
+    use crate::gfx::text::Fonts;
+    use crate::screens::{build, Look};
     use serde_json::json;
+    use std::path::Path;
+
+    fn offered(name: &str) -> Vec<Action> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+        let (s, v) = crate::fixture::load(&path).unwrap();
+        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
+        build(&s, &look, &v, &Fonts::new(), None).hits.into_iter().map(|(_, a)| a).collect()
+    }
+
+    #[test]
+    fn polar_cooler_switch_only_where_offered() {
+        let polar = Action::Print(PrintAction::PolarCooler);
+        assert!(offered("tune-polar-cooler.json").contains(&polar));
+        assert!(!offered("tune.json").contains(&polar), "no polar cooler on this printer");
+    }
 
     #[test]
     fn keypad_takes_targets_in_range() {

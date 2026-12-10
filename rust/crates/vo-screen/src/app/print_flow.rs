@@ -203,7 +203,11 @@ impl App {
             }
             PrintAction::Key(key) => self.keypad_key(key, now),
             PrintAction::ZStep(i) => self.view.print.z_step = i.min(pf::Z_STEPS.len() - 1),
-            PrintAction::TempStep(i) => self.view.print.temp_step = i.min(pf::TEMP_STEPS.len() - 1),
+            PrintAction::PolarCooler => {
+                if let Some(on) = crate::data::control::polar_cooler(&self.state.printer) {
+                    self.send(Call::gcode(crate::data::control::polar_cooler_switch(on)));
+                }
+            }
             PrintAction::Ask(name) => self.view.print.overlay = Some(Overlay::LeaveOut(name)),
             PrintAction::LeaveOut(name) => {
                 self.view.print.overlay = None;
