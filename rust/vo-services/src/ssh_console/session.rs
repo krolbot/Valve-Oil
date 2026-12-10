@@ -1,5 +1,6 @@
 //! One console shell: a process on a pseudo-terminal, the last of its output, and the page showing it.
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -33,10 +34,15 @@ pub struct Session {
     pub pid: i32,
     master: File,
     inner: Mutex<Inner>,
+    /// Held while output is kept and passed to the page, and while a page attaches and is sent what was kept, so each
+    /// piece of output reaches a page once and in order. The page is written outside `inner`, so a page that stops
+    /// reading holds up only this shell's output, not the service's timers or other pages.
+    sending: Mutex<()>,
 }
 
 pub struct Inner {
-    output: Vec<u8>,
+    /// The last [`KEPT_OUTPUT`] bytes, dropped from the front as more comes.
+    output: VecDeque<u8>,
     /// Whether output was dropped from the front, so the kept bytes may start inside a line or a sequence.
     truncated: bool,
     pub peer: Option<Arc<Peer>>,
@@ -92,8 +98,9 @@ impl Session {
             key,
             pid: child.id() as i32,
             master,
+            sending: Mutex::new(()),
             inner: Mutex::new(Inner {
-                output: Vec::new(),
+                output: VecDeque::new(),
                 truncated: false,
                 peer: None,
                 locked: false,
@@ -110,19 +117,23 @@ impl Session {
         self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Hold the order of output and attaching ([`Session::sending`]).
+    pub fn sending(&self) -> MutexGuard<'_, ()> {
+        self.sending.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// Keep output and pass it to the page, unless the session is locked.
     pub fn output(&self, data: &[u8]) {
-        let mut inner = self.lock();
-        inner.output.extend_from_slice(data);
-        if inner.output.len() > KEPT_OUTPUT {
-            let extra = inner.output.len() - KEPT_OUTPUT;
-            inner.output.drain(..extra);
-            inner.truncated = true;
-        }
-        if inner.locked {
-            return;
-        }
-        if let Some(peer) = &inner.peer {
+        let _sending = self.sending();
+        let peer = {
+            let mut inner = self.lock();
+            inner.keep(data);
+            if inner.locked {
+                return;
+            }
+            inner.peer.clone()
+        };
+        if let Some(peer) = peer {
             if peer.send_binary(data).is_err() {
                 peer.close();
             }
@@ -130,14 +141,16 @@ impl Session {
     }
 
     /// The kept output to replay to a page, from the first full line when the start was dropped.
-    pub fn replay(inner: &Inner) -> &[u8] {
-        if !inner.truncated {
-            return &inner.output;
-        }
-        match inner.output.iter().position(|&byte| byte == b'\n') {
-            Some(newline) => &inner.output[newline + 1..],
-            None => &[],
-        }
+    pub fn replay(inner: &Inner) -> Vec<u8> {
+        let skip = if inner.truncated {
+            match inner.output.iter().position(|&byte| byte == b'\n') {
+                Some(newline) => newline + 1,
+                None => return Vec::new(),
+            }
+        } else {
+            0
+        };
+        inner.output.range(skip..).copied().collect()
     }
 
     /// Type into the shell.
@@ -161,6 +174,18 @@ impl Session {
                 libc::kill(-foreground, signal);
             }
             libc::kill(-self.pid, signal);
+        }
+    }
+}
+
+impl Inner {
+    /// Add output to what is kept, dropping as much from the front as goes past [`KEPT_OUTPUT`].
+    fn keep(&mut self, data: &[u8]) {
+        self.output.extend(data);
+        if self.output.len() > KEPT_OUTPUT {
+            let extra = self.output.len() - KEPT_OUTPUT;
+            self.output.drain(..extra);
+            self.truncated = true;
         }
     }
 }
@@ -222,7 +247,7 @@ mod tests {
 
     fn inner(output: &[u8], truncated: bool) -> Inner {
         Inner {
-            output: output.to_vec(),
+            output: output.iter().copied().collect(),
             truncated,
             peer: None,
             locked: false,
@@ -238,6 +263,28 @@ mod tests {
         assert_eq!(Session::replay(&inner(b"abc\ndef", false)), b"abc\ndef");
         assert_eq!(Session::replay(&inner(b"[0mabc\ndef", true)), b"def");
         assert_eq!(Session::replay(&inner(b"abc", true)), b"");
+    }
+
+    #[test]
+    fn the_newest_output_is_kept_and_the_oldest_dropped() {
+        let mut kept = inner(b"", false);
+        let chunk: Vec<u8> = (0..4096u32).map(|index| (index % 251) as u8).collect();
+        let mut all = Vec::new();
+        for _ in 0..(KEPT_OUTPUT / chunk.len() + 10) {
+            kept.keep(&chunk);
+            all.extend_from_slice(&chunk);
+        }
+        kept.keep(b"x\nlast");
+        all.extend_from_slice(b"x\nlast");
+        assert!(kept.truncated);
+        assert_eq!(kept.output.len(), KEPT_OUTPUT);
+        assert!(kept.output.iter().eq(all[all.len() - KEPT_OUTPUT..].iter()));
+        let replay = Session::replay(&kept);
+        let newline = all[all.len() - KEPT_OUTPUT..]
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .unwrap();
+        assert_eq!(replay, all[all.len() - KEPT_OUTPUT + newline + 1..]);
     }
 
     #[test]

@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import sys
+import threading
 import time
 import urllib.parse
 from datetime import datetime, timezone
@@ -753,8 +754,8 @@ for_each_implementation("status", globals(), Status)
 
 
 class StatusTimers(StatusCase):
-    # The timer's caches at a fifth of their time: at the usual 0.05, the 3 s one is 150 ms, which a busy machine
-    # outlasts between two requests.
+    # The timer's caches at a fifth of their time: at the usual 0.05, the 9 s one is 450 ms, which a busy machine
+    # can outlast between two requests.
     time_scale = 0.2
 
     def test_the_timers_next_check_and_its_check_running_are_read_with_their_cache(self) -> None:
@@ -785,8 +786,8 @@ class StatusTimers(StatusCase):
         self.assertEqual(self.post("/api/check-now"), (409, {
             "error": "The update check can't start: an update check is running.",
             "blocked_by": [{"code": "check_running", "message": "an update check is running"}]}))
-        # Each is asked again only once its cache runs out: 3 s for whether the check runs, 30 s for the next one,
-        # 0.6 s and 6 s here.
+        # Each is asked again only once its cache runs out: 9 s for whether the check runs, 30 s for the next one,
+        # 1.8 s and 6 s here. The refused POST changed nothing, so it kept both.
         calls = len(timer_calls())
         self.status()
         self.assertEqual(len(timer_calls()), calls)
@@ -805,4 +806,41 @@ class StatusTimers(StatusCase):
         self.wait_until(lambda: self.status()["check"]["next_at"] is None, "no next check", timeout=12)
 
 
+class StatusShared(StatusCase):
+    # At full time, so the polls a test machine starts together fall inside the second the answer is shared.
+    time_scale = 1.0
+
+    def test_polls_close_together_share_one_answer(self) -> None:
+        # Pages polling within a second of each other, or at once, get one answer made once; an action makes the next
+        # one fresh.
+        self.start()
+
+        def asked() -> int:
+            return len([path for _, path, _ in self.moonraker.requests if path == "/printer/info"])
+
+        def get() -> dict:
+            status, _, data = self.call("GET", "/api/status")
+            self.assertEqual(status, 200)
+            self.status_asked = time.monotonic()
+            return json.loads(data)
+
+        first = get()
+        results: list[dict] = []
+        polls = [threading.Thread(target=lambda: results.append(get())) for _ in range(4)]
+        for poll in polls:
+            poll.start()
+        for poll in polls:
+            poll.join()
+        self.assertEqual(asked(), 1)
+        self.assertEqual(results, [first] * 4)
+        self.post("/api/check-now", raw=b"x")
+        get()
+        self.assertEqual(asked(), 2)
+        # Once the answer is a second old, the next poll makes its own.
+        self.past_shared_status()
+        get()
+        self.assertEqual(asked(), 3)
+
+
 for_each_implementation("status", globals(), StatusTimers)
+for_each_implementation("status", globals(), StatusShared)

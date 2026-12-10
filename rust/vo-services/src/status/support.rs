@@ -164,7 +164,7 @@ pub fn printer_details(status: &Value) -> String {
     ));
     // Logs' local times are in this zone, and change zone where it was set.
     lines.push(format!("Time zone: {}", super::time_zone::current()));
-    lines.push(super::clock::details());
+    lines.push(super::clock::details(&status["clock"]));
     let klipper = &status["klipper"];
     let name = |value: &Value| match value.as_str() {
         Some("valve_oil") => "Valve Oil's",

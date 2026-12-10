@@ -5,13 +5,13 @@
 //! and loaded again in the background when the package or anything the list depends on changes on disk; requests get
 //! the current list meanwhile. A finished job loads it again before its result is reported, so the page never shows a
 //! finished job beside its add-on's earlier state. Each installed add-on's service state is read when it is asked for
-//! ([`service_states`]), not kept with the list.
+//! ([`service_states`]), not kept with the list, and kept for one page poll.
 
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 use vo_common::{command, paths, pytext};
@@ -24,7 +24,21 @@ const KEPT: &str = "/home/qidi/.cache/valve-oil/addons/list.json";
 const MAX_KEPT_BYTES: u64 = 1 << 20;
 const SYSTEMCTL_TIMEOUT: Duration = Duration::from_secs(5);
 const UNIT_DIR: &str = "/etc/systemd/system";
-const HOME: &str = "/home/qidi";
+/// Installs made outside Valve Oil, which the list reports: installer/runtime/addons.py's `foreign_paths` of each
+/// add-on. Only these are watched, not the home folder, whose time changes whenever a shell saves its history.
+const FOREIGN_PATHS: [&str; 8] = [
+    "/home/qidi/octoeverywhere",
+    "/home/qidi/octoeverywhere-env",
+    "/home/qidi/moonraker-obico",
+    "/home/qidi/moonraker-obico-env",
+    "/usr/sbin/tailscaled",
+    "/var/lib/tailscale",
+    "/usr/sbin/zerotier-one",
+    "/var/lib/zerotier-one",
+];
+/// How long the add-ons' service states are kept: one of the page's polls, so viewers polling together, or the
+/// faster polls while a change runs, start `systemctl` once.
+const SERVICE_STATES_SECONDS: f64 = 9.0;
 const LIST_TIMEOUT: Duration = Duration::from_secs(120);
 const LIST_FAILED: &str = "Valve Oil's add-on list could not be read.";
 
@@ -158,7 +172,7 @@ fn list() -> Result<Vec<Entry>, String> {
 }
 
 /// What `addons.sh list` reads: the package manifest, the add-on folders, their records, the unit files, and installs
-/// made outside Valve Oil in the home folder.
+/// made outside Valve Oil.
 fn signature() -> Signature {
     let root = paths::host(ADDONS_ROOT);
     let mut records: Vec<_> = std::fs::read_dir(&root)
@@ -174,7 +188,7 @@ fn signature() -> Signature {
     let mut signature = vec![modified(&paths::host(MANIFEST)), modified(&root)];
     signature.extend(records.iter().map(|path| modified(path)));
     signature.push(modified(&paths::host(UNIT_DIR)));
-    signature.push(modified(&paths::host(HOME)));
+    signature.extend(FOREIGN_PATHS.iter().map(|path| modified(&paths::host(path))));
     signature
 }
 
@@ -223,8 +237,36 @@ fn keep(signature: &Signature, entries: &[Entry]) {
     }
 }
 
-/// Each installed add-on's service state now, as `systemctl is-active` gives it (installer/runtime/addons.py
-/// service_active), in its entry's `service.active`: one `systemctl` for all of them.
+/// The service states last read: the units asked about, when, and `systemctl`'s lines.
+type KeptStates = Option<(Vec<String>, Instant, Vec<String>)>;
+static SERVICE_STATES: Mutex<KeptStates> = Mutex::new(None);
+
+/// Forget the kept service states, after something may have started or stopped a service.
+pub fn forget_service_states() {
+    *SERVICE_STATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+}
+
+/// `systemctl is-active` for `units`, one line each, or as kept from a read of the same units within
+/// [`SERVICE_STATES_SECONDS`].
+fn unit_states(units: Vec<String>) -> Vec<String> {
+    let mut kept = SERVICE_STATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((asked, at, states)) = kept.as_ref() {
+        if *asked == units && at.elapsed() < vo_common::clock::seconds(SERVICE_STATES_SECONDS) {
+            return states.clone();
+        }
+    }
+    let mut args = vec!["is-active"];
+    args.extend(units.iter().map(String::as_str));
+    let states: Vec<String> = command::run(Path::new("systemctl"), &args, SYSTEMCTL_TIMEOUT)
+        .ok()
+        .map(|output| output.stdout.lines().map(|line| line.trim().to_string()).collect())
+        .unwrap_or_default();
+    *kept = Some((units, Instant::now(), states.clone()));
+    states
+}
+
+/// Each installed add-on's service state, as `systemctl is-active` gives it (installer/runtime/addons.py
+/// service_active), in its entry's `service.active`: one `systemctl` for all of them, kept for one page poll.
 pub fn service_states(entries: &mut [Entry]) {
     let units: Vec<String> = entries
         .iter()
@@ -234,14 +276,8 @@ pub fn service_states(entries: &mut [Entry]) {
     if units.is_empty() {
         return;
     }
-    let mut args = vec!["is-active"];
-    args.extend(units.iter().map(String::as_str));
-    let output = command::run(Path::new("systemctl"), &args, SYSTEMCTL_TIMEOUT).ok();
-    let mut states = output
-        .as_ref()
-        .map(|output| output.stdout.lines().map(str::trim).collect::<Vec<_>>())
-        .unwrap_or_default()
-        .into_iter();
+    let states = unit_states(units);
+    let mut states = states.iter().map(String::as_str);
     for entry in entries.iter_mut() {
         let Some(Value::Object(service)) = entry.get_mut("service") else {
             continue;

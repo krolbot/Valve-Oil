@@ -75,6 +75,19 @@ pub fn body() -> Value {
     Value::Object(map)
 }
 
+/// [`body`] as the JSON `GET api/time-zone` sends, with the zone list written once for the process.
+pub fn body_json() -> String {
+    static ZONES_JSON: OnceLock<String> = OnceLock::new();
+    let zones = ZONES_JSON.get_or_init(|| pyjson::dumps(&json!(zones())));
+    let zone = current();
+    format!(
+        "{{\"source\": {}, \"zone\": {}, \"zones\": {}}}",
+        pyjson::dumps(&json!(source(&zone))),
+        pyjson::dumps(&json!(zone)),
+        zones
+    )
+}
+
 /// `POST api/time-zone {"zone": "..."}`, an operator's pick.
 pub fn post(body: &Object) -> Result<Value, Refusal> {
     let name = match (body.len(), body.get("zone")) {
@@ -133,4 +146,14 @@ pub fn set(name: &str, source: &str) -> Result<(), Refusal> {
     log(&format!("Time zone {before} -> {name} ({source})"));
     super::clock::zone_changed();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_answer_is_the_body_as_json() {
+        assert_eq!(body_json(), pyjson::dumps(&body()));
+    }
 }

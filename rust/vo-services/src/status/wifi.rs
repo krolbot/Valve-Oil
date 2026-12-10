@@ -45,6 +45,8 @@ const WIFI_JOIN_OUTCOMES: [&str; 6] = [
     "no_address",
     "failed",
 ];
+/// How old a printer state GET api/wifi shows may be: the page polls every 2 s during a scan or join.
+const LIVE_AGE_SECONDS: f64 = 5.0;
 const MAX_NETWORKS: usize = 60;
 const MAX_SSID: usize = 64;
 const WIFI_SECURITY: [&str; 4] = ["open", "wep", "wpa", "enterprise"];
@@ -119,7 +121,8 @@ impl Wifi {
         let live = match live {
             Some(live) => live,
             None => {
-                read = live_printer();
+                // Only shown here; a scan or join reads the printer again before it starts.
+                read = live::recent(vo_common::clock::seconds(LIVE_AGE_SECONDS));
                 &read
             }
         };
