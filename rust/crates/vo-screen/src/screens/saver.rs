@@ -3,7 +3,7 @@
 //! fun ones.
 //!
 //! The point of a screensaver is that nothing stays lit in one place, so nothing burns into the panel. Logo bounces
-//! and Rain falls. Clock, Gallery, Spools, and Stats keep still between moves but drift as a whole ([`drift`]): every
+//! with Clock, and Rain falls. Gallery, Spools, and Stats keep still between moves but drift as a whole ([`drift`]): every
 //! minute they step a few pixels along a path that crosses all the room they have, and Gallery, Spools, and Stats also
 //! swap sides or rows as they go, so even their largest shapes move across the panel over the hours.
 //!
@@ -29,10 +29,10 @@ use std::hash::{Hash, Hasher};
 
 /// The accents Logo moves through, VO UI's palette.
 const PALETTE: [u32; 8] = [0xf0b158, 0xc94558, 0x30a6a6, 0x3f82cf, 0x8b5ec9, 0x3ea35f, 0xd161a2, 0x6f819b];
-/// Logo's speed in pixels a second, and how often its place steps. The VO screen draws standby once a second, with
-/// the charts' sample, so on the panel it moves a second's steps at a time.
+/// Logo and Clock's horizontal speed in pixels a second.
 const LOGO_SPEED: f64 = 28.0;
-const LOGO_FPS: f64 = 10.0;
+/// Clock's animation cadence; Logo uses the same position quantization.
+pub const BOUNCE_FPS: f64 = 10.0;
 /// How long the Gallery shows each print.
 const SLIDE: f64 = 20.0;
 /// Spools' hubs turn this many degrees a second, in steps this many times a second (drawn once a second, as Logo).
@@ -89,12 +89,12 @@ fn spread(n: u64) -> u64 {
 /// How often the saver's drawing steps, when it steps more than once a minute.
 pub fn interval(saver: Saver) -> Option<f64> {
     match saver {
-        Saver::Logo => Some(1.0 / LOGO_FPS),
+        Saver::Clock | Saver::Logo => Some(1.0 / BOUNCE_FPS),
         Saver::Spools => Some(1.0 / SPOOL_FPS),
         Saver::Rain => Some(1.0 / RAIN_FPS),
         // The Gallery's line fills a step a second.
         Saver::Gallery => Some(1.0),
-        Saver::Off | Saver::Clock | Saver::Stats => None,
+        Saver::Off | Saver::Stats => None,
     }
 }
 
@@ -134,7 +134,9 @@ pub fn draw_as<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look, sav
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
     if saver == Saver::Clock {
         let (dx, dy) = standby::room(ui, s, look);
-        let (x, y) = drift(s.now, dx, dy);
+        let t = (s.now * BOUNCE_FPS).floor() / BOUNCE_FPS;
+        let x = (tri(t, 4.0 * dx.max(1.0) as f64 / LOGO_SPEED) * 2.0 - 1.0) * dx;
+        let y = (tri(t, 4.0 * dy.max(1.0) as f64 / LOGO_SPEED * 1.37) * 2.0 - 1.0) * dy;
         standby::draw_at(ui, s, look, x, y);
         return;
     }
@@ -161,7 +163,7 @@ fn logo<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look) {
     let (bw, bh) = (92.0 + 16.0 + tw, 92.0);
     let (rx, ry) = ((800.0 - bw).max(1.0) as f64, (480.0 - bh));
     // Steps at the frame rate, so a frame is the same however it was reached.
-    let tt = (s.now * LOGO_FPS).floor() / LOGO_FPS;
+    let tt = (s.now * BOUNCE_FPS).floor() / BOUNCE_FPS;
     let (px, py) = (2.0 * rx / LOGO_SPEED, 2.0 * ry / LOGO_SPEED * 1.37);
     let x = (tri(tt, px) as f64 * rx).round() as f32;
     let y = (tri(tt, py) as f64 * ry).round() as f32;

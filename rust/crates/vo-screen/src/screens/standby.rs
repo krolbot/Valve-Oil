@@ -1,11 +1,10 @@
 //! Standby (mockup `Standby`, approved 2026-12-06): between prints, after the sleep time VO UI and Settings set with no
 //! touch, a black screen with the printer's icon and name, a big clock, the heaters' temperatures, and "Tap to wake".
-//! As the Clock screensaver, the column drifts across the screen ([`super::saver::drift`]) so nothing stays lit in one
-//! place.
+//! As the Clock screensaver, the column bounces across the screen so nothing stays lit in one place.
 //! The backlight stays at the operator's brightness, as neither VO UI nor the plan dims it.
 //!
-//! What it shows changes once a minute and when a temperature's whole degree does, and [`key`] says when that is, so
-//! the app doesn't even record a frame between.
+//! Its text changes once a minute and when a temperature's whole degree does; [`key`] tracks that content while
+//! the screensaver adds the animation time to its own key.
 
 use super::Look;
 use crate::data::format;
@@ -55,7 +54,7 @@ fn column_height() -> f32 {
     NAME_ROW + 12.0 + CLOCK + 12.0 + lh(17.0) + WAKE_GAP + lh(14.0)
 }
 
-/// How far the column can drift each way and stay 24 px inside the screen: the Clock screensaver moves it.
+/// How far the column can move each way and stay 24 px inside the screen.
 pub fn room<A: Clone + PartialEq>(ui: &Ui<A>, s: &State, look: &Look) -> (f32, f32) {
     let name_w = ui.measure(s.identity.title(), &TextStyle::new(20.0, SEMIBOLD)).min(600.0)
         + look.mark.as_ref().map_or(0.0, |m| m.width as f32 + 12.0);

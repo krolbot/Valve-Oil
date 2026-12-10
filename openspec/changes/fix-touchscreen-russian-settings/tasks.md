@@ -14,6 +14,25 @@
 
 - [x] 3.1 Run `openspec validate fix-touchscreen-russian-settings --strict`, scoped Rust tests/build, and `python3 scripts/check_changed.py`; record exact outcomes and artifact paths.
 
+## 4. Separate Screen language row
+
+- [x] 4.1 Move Settings → Screen's language picker to its own full-width row, preserve every existing control and warning, and reuse the local row-scroll pattern with viewport-clipped hits.
+- [x] 4.2 Add focused English/Russian layout and reachability coverage, including the lower Screen content after a drag, and fixtures for the long Screen warning.
+- [x] 4.3 Render normal and long-warning Settings → Screen fixtures in both locales at 800×480 into the task artifact directory; run format, scoped Rust tests, clippy, and strict OpenSpec validation.
+- [x] 4.4 Rebuild the committed ARM64 program and run `python3 scripts/check_changed.py` for the final language-row change; refresh the complete Russian render set.
+
+## 5. DVD-style Clock motion
+
+- [x] 5.1 Replace Clock's minute drift with diagonal reflected motion using the existing triangle wave and measured content bounds.
+- [x] 5.2 Schedule Clock frames independently of printer samples; test cadence, stopping after wake, edge containment, reflections and Russian previews.
+- [x] 5.3 Render a native animation preview and verify partial redraws match full frames.
+- [x] 5.4 Rebuild the ARM64 artifact and run the complete changed-path checks for the combined candidate.
+
+## 6. Reported Russian control defects
+
+- [x] 6.1 Reproduce the six reported surfaces with real-font geometry checks; correct contextual homing/repeat-print/status copy and localized button and fan-tile sizing without changing actions or safety gates.
+- [x] 6.2 Check English and Russian idle, printing, paused/resuming, homed/unhomed, Box and object states; render corrected native screenshots and run Rust tests, formatting, Clippy and strict OpenSpec validation.
+
 ## Workflow follow-up
 
-- Parent reviews the frozen diff and publishes a draft PR; archive only after review requirements are satisfied.
+- Keep PR #636 in Draft through wording and visual review; archive only after review requirements are satisfied.

@@ -241,16 +241,10 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
         );
     }
     let ready = s.printer.klippy == Klippy::Ready && !s.printer.job_active();
-    let first = (buttons.w - 8.0) * 1.4 / 2.4;
+    let repeat = Label::new(ui.tr("Print again"), 16.0).icon(Icon::RotateCcw, 18.0);
+    let first = ((buttons.w - 8.0) * 1.4 / 2.4).max(repeat.width(ui));
     let (again, files) = buttons.split_left(first, 8.0);
-    widgets::button(
-        ui,
-        again,
-        ButtonKind::Primary,
-        Label::new(ui.tr("Print again"), 16.0).icon(Icon::RotateCcw, 18.0),
-        Action::PrintAgain(job.filename.clone()),
-        ready,
-    );
+    widgets::button(ui, again, ButtonKind::Primary, repeat, Action::PrintAgain(job.filename.clone()), ready);
     widgets::button(
         ui,
         files,

@@ -297,11 +297,13 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
         own_title: view.tab == Tab::Settings || (files_tab && setup.is_none()),
         ..frame::Bar::default()
     });
-    // Files scrolls under the top bar, so its frame goes over it; every other screen draws over the frame, as its
-    // keypads and questions cover the whole screen.
+    if view.tab == Tab::Settings && view.settings.screen_rows_visible() {
+        settings::screen::draw(&mut ui, s, look, &view.settings);
+    }
+    // Scrolling rows stay below the frame; keypads, questions and settings titles stay above it.
     let title = if files_tab { frame::title_area(&ui, s) } else { frame::frame(&mut ui, s, look, view, &bar) };
     match view.tab {
-        Tab::Settings => settings::draw(&mut ui, s, look, &view.settings, title),
+        Tab::Settings => settings::draw(&mut ui, s, &view.settings, title),
         _ if klipper::shown(s) => klipper::draw(&mut ui, s),
         Tab::Home if print_flow::draw(&mut ui, s, &view.print, &job) => {}
         Tab::Home if printing => printing::draw(&mut ui, s, &job, &view.print),

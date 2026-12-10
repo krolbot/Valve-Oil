@@ -39,8 +39,8 @@
 //! acknowledgement (`"sending"`, or `{"error": "..."}` for a refusal).
 //!
 //! `view` may also hold Settings' `pane` (`screen`, `updates`, `network`, `printer`, `about`), Printer's Timelapse page
-//! (`timelapse`: `{"group": "parking", "top": 2}`), a list open over either (`choose`: `tune`, `camera`, or
-//! `park_position`), About's Time zone page
+//! (`timelapse`: `{"group": "parking", "top": 2}`), Settings → Screen's scroll position (`screen`: `{"scroll": 40}`),
+//! a list open over Printer or Timelapse (`choose`: `tune`, `camera`, or `park_position`), About's Time zone page
 //! (`time_zone`: `{"region": "America", "top": 32}`), an `edit` on the keyboard
 //! (`{"what": "name"}` or `{"what": "password", "ssid": "..."}`, with `text`, `show`, and `message`), an `ask`
 //! (`update_now`, `uninstall`, `screen:qidi`), and `standby`. As JSON, the fields above look like:

@@ -206,6 +206,7 @@ pub struct App {
     saver_previews_at: Option<Instant>,
     /// Next animation tick for Control → Lights RGB effect previews.
     light_preview_at: Option<Instant>,
+    clock_frame_at: Option<Instant>,
     /// The moment Settings' screensaver drawings show, from when it opened until it's left.
     previews_now: Option<f64>,
     /// The drawings left to check (screensaver, card, row), made one a pass.
@@ -265,6 +266,7 @@ impl App {
             roots: HashMap::new(),
             saver_previews_at: None,
             light_preview_at: None,
+            clock_frame_at: None,
             previews_now: None,
             previews_todo: Vec::new(),
             pictures_for: None,
@@ -356,6 +358,7 @@ impl App {
                 self.light_preview_at = None;
             }
             self.system_tick(now);
+            self.clock_tick(now);
         }
     }
 
@@ -410,6 +413,7 @@ impl App {
             self.pace.due(),
             self.saver_previews_at,
             self.light_preview_at,
+            self.clock_frame_at,
             self.probe_notice_due(),
         ]
         .into_iter()
@@ -628,6 +632,7 @@ impl App {
                 self.print_press();
                 self.time_zone_press();
                 self.timelapse_press();
+                self.screen_press();
                 self.dirty = true;
                 self.files_drag_end();
             }
@@ -655,6 +660,7 @@ impl App {
                 self.print_drag(from, to);
                 self.time_zone_drag(from, to);
                 self.timelapse_drag(from, to);
+                self.screen_drag(from, to);
                 if self.pressed.take().is_some() {
                     self.dirty = true;
                 }
