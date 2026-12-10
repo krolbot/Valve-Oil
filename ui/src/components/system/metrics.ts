@@ -1,6 +1,6 @@
 import { createStore, useStore } from '../../lib/store'
 import { printer, type HostStats, type Status } from '../../state/printer'
-import { onPageShown, pageHidden } from './visibility'
+import { onPageShown, pageHidden } from '../visibility'
 import { createBuffer, klipperChartValues, mcuChartValues, pushSample, round2, type SeriesBuffer } from './chart-data'
 
 // Rolling buffers behind the System screen's charts, sampled once a second from the printer state whether or not the

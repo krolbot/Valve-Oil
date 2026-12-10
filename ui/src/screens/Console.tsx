@@ -10,7 +10,7 @@ import { FilterMenu, FiltersDialog } from '../components/console/Filters'
 import { useConsoleEntries, useConsoleSettings, useGcodeHelp } from '../components/console/store'
 import type { ConsoleEntry } from '../components/console/model'
 import { copyText } from '../components/console/clipboard'
-import { useDebounced } from '../components/system/visibility'
+import { useDebounced } from '../components/visibility'
 import '../components/console/console.css'
 import { locale, t } from '../i18n'
 

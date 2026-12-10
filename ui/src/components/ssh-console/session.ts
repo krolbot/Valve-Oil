@@ -28,7 +28,7 @@ import {
 } from './model'
 import type { Xterm } from './xterm'
 import { launcher } from './launcher'
-import { onPageShown, pageHidden } from '../system/visibility'
+import { onPageShown, pageHidden } from '../visibility'
 
 const KEY = 'vo-ssh-console-session'
 const FONT_KEY = 'vo-ssh-console-font'

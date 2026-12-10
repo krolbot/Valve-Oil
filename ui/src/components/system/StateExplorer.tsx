@@ -4,7 +4,7 @@ import { Empty } from '../ui'
 import { toast } from '../toast'
 import { client, partlySubscribed, usePrinter, type Status } from '../../state/printer'
 import { collectorPath } from './collectors'
-import { onPageShown, pageHidden } from './visibility'
+import { onPageShown, pageHidden } from '../visibility'
 import './system.css'
 import { t } from '../../i18n'
 

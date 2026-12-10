@@ -1,5 +1,6 @@
-// Whether anyone can see a part of the page, with the tab shown and the element on screen. Live streams and
-// animations stop when nobody can, so a tab left open in the background doesn't keep the printer streaming.
+// Whether anyone can see a part of the page, with the tab shown and the element on screen. Live streams, animations
+// and background reads stop when nobody can, so a tab left open in the background doesn't keep the printer busy. Also a
+// debounced value for searches that filter long lists.
 import { useEffect, useState, useSyncExternalStore, type RefObject } from 'react'
 
 function subscribeVisibility(fn: () => void) {
@@ -38,4 +39,29 @@ export function useOnScreen(ref: RefObject<Element | null>, margin = '100px') {
  */
 export function stopImage(el: HTMLImageElement | null) {
   el?.removeAttribute('src')
+}
+
+/** The browser tab is hidden or minimized. */
+export const pageHidden = () => typeof document !== 'undefined' && document.hidden
+
+/** Calls `fn` each time the page comes back into view; returns the way to stop. */
+export function onPageShown(fn: () => void): () => void {
+  if (typeof document === 'undefined') return () => {}
+  const listener = () => {
+    if (!document.hidden) fn()
+  }
+  document.addEventListener('visibilitychange', listener)
+  return () => document.removeEventListener('visibilitychange', listener)
+}
+
+/** `value`, once it has stayed the same for `ms`; an empty value goes through at once. */
+export function useDebounced<T>(value: T, ms = 150): T {
+  const [settled, setSettled] = useState(value)
+  const now = !value
+  useEffect(() => {
+    if (now) return setSettled(value)
+    const timer = setTimeout(() => setSettled(value), ms)
+    return () => clearTimeout(timer)
+  }, [value, ms, now])
+  return now ? value : settled
 }

@@ -9,7 +9,7 @@ import { errorText } from '../../lib/browser'
 import { fmtAgo } from '../../lib/format'
 import { fmtSize, LogButtons, useLogFiles, type LogFile } from './bits'
 import { hasMore, readEarlier, readNew, readTail, shownBytes, type LogTail } from './log-tail'
-import { onPageShown, pageHidden, useDebounced } from './visibility'
+import { onPageShown, pageHidden, useDebounced } from '../visibility'
 import { locale, t } from '../../i18n'
 import { tr } from '../../i18n/rich'
 

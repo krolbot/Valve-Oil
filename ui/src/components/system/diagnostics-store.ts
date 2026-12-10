@@ -4,7 +4,7 @@ import { createStore, useStore } from '../../lib/store'
 import { uuid } from '../../lib/browser'
 import { createBuffer, pushSample, type SeriesBuffer } from './chart-data'
 import { collectorObjects, referencedObjects } from './collectors'
-import { pageHidden } from './visibility'
+import { pageHidden } from '../visibility'
 import { t } from '../../i18n'
 
 // Fluidd's Diagnostics charts. The cards live where Fluidd keeps them, the `fluidd` namespace's
