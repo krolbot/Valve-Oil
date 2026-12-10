@@ -1,14 +1,19 @@
 //! Settings → Printer: Valve Oil's printer settings VO UI shows in its Settings → Printer, saved on the printer with
-//! `SAVE_VARIABLE` as VO UI saves them. Motors off when idle is a row of choices, drawn as Screen's Sleep when idle.
+//! `SAVE_VARIABLE` as VO UI saves them, and a way to the timelapse's settings (VO UI's Settings → Timelapse). Motors off
+//! when idle is a row of choices, drawn as Screen's Sleep when idle. The load alert's tune opens a list, as VO UI's
+//! `<select>`, with Play beside it, and its light is a switch.
 
-use super::{row, Act};
+use super::{open_button, row, Act, Choose};
 use crate::data::printer::{Klippy, Printer};
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
+use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
 use crate::screens::frame::CONTENT;
 use crate::screens::Action;
 use crate::ui::frame::Ui;
+use crate::ui::picker::{self, Choice};
+use crate::ui::toggle;
 use crate::ui::widgets::{self, ButtonKind, Label, CONTROL};
 
 /// `vo_motors_off_minutes`' choices (`MOTORS_OFF_MINUTES` in VO UI's `state/vo-settings.ts`); 0 is never.
@@ -22,9 +27,49 @@ pub fn motors_off_minutes(p: &Printer) -> u32 {
     MOTORS_OFF_CHOICES.into_iter().find(|m| n == Some(*m as f64)).unwrap_or(MOTORS_OFF_DEFAULT)
 }
 
+/// `vo_load_alert_tune`'s choices (`LOAD_ALERT_TUNES` in VO UI's `state/vo-settings.ts`) with VO UI's names.
+pub const TUNES: [(&str, &str); 7] = [
+    ("knock", "Knock"),
+    ("heartbeat", "Heartbeat"),
+    ("morse", "Morse"),
+    ("clave", "Clave"),
+    ("sonar", "Sonar"),
+    ("bounce", "Bounce"),
+    ("off", "Off"),
+];
+const TUNE_DEFAULT: &str = "knock";
+
+/// The saved tune as VO UI reads it: one of the choices, or the default for anything else.
+pub fn tune(p: &Printer) -> &'static str {
+    let v = p.variable("vo_load_alert_tune");
+    let saved = v.as_str().map(|s| s.trim().to_lowercase());
+    TUNES.iter().map(|(id, _)| *id).find(|id| saved.as_deref() == Some(*id)).unwrap_or(TUNE_DEFAULT)
+}
+
+/// Whether the load alert lights the RGB light, as VO UI reads a switch: on unless saved off.
+pub fn alert_light(p: &Printer) -> bool {
+    match p.variable("vo_load_alert_light") {
+        serde_json::Value::Null => true,
+        serde_json::Value::String(s) => {
+            ["1", "true", "yes", "on", "enable", "enabled"].contains(&s.trim().to_lowercase().as_str())
+        }
+        serde_json::Value::Bool(b) => *b,
+        v => v.as_f64().is_some_and(|n| n != 0.0),
+    }
+}
+
+/// The load alert's rows show (VO UI's `when`): the tune with `vo_load_alert`, the light also with the RGB light.
+fn alert_rows(p: &Printer) -> (bool, bool) {
+    let tune = p.has("vo_load_alert");
+    (tune, tune && p.has("neopixel RGB"))
+}
+
+const ROW: f32 = 61.0;
+const GAP: f32 = 12.0;
+
 pub fn draw(ui: &mut Ui<Action>, s: &State) {
     let c = CONTENT;
-    let card = Rect::new(c.x, c.y, c.w, 61.0);
+    let card = Rect::new(c.x, c.y, c.w, ROW);
     widgets::card(ui, card);
 
     let r = row(ui, card, "Motors off when idle", None, true);
@@ -40,6 +85,62 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
         widgets::button(ui, b, kind, Label::new(label, 16.0), Action::Settings(Act::MotorsOff(*minutes)), enabled);
         x += w + 6.0;
     }
+    let mut y = card.bottom() + GAP;
+
+    let ready = s.printer.klippy == Klippy::Ready;
+    let (has_tune, has_light) = alert_rows(&s.printer);
+    if has_tune {
+        let rows = if has_light { 2.0 } else { 1.0 };
+        let card = Rect::new(c.x, y, c.w, ROW * rows);
+        widgets::card(ui, card);
+        let r = row(ui, Rect::new(c.x, y, c.w, ROW), "External spool load tune", None, true);
+        let chosen = tune(&s.printer);
+        let play_label = Label::new("Play", 16.0).icon(Icon::Play, 16.0);
+        let play_w = 32.0 + 16.0 + 8.0 + ui.measure("Play", &TextStyle::new(16.0, CONTROL));
+        let play = Rect::new(r.right() - play_w, r.center_y() - 22.0, play_w, 44.0);
+        let can_play = ready && chosen != "off";
+        widgets::button(ui, play, ButtonKind::Plain, play_label, Action::Settings(Act::PlayTune), can_play);
+        let name = TUNES.iter().find(|(id, _)| *id == chosen).map_or("", |(_, n)| *n);
+        open_button(ui, play.x - 8.0, r.center_y(), name, Action::Settings(Act::Choose(Some(Choose::Tune))), ready);
+        if has_light {
+            let at = Rect::new(c.x, y + ROW, c.w, ROW);
+            let r = row(ui, at, "Light the RGB light while a load waits", None, false);
+            let on = alert_light(&s.printer);
+            let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
+            toggle::toggle(ui, tx, ty, on, at, Action::Settings(Act::AlertLight(!on)), ready);
+        }
+        y = card.bottom() + GAP;
+    }
+
+    if s.timelapse.present {
+        let card = Rect::new(c.x, y, c.w, ROW);
+        widgets::card(ui, card);
+        let r = row(ui, card, "Timelapse", None, true);
+        let shown = match &s.timelapse.settings {
+            Some(_) if s.timelapse.enabled() => "On",
+            Some(_) => "Off",
+            None => "Settings",
+        };
+        open_button(ui, r.right(), r.center_y(), shown, Action::Settings(Act::Timelapse), s.connected);
+    }
+}
+
+/// The tune's list, over the pane.
+pub fn choices(ui: &mut Ui<Action>, s: &State, choose: Option<Choose>) {
+    if choose != Some(Choose::Tune) {
+        return;
+    }
+    let chosen = tune(&s.printer);
+    let list: Vec<Choice<Action>> = TUNES
+        .iter()
+        .map(|(id, name)| Choice {
+            label: name,
+            action: Action::Settings(Act::Tune(id.to_string())),
+            chosen: *id == chosen,
+        })
+        .collect();
+    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    picker::picker(ui, screen, "External spool load tune", &list, Action::Settings(Act::Choose(None)));
 }
 
 #[cfg(test)]
@@ -56,5 +157,27 @@ mod tests {
             p.merge(&json!({"save_variables": {"variables": {"vo_motors_off_minutes": saved}}}));
             assert_eq!(motors_off_minutes(&p), shown, "{saved}");
         }
+    }
+
+    #[test]
+    fn reads_the_load_alert_as_vo_ui_does() {
+        let mut p = Printer::default();
+        p.set_objects(&json!({"objects": ["save_variables", "vo_load_alert"]}));
+        assert_eq!((tune(&p), alert_light(&p)), ("knock", true), "unsaved");
+        assert_eq!(alert_rows(&p), (true, false), "no RGB light");
+        for (saved, shown) in
+            [(json!("Sonar "), "sonar"), (json!("off"), "off"), (json!("loud"), "knock"), (json!(3), "knock")]
+        {
+            p.merge(&json!({"save_variables": {"variables": {"vo_load_alert_tune": saved}}}));
+            assert_eq!(tune(&p), shown, "{saved}");
+        }
+        for (saved, on) in [(json!(0), false), (json!(1), true), (json!("off"), false), (json!("yes"), true)] {
+            p.merge(&json!({"save_variables": {"variables": {"vo_load_alert_light": saved}}}));
+            assert_eq!(alert_light(&p), on, "{saved}");
+        }
+        p.set_objects(&json!({"objects": ["vo_load_alert", "neopixel RGB"]}));
+        assert_eq!(alert_rows(&p), (true, true));
+        p.set_objects(&json!({"objects": ["neopixel RGB"]}));
+        assert_eq!(alert_rows(&p), (false, false));
     }
 }
