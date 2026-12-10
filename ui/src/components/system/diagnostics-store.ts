@@ -1,4 +1,4 @@
-import { client, printer as printerStore, type Status } from '../../state/printer'
+import { client, partlySubscribed, printer as printerStore, type Status } from '../../state/printer'
 import { getItem, postItem, FLUIDD } from '../../state/database'
 import { createStore, useStore } from '../../lib/store'
 import { uuid } from '../../lib/browser'
@@ -148,12 +148,12 @@ export function evalCollectors(printer: unknown, collectors: string[], timeoutMs
 
 /**
  * Klipper's state as Fluidd's collectors see it: every subscribed object, configfile with its settings, and any object
- * a collector names that this page doesn't subscribe to, queried now.
+ * a collector names that this page doesn't subscribe to in full, queried now.
  */
 export async function collectorPrinter(collectors: string[]): Promise<Status> {
   const s = printerStore.get()
   const out: Status = { ...s.status, configfile: { ...s.status.configfile, settings: s.settings } }
-  const missing = [...new Set(collectors.flatMap(referencedObjects))].filter((o) => !(o in out) && s.objects.includes(o))
+  const missing = [...new Set(collectors.flatMap(referencedObjects))].filter((o) => (!(o in out) || (o !== 'configfile' && partlySubscribed(o))) && s.objects.includes(o))
   if (missing.length) {
     try {
       const r = await client.call<{ status: Status }>('printer.objects.query', { objects: Object.fromEntries(missing.map((o) => [o, null])) })

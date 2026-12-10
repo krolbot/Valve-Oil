@@ -63,6 +63,27 @@ const offered = (b: BoxState, slot: number) => {
   return (Object.keys(actions) as (keyof SlotActions)[]).filter((k) => actions[k] === true).sort()
 }
 
+describe('slots read from a tag', () => {
+  it("come from multi_color_controller.box's flattened filament as from box_extras.boxes", () => {
+    const info = (index: number, fromTag: number) => ({ index, filament_id: 'QFA00', info_from_rfid: fromTag })
+    const whole = box({ status: { ...inlets(0, 1, SLOT_2A), box_extras: { boxes: [{ filament_info: [info(0, 1), info(1, 0)] }, { filament_info: [info(0, 1)] }] } } })
+    const flat = box({
+      status: {
+        ...inlets(0, 1, SLOT_2A),
+        multi_color_controller: {
+          box: {
+            box0_filament_info_0_index: 0, box0_filament_info_0_info_from_rfid: 1,
+            box0_filament_info_1_index: 1, box0_filament_info_1_info_from_rfid: 0,
+            box1_filament_info_0_index: 0, box1_filament_info_0_info_from_rfid: 1,
+          },
+        },
+      },
+    })
+    expect(flat.fromTag).toStrictEqual({ 0: true, [SLOT_2A]: true })
+    expect(flat.fromTag).toStrictEqual(whole.fromTag)
+  })
+})
+
 describe('Box commands on firmware 01.01.07.01', () => {
   it('loads a slot and reads its tag by slot number', () => {
     const b = box()

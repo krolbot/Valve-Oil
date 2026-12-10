@@ -429,18 +429,8 @@ pub fn derive(s: &State) -> BoxModel {
         || p.variable("auto_reload_detect").as_str().and_then(|v| v.parse::<f64>().ok()) == Some(1.0);
     let mut from_tag = HashMap::new();
     for sl in base.slots.iter().filter(|s| s.present) {
-        let info = if sl.index == EXTERNAL_SLOT {
-            p.get("multi_color_controller", "extra").get("filament_info").cloned()
-        } else {
-            let infos = p.get("box_extras", "boxes").get(sl.index / 4).and_then(|b| b.get("filament_info"));
-            infos.and_then(Value::as_array).and_then(|a| {
-                a.iter()
-                    .find(|i| i.get("index").and_then(Value::as_u64) == Some((sl.index % 4) as u64))
-                    .or_else(|| a.get(sl.index % 4))
-                    .cloned()
-            })
-        };
-        let rfid = info.as_ref().and_then(|i| i.get("info_from_rfid")).and_then(|v| {
+        let info = qbox::resolved(p, sl.index);
+        let rfid = info.map(|i| i.get("info_from_rfid")).and_then(|v| {
             v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).or_else(|| v.as_bool().map(f64::from))
         });
         if rfid == Some(1.0) {
@@ -916,6 +906,40 @@ mod tests {
             v[k] = val.clone();
         }
         v
+    }
+
+    /// `multi_color_controller.box`'s keys for `box_extras.boxes`' filament, as QIDI's controller flattens them.
+    fn flattened(boxes: &Value) -> Value {
+        let mut flat = serde_json::Map::new();
+        for (b, bx) in boxes.as_array().unwrap().iter().enumerate() {
+            for (i, info) in bx["filament_info"].as_array().unwrap().iter().enumerate() {
+                for (k, v) in info.as_object().unwrap() {
+                    flat.insert(format!("box{b}_filament_info_{i}_{k}"), v.clone());
+                }
+            }
+        }
+        Value::Object(flat)
+    }
+
+    #[test]
+    fn slot_filament_from_the_controller_matches_box_extras() {
+        // Listed out of order, as `index` allows.
+        let boxes = json!([{"filament_info": [
+            {"index": 1, "filament_id": "QFG02", "info_from_rfid": 1, "vendor_str": "QIDI", "filament_str": "PETG Rapido", "filament_type": "PETG", "color_rgb_str": ["#F28636"], "min_temp": 240, "max_temp": 275, "box_max_temp": 45},
+            {"index": 0, "filament_id": "QFL23", "info_from_rfid": 0, "vendor_str": "Polymaker", "filament_str": "ASA", "filament_type": "ASA", "color_rgb_str": ["#228332"], "min_temp": 240, "max_temp": 280, "box_max_temp": 45},
+            {"index": 2, "filament_id": "QFA00", "info_from_rfid": "1", "filament_str": "PLA Basic", "color_rgb_str": "FAFAFA"},
+            {"index": 3, "filament_id": 7}
+        ]}]);
+        let mut whole = one_box(json!({"box_stepper slot2": {"runout_button": 0}}));
+        whole["box_extras"]["boxes"] = boxes.clone();
+        let mut flat = one_box(json!({"box_stepper slot2": {"runout_button": 0}}));
+        flat["multi_color_controller"] = json!({"box": flattened(&boxes)});
+        let (a, b) = (derive(&state(whole, &[])), derive(&state(flat, &[])));
+        assert_eq!(a.base.slots, b.base.slots);
+        assert_eq!(a.from_tag, b.from_tag);
+        assert_eq!(b.slot(1).unwrap().name.as_deref(), Some("PETG Rapido"));
+        assert_eq!(b.slot(0).unwrap().max_temp, Some(280.0));
+        assert_eq!(b.from_tag.keys().copied().collect::<std::collections::BTreeSet<_>>(), [1, 2].into());
     }
 
     #[test]

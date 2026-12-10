@@ -175,6 +175,13 @@ const SUBSCRIBE = [
 const extraMatchers: ((name: string) => boolean)[] = []
 // Objects subscribed to only some fields: configfile's settings are large and queried once instead.
 const FIELDS: Record<string, string[]> = { configfile: ['save_config_pending', 'save_config_pending_items', 'warnings'] }
+// box_extras' boxes list is resent whole whenever a Box's humidity or temperature moves. multi_color_controller.box
+// carries the same values and sends only the keys that change, so with it box_extras gives only what isn't there.
+const BOX_EXTRAS_FIELDS = ['box_button_state', 'b_endstop_state']
+let partial = new Set<string>()
+
+/** Whether this page subscribes to only some of an object's fields, so its status here lacks the others. */
+export const partlySubscribed = (name: string) => partial.has(name)
 
 /** Lets feature modules subscribe to more objects (for example the QIDI Box). */
 export function registerObjects(match: (name: string) => boolean) {
@@ -321,7 +328,9 @@ async function initKlippy() {
     if (stale()) return
     const sub: Record<string, string[] | null> = {}
     for (const o of objects) if (FIELDS[o]) sub[o] = FIELDS[o]
+    else if (o === 'box_extras' && objects.includes('multi_color_controller')) sub[o] = BOX_EXTRAS_FIELDS
     else if (wanted(o)) sub[o] = null
+    partial = new Set(Object.keys(sub).filter((o) => sub[o] != null))
     // Status and Klipper's settings are independent reads; neither history nor client identification gates readiness.
     // The settings (heater limits, known commands) don't gate it either: Klipper enforces its own limits, and a query
     // that keeps failing would otherwise hold every screen at Loading. They load in the background until they arrive.
