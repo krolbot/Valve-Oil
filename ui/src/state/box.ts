@@ -59,7 +59,7 @@ export async function loadFilamentLists(attempt = 0) {
 }
 
 /** Loads the filament lists once if nothing has yet, as when this page opened after Klipper was ready. */
-function ensureFilamentLists() {
+export function ensureFilamentLists() {
   if (loaded || loading || retryTimer) return
   loading = loadFilamentLists().finally(() => (loading = null))
 }

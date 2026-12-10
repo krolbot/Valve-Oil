@@ -10,7 +10,7 @@ import { Z_SPEED, Z_STEPS, axisSpeed, useClientMacro, useSteppersOn, useToolItem
 import { BoxTools } from '../box/BoxTools'
 import { printer, useHasCommand, usePrinter } from '../../state/printer'
 import { useUiSetting } from '../settings/fluidd'
-import { useBox } from '../../state/box'
+import { useBoxSelect } from '../box/use-box-select'
 import { toast } from '../toast'
 import { readLocal, saveLocal, useStored } from '../../lib/browser'
 import { t } from '../../i18n'
@@ -266,18 +266,23 @@ function useMoveUnhomed(printing: boolean, allHomed: boolean) {
 
 // ---- Extrude ----
 function useExtruder() {
-  const ext = usePrinter((s) => s.status.extruder ?? {})
+  // The temperature in whole degrees, as shown, so its decimals don't re-render the card.
+  const temp = usePrinter((s) => {
+    const v = s.status.extruder?.temperature as number | undefined
+    return v == null ? undefined : Math.round(v)
+  })
+  const ready = usePrinter((s) => (s.status.extruder?.can_extrude as boolean | undefined) ?? false)
   const min = usePrinter((s) => (s.settings.extruder?.min_extrude_temp as number | undefined) ?? 170)
-  return { temp: ext.temperature as number | undefined, ready: (ext.can_extrude as boolean | undefined) ?? false, min }
+  return { temp, ready, min }
 }
 
 function ExtrudeSummary() {
-  const box = useBox()
+  // Only the loaded tool, so the summary re-renders when it changes and not with every printer update.
+  const activeTool = useBoxSelect((box) => (box.managesTools ? (box.toolButtons.find((b) => b.active)?.tool ?? null) : null))
   const { temp, ready, min } = useExtruder()
-  const active = box.managesTools ? box.toolButtons.find((b) => b.active) : undefined
   return (
     <>
-      {active && `${t('home.toolhead.tool_loaded', { tool: active.tool })} · `}
+      {activeTool != null && `${t('home.toolhead.tool_loaded', { tool: activeTool })} · `}
       {ready ? t('home.toolhead.nozzle_temp', { temp: Math.round(temp ?? 0) }) : t('home.toolhead.nozzle_below', { min })}
     </>
   )
