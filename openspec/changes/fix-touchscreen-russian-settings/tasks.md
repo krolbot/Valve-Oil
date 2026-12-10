@@ -12,7 +12,7 @@
 
 ## 3. Change validation
 
-- [ ] 3.1 Run `openspec validate fix-touchscreen-russian-settings --strict`, scoped Rust tests/build, and `python3 scripts/check_changed.py`; record exact outcomes and artifact paths.
+- [x] 3.1 Run `openspec validate fix-touchscreen-russian-settings --strict`, scoped Rust tests/build, and `python3 scripts/check_changed.py`; record exact outcomes and artifact paths.
 
 ## Workflow follow-up
 
