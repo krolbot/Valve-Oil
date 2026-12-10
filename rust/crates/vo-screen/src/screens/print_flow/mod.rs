@@ -33,8 +33,8 @@ use std::time::{Duration, Instant};
 
 /// Tune's Z offset steps, in millimetres.
 pub const Z_STEPS: [f64; 3] = [0.005, 0.01, 0.05];
-/// Tune's heater target steps, in degrees, as VO UI's Tune offers them; the first is where it starts.
-pub const TEMP_STEPS: [f64; 2] = [5.0, 1.0];
+/// Tune's heater target step, in degrees, VO UI's Tune's default. The keypad sets any other target.
+pub const TEMP_STEP: f64 = 5.0;
 /// How long after the last tap of a run its command goes.
 pub const SETTLE_TAPS: Duration = Duration::from_millis(300);
 /// How long a sent value is shown before Klipper reports it, at most.
@@ -104,8 +104,6 @@ pub struct PrintView {
     pub overlay: Option<Overlay>,
     /// Index into [`Z_STEPS`].
     pub z_step: usize,
-    /// Index into [`TEMP_STEPS`].
-    pub temp_step: usize,
     pub pending: Vec<Pending>,
     /// The first object row shown in Objects' list.
     pub list_top: usize,
@@ -160,7 +158,8 @@ pub enum PrintAction {
     Keypad(String),
     Key(Key),
     ZStep(usize),
-    TempStep(usize),
+    /// The polar cooler's switch.
+    PolarCooler,
     /// Ask whether to leave an object out.
     Ask(String),
     /// Leave it out, confirmed.
@@ -393,8 +392,7 @@ pub fn next(s: &State, view: &PrintView, knob: &Knob, up: bool) -> Option<f64> {
     match knob {
         Knob::Heater(o) => {
             let range = heater_range(&s.printer, o, v);
-            let step = TEMP_STEPS[view.temp_step.min(TEMP_STEPS.len() - 1)];
-            let (down, upward) = heaters::target_steps(v, range, step, heaters::start_target(o));
+            let (down, upward) = heaters::target_steps(v, range, TEMP_STEP, heaters::start_target(o));
             if up {
                 upward
             } else {
@@ -498,9 +496,6 @@ mod tests {
         v.z_step = 2;
         assert_eq!(next(&s, &v, &Knob::ZOffset, false), Some(-0.07));
         assert_eq!(next(&s, &v, &Knob::Heater("extruder".into()), true), Some(255.0));
-        v.temp_step = 1;
-        assert_eq!(next(&s, &v, &Knob::Heater("extruder".into()), true), Some(251.0), "1° steps, as VO UI's Tune");
-        v.temp_step = 0;
         assert_eq!(next(&s, &v, &Knob::Fan("fan_generic cooling_fan".into()), true), Some(90.0));
         v.tap(Knob::Fan("fan_generic cooling_fan".into()), 100.0, now);
         assert_eq!(next(&s, &v, &Knob::Fan("fan_generic cooling_fan".into()), true), None, "at 100% + does nothing");

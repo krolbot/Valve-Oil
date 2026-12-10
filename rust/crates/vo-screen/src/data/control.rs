@@ -318,6 +318,21 @@ pub fn fan_speed_gcode(object: &str, pct: f64, has_m106_macro: bool) -> String {
     format!("SET_FAN_SPEED FAN={} SPEED={}", encode_param(name), gcode_number(pct / 100.0))
 }
 
+/// The polar cooler's pin. VO UI switches it from Home's Fans and lights card.
+pub const POLAR_COOLER: &str = "output_pin polar_cooler";
+
+/// Whether the polar cooler is on, where it is offered: the printer has its pin and Settings → Printer says one is
+/// attached, as for the print dialog's choice. None where it isn't offered.
+pub fn polar_cooler(p: &Printer) -> Option<bool> {
+    super::files::polar_cooler_offered(p).then(|| p.num(POLAR_COOLER, "value").unwrap_or(0.0) > 0.0)
+}
+
+/// VO UI's switch for it (`OutputsCard.tsx` `SwitchPill`): `SET_PIN` to 0 when on, else to its scale, which is 1 for
+/// a pin that isn't PWM.
+pub fn polar_cooler_switch(on: bool) -> String {
+    format!("SET_PIN PIN=polar_cooler VALUE={}", if on { 0 } else { 1 })
+}
+
 /// VO UI's Fans off (Home's Fans and lights card): every fan VO UI can set that is running, set to 0, one command each,
 /// in VO UI's order (`fan` first, then by name).
 pub fn fans_off(p: &Printer) -> Vec<String> {
@@ -336,6 +351,19 @@ pub fn fans_off(p: &Printer) -> Vec<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn polar_cooler_switch_as_vo_ui() {
+        let mut p = Printer::default();
+        p.set_objects(&json!({"objects": ["output_pin polar_cooler", "save_variables"]}));
+        assert_eq!(polar_cooler(&p), None, "not offered until marked attached");
+        p.merge(&json!({"save_variables": {"variables": {"vo_polar_cooler_attached": 1}}}));
+        assert_eq!(polar_cooler(&p), Some(false));
+        p.merge(&json!({"output_pin polar_cooler": {"value": 1.0}}));
+        assert_eq!(polar_cooler(&p), Some(true));
+        assert_eq!(polar_cooler_switch(true), "SET_PIN PIN=polar_cooler VALUE=0");
+        assert_eq!(polar_cooler_switch(false), "SET_PIN PIN=polar_cooler VALUE=1");
+    }
 
     #[test]
     fn numbers_as_klipper_reads_them() {

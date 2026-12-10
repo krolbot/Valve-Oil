@@ -23,7 +23,7 @@ import './mockups.css'
 import { accentCss } from '../../src/lib/identity'
 import { Spool as VoSpool } from '../../src/components/Spool'
 import { BoxHeat, BoxHeating, KlipperStopped, SettingsNetwork, SettingsScreen, SettingsUpdates, Standby, WifiJoin, NameEdit } from './system'
-import { CancelAsk, Objects, Finished, PrintSetup, PrintStart, Runout, TempsChart, Tune } from './flow'
+import { CancelAsk, Objects, Finished, PrintSetup, PrintStart, Runout, TempsChart, Toggle, Tune } from './flow'
 import { HOME_BOX_FILES } from './home-box-files'
 import { SCREENSAVER } from './screensaver'
 import { TIME_ZONE } from './time-zone'
@@ -233,6 +233,11 @@ function ControlFans() {
           <FanRow name="Part fan" value={80} first />
           <FanRow name="Auxiliary fan" value={40} />
           <FanRow name="Chamber exhaust fan" value={0} />
+          <div className="flex h-full items-center gap-4 border-t border-line px-4">
+            <span className="text-accent-ink"><Snowflake size={20} /></span>
+            <span className="flex-1 text-[17px] font-semibold">Polar cooler</span>
+            <Toggle on />
+          </div>
         </div>
         <button className="btn h-[52px] text-[16px]!">All fans off</button>
       </div>
