@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 // Each RPC waits for an explicit answer so tests can interleave reconnects, notifications and slow history.
-type Call = { method: string; resolve: (v: unknown) => void; reject: (e: Error) => void }
+type Call = { method: string; params?: unknown; resolve: (v: unknown) => void; reject: (e: Error) => void }
 const fake = vi.hoisted(() => ({
   calls: [] as Call[],
   handlers: new Map<string, (params: unknown[]) => void>(),
@@ -11,8 +11,8 @@ const fake = vi.hoisted(() => ({
 vi.mock('../moonraker/client', () => ({
   resolveMoonrakerOrigin: () => 'http://printer.test',
   MoonrakerClient: class {
-    call(method: string) {
-      return new Promise((resolve, reject) => fake.calls.push({ method, resolve, reject }))
+    call(method: string, params?: unknown) {
+      return new Promise((resolve, reject) => fake.calls.push({ method, params, resolve, reject }))
     }
     on(method: string, fn: (params: unknown[]) => void) {
       fake.handlers.set(method, fn)
@@ -282,6 +282,21 @@ it('takes file changes per root, back-to-back ones at most once a second (issue 
   await vi.advanceTimersByTimeAsync(5000)
   changed([{}])
   expect(printer.get().fileRevs.gcodes).toBe(2)
+})
+
+it("subscribes box_extras without its boxes list when the Box controller carries them, and in full without it", async () => {
+  const { partlySubscribed } = await load()
+  await answer('server.info', READY_INFO)
+  await answer('printer.objects.list', { objects: ['multi_color_controller', 'box_extras', 'extruder'] })
+  expect(fake.calls.find((c) => c.method === 'printer.objects.subscribe')?.params).toEqual({
+    objects: { multi_color_controller: null, box_extras: ['box_button_state', 'b_endstop_state'], extruder: null },
+  })
+  expect(partlySubscribed('box_extras') && !partlySubscribed('multi_color_controller')).toBe(true)
+
+  await load()
+  await answer('server.info', READY_INFO)
+  await answer('printer.objects.list', { objects: ['box_extras'] })
+  expect(fake.calls.find((c) => c.method === 'printer.objects.subscribe')?.params).toEqual({ objects: { box_extras: null } })
 })
 
 it("merges the Box controller's partial updates at every depth and keeps other objects' fields whole", async () => {

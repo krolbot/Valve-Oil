@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, Search } from 'lucide-react'
 import { Empty } from '../ui'
 import { toast } from '../toast'
-import { client, usePrinter, type Status } from '../../state/printer'
+import { client, partlySubscribed, usePrinter, type Status } from '../../state/printer'
 import { collectorPath } from './collectors'
 import './system.css'
 import { t } from '../../i18n'
@@ -48,7 +48,7 @@ export function StateExplorer({ onPick }: { onPick?: (path: string) => void }) {
 function ObjectNode({ name, open, onToggle, query, onPick }: { name: string; open: boolean; onToggle: () => void; query: string; onPick: (p: string) => void }) {
   const live = usePrinter((s) => (open ? (name === 'configfile' ? { ...s.status.configfile, settings: s.settings } : s.status[name]) : undefined))
   const [polled, setPolled] = useState<Status[string] | null>(null)
-  const subscribed = live != null && name !== 'configfile'
+  const subscribed = live != null && !partlySubscribed(name)
   useEffect(() => {
     if (!open || subscribed) return
     let stop = false

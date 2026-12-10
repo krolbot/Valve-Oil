@@ -97,7 +97,6 @@ const SUBSCRIBE: &[&str] = &[
     "heater_bed",
     "fan",
     "save_variables",
-    "box_extras",
     "multi_color_controller",
     "filament_switch_sensor filament_switch_sensor",
     "vo_pause_timeout",
@@ -114,6 +113,7 @@ const SUBSCRIBE: &[&str] = &[
 ];
 /// Object types subscribed in full: every object whose name starts with one of these.
 const SUBSCRIBE_TYPES: &[&str] = &["heater_generic ", "fan_generic ", "box_stepper ", "aht20_f "];
+const BOX_EXTRAS: &str = "box_extras";
 /// Objects subscribed to a few fields only, because their other fields change all the time.
 const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     ("motion_report", &["live_velocity", "live_extruder_velocity"]),
@@ -125,6 +125,10 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     ("exclude_object", &["objects", "excluded_objects"]),
     // The print start's question about the external spool, without the start's saved parameters.
     (crate::screens::print_flow::spool_choice::MACRO, &["pending"]),
+    // Without `boxes`, a list resent whole whenever a Box's humidity or temperature moves. The slots' filament comes
+    // from `multi_color_controller.box`, which carries the same values and sends only the keys that change; without
+    // that object `box_extras` is subscribed in full.
+    (BOX_EXTRAS, &["box_button_state", "b_endstop_state"]),
 ];
 /// Configuration sections kept from `configfile.settings`: heater limits and the bed's size.
 const SETTINGS: &[&str] = &["extruder", "heater_bed", "stepper_x", "stepper_y", super::lights::CASELIGHT_PIN];
@@ -142,7 +146,10 @@ impl Printer {
     pub fn subscription(&self) -> Value {
         let mut objects = Map::new();
         for name in &self.objects {
-            if SUBSCRIBE.contains(&name.as_str()) || SUBSCRIBE_TYPES.iter().any(|t| name.starts_with(t)) {
+            if SUBSCRIBE.contains(&name.as_str())
+                || SUBSCRIBE_TYPES.iter().any(|t| name.starts_with(t))
+                || (name == BOX_EXTRAS && !self.has("multi_color_controller"))
+            {
                 objects.insert(name.clone(), Value::Null);
             } else if let Some((_, fields)) = SUBSCRIBE_FIELDS.iter().find(|(o, _)| o == name) {
                 objects.insert(name.clone(), json!(fields));
@@ -468,6 +475,17 @@ mod tests {
         let sub = moving.subscription();
         assert_eq!(sub["objects"]["toolhead"], json!(["position", "homed_axes", "axis_minimum", "axis_maximum"]));
         assert_eq!(sub["objects"]["idle_timeout"], json!(["state"]));
+    }
+
+    #[test]
+    fn box_extras_without_its_boxes_list_when_the_controller_carries_them() {
+        let mut p = Printer::default();
+        p.set_objects(&json!({"objects": ["box_extras", "multi_color_controller"]}));
+        let sub = p.subscription();
+        assert_eq!(sub["objects"]["box_extras"], json!(["box_button_state", "b_endstop_state"]));
+        assert_eq!(sub["objects"]["multi_color_controller"], Value::Null);
+        p.set_objects(&json!({"objects": ["box_extras"]}));
+        assert_eq!(p.subscription()["objects"]["box_extras"], Value::Null);
     }
 
     #[test]
