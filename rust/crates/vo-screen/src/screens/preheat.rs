@@ -182,9 +182,9 @@ fn summary(s: &State, preset: &Preset) -> String {
         .into_iter()
         .filter(|(_, v)| *v > 0.0)
         .map(|(o, v)| match o.as_str() {
-            AUX_OBJECT => format!("Aux {v:.0}%"),
+            AUX_OBJECT => format!("{} {v:.0}%", crate::data::i18n::text(s.language(), "Aux")),
             "extruder" | "heater_bed" => format!("{v:.0}°"),
-            _ => format!("{} {v:.0}°", heater_name(&s.printer, &o)),
+            _ => format!("{} {v:.0}°", crate::data::i18n::text(s.language(), &heater_name(&s.printer, &o))),
         })
         .collect::<Vec<_>>()
         .join(" · ")
@@ -208,13 +208,13 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Preheat) {
     presets(ui, s, page, left);
     let (card, buttons) = right.split_bottom(56.0, GAP);
     targets(ui, s, page, card);
-    let cool_w = 12.0 + 18.0 + 6.0 + ui.measure("Cool down", &TextStyle::new(16.0, widgets::CONTROL)) + 20.0;
+    let cool_w = 12.0 + 18.0 + 6.0 + ui.measure(ui.tr("Cool down"), &TextStyle::new(16.0, widgets::CONTROL)) + 20.0;
     let (cool, heat) = buttons.split_left(cool_w, GAP);
     widgets::button(
         ui,
         cool,
         ButtonKind::Plain,
-        Label::new("Cool down", 16.0).icon(Icon::Snowflake, 18.0),
+        Label::new(ui.tr("Cool down"), 16.0).icon(Icon::Snowflake, 18.0),
         ui_act(Act::CoolDown),
         true,
     );
@@ -222,7 +222,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Preheat) {
         ui,
         heat,
         ButtonKind::Primary,
-        Label::new("Heat", 17.0).icon(Icon::Flame, 19.0),
+        Label::new(ui.tr("Heat"), 17.0).icon(Icon::Flame, 19.0),
         ui_act(Act::Heat),
         page.any_on(),
     );
@@ -232,13 +232,14 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &Preheat) {
 fn presets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
     let t = ui.theme;
     let (ink, ink_2, ink_3, accent_ink) = (t.ink, t.ink_2, t.ink_3, t.accent_ink);
-    widgets::section_label(ui, r.x, r.y, "Presets");
+    widgets::section_label(ui, r.x, r.y, ui.tr("Presets"));
     let top = r.y + lh(11.0) + 8.0;
     let list: Vec<&Preset> = s.presets.iter().take(MAX_PRESETS).collect();
     if list.is_empty() {
         let style = TextStyle::new(14.0, 400);
         let mut y = top;
-        for line in widgets::wrap(ui, "No presets yet. Add them in Valve Oil UI’s Temperatures card.", &style, r.w, 4)
+        for line in
+            widgets::wrap(ui, ui.tr("No presets yet. Add them in Valve Oil UI’s Temperatures card."), &style, r.w, 4)
         {
             widgets::text(ui, r.x, y, lh(14.0), &line, style, ink_3);
             y += lh(14.0);
@@ -251,7 +252,7 @@ fn presets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
         let b = Rect::new(r.x, top + i as f32 * (h + 8.0), r.w, h);
         let on = page.preset == Some(i);
         let kind = if on { ButtonKind::On } else { ButtonKind::Plain };
-        widgets::button(ui, b, kind, Label::new("", 16.0), ui_act(Act::Preset(i)), true);
+        widgets::button(ui, b, kind, Label::new(ui.tr(""), 16.0), ui_act(Act::Preset(i)), true);
         let name_h = lh(18.0);
         let line_h = lh(13.0);
         let y = b.center_y() - (name_h + line_h) / 2.0;
@@ -279,7 +280,11 @@ fn targets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
         let on = *value > 0.0;
         let icon_color = if on { accent_ink } else { ink_3 };
         ui.push(Step::Icon { icon: icon_of(object), x: row.x + 16.0, y: cy - 10.0, size: 20.0, color: icon_color });
-        let name = if object == AUX_OBJECT { "Aux fan".to_string() } else { heater_name(&s.printer, object) };
+        let name = if object == AUX_OBJECT {
+            ui.tr("Aux fan").to_string()
+        } else {
+            crate::data::i18n::text(s.language(), &heater_name(&s.printer, object)).to_string()
+        };
         widgets::text(ui, row.x + 48.0, cy - lh(17.0) / 2.0, lh(17.0), &name, TextStyle::new(17.0, SEMIBOLD), ink);
         let (down, up) = steps(s, object, *value);
         let plus = Rect::new(row.right() - 16.0 - 52.0, cy - 26.0, 52.0, 52.0);
@@ -290,13 +295,13 @@ fn targets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
             ui,
             minus,
             ButtonKind::Plain,
-            Label::new("", 22.0).icon(Icon::Minus, 22.0),
+            Label::new(ui.tr(""), 22.0).icon(Icon::Minus, 22.0),
             step(false),
             down.is_some(),
         );
         ui.push(Step::Box { r: field, radius: 12.0, fill: inset, ring: None });
         let text = match (on, object == AUX_OBJECT) {
-            (false, _) => "Off".to_string(),
+            (false, _) => ui.tr("Off").to_string(),
             (true, true) => format!("{value:.0}%"),
             (true, false) => format!("{value:.0}°"),
         };
@@ -308,7 +313,7 @@ fn targets(ui: &mut Ui<Action>, s: &State, page: &Preheat, r: Rect) {
             ui,
             plus,
             ButtonKind::Plain,
-            Label::new("", 22.0).icon(Icon::Plus, 22.0),
+            Label::new(ui.tr(""), 22.0).icon(Icon::Plus, 22.0),
             step(true),
             up.is_some(),
         );

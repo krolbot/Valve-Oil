@@ -431,7 +431,8 @@ impl App {
         let prep = built.saturating_duration_since(now);
         // Recorded into the lists of frames finished with, so a frame doesn't allocate them again.
         let spare = crate::ui::frame::Frame { items: self.renderer.spare(), hits: std::mem::take(&mut self.hits) };
-        let ui = crate::ui::frame::Ui::reusing(&self.renderer.fonts, &self.look.theme, self.pressed.clone(), spare);
+        let ui = crate::ui::frame::Ui::reusing(&self.renderer.fonts, &self.look.theme, self.pressed.clone(), spare)
+            .language(self.state.system.prefs.language);
         let frame = screens::build_in(ui, &self.state, &self.look, &self.view);
         let recorded = built.elapsed();
         self.hits = frame.hits;
@@ -818,7 +819,7 @@ impl App {
                 return;
             }
         }
-        let text = qbox::tag::ended_toast(slot, filament, ok);
+        let text = qbox::tag::ended_toast(slot, filament, ok, self.state.language());
         let toast = if ok { Toast::ok(text, Instant::now()) } else { Toast::error(text, Instant::now()) };
         self.toast(toast);
     }

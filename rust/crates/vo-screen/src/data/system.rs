@@ -2,6 +2,7 @@
 //! service with the requests in flight and their refusals (as VO UI's `state/valve-oil.ts` and `state/uninstall.ts`
 //! keep them), the printer's Wi-Fi, the VO screen's own settings, and the versions and time zone About shows.
 
+use super::i18n::Language;
 use super::time_zone::TimeZone;
 use super::vo_status::{Blocker, Job, Status};
 use super::wifi::Wifi;
@@ -69,6 +70,8 @@ impl Saver {
 /// The VO screen's own settings, `vo_screen` in the `valve_oil_ui` namespace.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScreenPrefs {
+    /// English unless the operator selected Russian.
+    pub language: Language,
     /// Percent, 50 to 100.
     pub brightness: f64,
     /// 0 for never.
@@ -83,6 +86,7 @@ pub struct ScreenPrefs {
 impl Default for ScreenPrefs {
     fn default() -> Self {
         ScreenPrefs {
+            language: Language::English,
             brightness: BRIGHTNESS_DEFAULT,
             sleep_minutes: SLEEP_DEFAULT,
             sleep_during_print: SLEEP_DURING_PRINT_DEFAULT,
@@ -97,6 +101,7 @@ impl ScreenPrefs {
     /// range reads as VO UI reads it.
     pub fn from_value(v: &Value) -> ScreenPrefs {
         ScreenPrefs {
+            language: Language::from_value(&v["language"]),
             brightness: brightness(&v["brightness"]),
             sleep_minutes: sleep_minutes(&v["sleep_minutes"]),
             sleep_during_print: sleep_during_print(&v["sleep_during_print"]),
@@ -367,10 +372,14 @@ mod tests {
 
     #[test]
     fn prefs_read_as_vo_ui_reads_them() {
+        assert_eq!(ScreenPrefs::from_value(&json!({"language": "ru"})).language, Language::Russian);
+        assert_eq!(ScreenPrefs::from_value(&json!({"language": "en"})).language, Language::English);
+        assert_eq!(ScreenPrefs::from_value(&json!({"language": "unknown"})).language, Language::English);
         let p = ScreenPrefs::from_value(&json!({"brightness": 20, "sleep_minutes": 7, "screensaver": "lava"}));
         assert_eq!(
             p,
             ScreenPrefs {
+                language: Language::English,
                 brightness: 50.0,
                 sleep_minutes: 10,
                 sleep_during_print: false,
@@ -382,6 +391,7 @@ mod tests {
         assert_eq!(
             p,
             ScreenPrefs {
+                language: Language::English,
                 brightness: 72.0,
                 sleep_minutes: 0,
                 sleep_during_print: false,
@@ -393,6 +403,7 @@ mod tests {
         assert_eq!(
             p,
             ScreenPrefs {
+                language: Language::English,
                 brightness: 100.0,
                 sleep_minutes: 10,
                 sleep_during_print: true,

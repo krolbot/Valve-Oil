@@ -233,7 +233,11 @@ impl App {
         if self.files.start.is_empty() {
             // Started: Home shows the print, as VO UI goes home and says what it started.
             let name = crate::data::format::display_name(&self.files.start_file);
-            self.toast(crate::ui::toast::Toast::ok(format!("Printing {name}"), std::time::Instant::now()));
+            let text = match self.state.language() {
+                crate::data::i18n::Language::English => format!("Printing {name}"),
+                crate::data::i18n::Language::Russian => format!("Печать: {name}"),
+            };
+            self.toast(crate::ui::toast::Toast::ok(text, std::time::Instant::now()));
             self.view.setup = None;
             self.view.tab = Tab::Home;
             self.files_drop();

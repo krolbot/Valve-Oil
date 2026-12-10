@@ -33,25 +33,28 @@ pub struct Stage {
 
 impl Stage {
     /// VO UI's name for the stage (`home.job.stage.*`), or its own name for one a newer Valve Oil reports.
-    pub fn label(&self) -> String {
-        label(&self.name)
+    pub fn label(&self, language: crate::data::i18n::Language) -> String {
+        label(&self.name, language)
     }
 
     /// The detail as VO UI words it: "60°" once done, "To 250°" before; the slot's label; the mesh or "Adaptive".
-    pub fn detail_text(&self) -> Option<String> {
+    pub fn detail_text(&self, language: crate::data::i18n::Language) -> Option<String> {
         match self.detail.as_ref()? {
             Detail::Temp(t) if self.state == StageState::Done => Some(format!("{t}°")),
-            Detail::Temp(t) => Some(format!("To {t}°")),
+            Detail::Temp(t) => Some(match language {
+                crate::data::i18n::Language::English => format!("To {t}°"),
+                crate::data::i18n::Language::Russian => format!("До {t}°"),
+            }),
             Detail::Slot(slot) => Some(qbox::slot_label(*slot)),
-            Detail::Mesh(profile) if profile.is_empty() => Some("Adaptive".into()),
+            Detail::Mesh(profile) if profile.is_empty() => Some(crate::data::i18n::text(language, "Adaptive").into()),
             Detail::Mesh(profile) => Some(profile.clone()),
         }
     }
 }
 
 /// `stageName`.
-pub fn label(name: &str) -> String {
-    match name {
+pub fn label(name: &str, language: crate::data::i18n::Language) -> String {
+    let english = match name {
         "heat_bed" => "Heating the bed".into(),
         "heat_chamber" => "Heating the chamber".into(),
         "homing" => "Homing".into(),
@@ -62,7 +65,8 @@ pub fn label(name: &str) -> String {
         "mesh" => "Bed mesh".into(),
         "prime" => "Heating and prime line".into(),
         other => other.replace('_', " "),
-    }
+    };
+    crate::data::i18n::text(language, &english).into()
 }
 
 fn detail(name: &str, value: &Value) -> Option<Detail> {
@@ -125,15 +129,15 @@ mod tests {
         let stages = read(&p).unwrap();
         assert_eq!(stages.len(), 7);
         assert_eq!(stages[0].state, StageState::Done);
-        assert_eq!(stages[0].detail_text().as_deref(), Some("60°"));
-        assert_eq!(stages[2].detail_text().as_deref(), Some("1B"));
+        assert_eq!(stages[0].detail_text(crate::data::i18n::Language::English).as_deref(), Some("60°"));
+        assert_eq!(stages[2].detail_text(crate::data::i18n::Language::English).as_deref(), Some("1B"));
         assert_eq!(stages[4].state, StageState::Now);
-        assert_eq!(stages[4].label(), "Leveling");
-        assert_eq!(stages[4].detail_text(), None, "no point counts while leveling");
-        assert_eq!(stages[5].detail_text().as_deref(), Some("Adaptive"));
-        assert_eq!(stages[6].detail_text().as_deref(), Some("To 250°"));
-        assert_eq!(stages[6].label(), "Heating and prime line");
-        assert_eq!(label("new_stage"), "new stage");
+        assert_eq!(stages[4].label(crate::data::i18n::Language::English), "Leveling");
+        assert_eq!(stages[4].detail_text(crate::data::i18n::Language::English), None, "no point counts while leveling");
+        assert_eq!(stages[5].detail_text(crate::data::i18n::Language::English).as_deref(), Some("Adaptive"));
+        assert_eq!(stages[6].detail_text(crate::data::i18n::Language::English).as_deref(), Some("To 250°"));
+        assert_eq!(stages[6].label(crate::data::i18n::Language::English), "Heating and prime line");
+        assert_eq!(label("new_stage", crate::data::i18n::Language::English), "new stage");
     }
 
     #[test]

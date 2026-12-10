@@ -20,7 +20,7 @@ use std::rc::Rc;
 
 const GAP: f32 = 12.0;
 const COLUMN: f32 = 232.0;
-const THUMB: f32 = 150.0;
+const THUMB: f32 = 120.0;
 const ROW: f32 = 26.0;
 const NOW_ROW: f32 = 34.0;
 const ROW_GAP: f32 = 5.0;
@@ -136,11 +136,11 @@ fn stage_list(ui: &mut Ui<Action>, r: Rect, stages: &[Stage]) {
         };
         // The name whole, and the detail ("To 250°") when it fits beside it; the nozzle's card shows its target too.
         let style = TextStyle::new(15.0, weight);
-        let name = stage.label();
+        let name = stage.label(ui.locale());
         let room = row.right() - 8.0 - name_x;
         let line_top = row.center_y() - lh(15.0) / 2.0;
         let drawn = widgets::text_fit(ui, name_x, line_top, lh(15.0), &name, style, color, room);
-        if let Some(detail) = stage.detail_text() {
+        if let Some(detail) = stage.detail_text(ui.locale()) {
             let detail_style = TextStyle::new(13.0, 400);
             let w = ui.measure(&detail, &detail_style);
             if drawn + 8.0 + w <= room {

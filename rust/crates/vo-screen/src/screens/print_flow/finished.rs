@@ -33,17 +33,26 @@ pub fn ending(state: JobState) -> (&'static str, Tone) {
 /// The two stats: (label, value, line under it).
 pub fn stats(s: &State, job: &Job) -> [(String, String, String); 2] {
     let meta = s.meta.get(&job.filename);
-    let slicer = meta
-        .and_then(|m| m.estimated_time)
-        .filter(|e| *e > 0.0)
-        .map_or(String::new(), |e| format!("Slicer said {}", format::duration(e)));
+    let slicer =
+        meta.and_then(|m| m.estimated_time).filter(|e| *e > 0.0).map_or(String::new(), |e| match s.language() {
+            crate::data::i18n::Language::English => format!("Slicer said {}", format::duration(e, s.language())),
+            crate::data::i18n::Language::Russian => {
+                format!("По оценке слайсера: {}", format::duration(e, s.language()))
+            }
+        });
     let total = meta.and_then(|m| m.filament_total).filter(|t| *t > 0.0);
     let used = if job.filament_used > 0.0 { Some(job.filament_used) } else { total };
     let length = used.map_or("—".to_string(), |mm| {
         if mm < 1000.0 {
-            format!("{mm:.0} mm")
+            match s.language() {
+                crate::data::i18n::Language::English => format!("{mm:.0} mm"),
+                crate::data::i18n::Language::Russian => format!("{mm:.0} мм"),
+            }
         } else {
-            format!("{:.1} m", mm / 1000.0)
+            match s.language() {
+                crate::data::i18n::Language::English => format!("{:.1} m", mm / 1000.0),
+                crate::data::i18n::Language::Russian => format!("{:.1} м", mm / 1000.0),
+            }
         }
     });
     // The slicer's weight for the whole file, in proportion to what was used.
@@ -52,8 +61,15 @@ pub fn stats(s: &State, job: &Job) -> [(String, String, String); 2] {
         (Some(w), None, _) if job.state == JobState::Complete => Some(w),
         _ => None,
     };
-    let weight = grams.map_or(String::new(), format::weight);
-    [("Printing".into(), format::duration(job.print_duration), slicer), ("Filament".into(), length, weight)]
+    let weight = grams.map_or(String::new(), |g| format::weight(g, s.language()));
+    [
+        (
+            crate::data::i18n::text(s.language(), "Printing").into(),
+            format::duration(job.print_duration, s.language()),
+            slicer,
+        ),
+        (crate::data::i18n::text(s.language(), "Filament").into(), length, weight),
+    ]
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, job: &Job) {
@@ -65,6 +81,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, job: &Job) {
 
     // The title, and how it ended in a 14 px pill at the right.
     let (end, tone) = ending(job.state);
+    let end = ui.tr(end);
     let style = TextStyle::new(14.0, CONTROL);
     let pill_w = 9.0 + ui.measure(end, &style) + 11.0;
     printing::title(ui, inner, s, job, Some(pill_w));
@@ -96,11 +113,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, job: &Job) {
     let done = Rect::new(row.x + half + GAP, row.y, half, row.h);
     // Print again only for a file in the G-code folder: QIDI's power-loss copy outside it isn't one to start.
     if !job.filename.starts_with('/') {
-        let again = Label::new("Print again", 16.0).icon(Icon::RotateCcw, 20.0);
+        let again = Label::new(ui.tr("Print again"), 16.0).icon(Icon::RotateCcw, 20.0);
         let action = Action::PrintAgain(job.filename.clone());
         widgets::button(ui, Rect::new(row.x, row.y, half, row.h), ButtonKind::Primary, again, action, true);
     }
-    let label = Label::new("Done", 16.0).icon(Icon::Check, 20.0);
+    let label = Label::new(ui.tr("Done"), 16.0).icon(Icon::Check, 20.0);
     widgets::button(ui, done, ButtonKind::Plain, label, Action::Print(PrintAction::Done), true);
 
     heaters(ui, column, s);
@@ -146,9 +163,17 @@ fn idle_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     let temp = p.num(&h.object, "temperature");
     let target = p.num(&h.object, "target").unwrap_or(0.0);
     widgets::swatch(ui, inner.x, inner.y + 1.5, color);
-    widgets::text(ui, inner.x + 12.0, inner.y, lh(14.0), &h.name, TextStyle::new(14.0, SEMIBOLD), ink_2);
+    widgets::text(
+        ui,
+        inner.x + 12.0,
+        inner.y,
+        lh(14.0),
+        crate::data::i18n::text(s.language(), &h.name),
+        TextStyle::new(14.0, SEMIBOLD),
+        ink_2,
+    );
     let (right, right_color) =
-        if target > 0.0 { (format!("→ {target:.0}°"), accent_ink) } else { ("Off".into(), ink_3) };
+        if target > 0.0 { (format!("→ {target:.0}°"), accent_ink) } else { (ui.tr("Off").into(), ink_3) };
     let style = TextStyle::new(13.0, 400);
     widgets::text_right(ui, inner.right(), inner.y + (21.0 - lh(13.0)) / 2.0, lh(13.0), &right, style, right_color);
 
@@ -158,11 +183,14 @@ fn idle_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     let reading = temp.map_or("—".to_string(), |v| format!("{v:.0}°"));
     let log = p.logs.get(&h.object);
     let doing = match log.and_then(|l| trend(&l.temps, target)) {
-        Some(Trend::Holding) => "Holding".to_string(),
-        Some(Trend::Eta(secs)) => format!("Heating · {}", format::duration(secs)),
-        Some(Trend::Rate(r)) if r < 0.0 => "Cooling".to_string(),
-        Some(Trend::Rate(_)) => "Warming".to_string(),
-        Some(Trend::Steady) => "Steady".to_string(),
+        Some(Trend::Holding) => ui.tr("Holding").to_string(),
+        Some(Trend::Eta(secs)) => match s.language() {
+            crate::data::i18n::Language::English => format!("Heating · {}", format::duration(secs, s.language())),
+            crate::data::i18n::Language::Russian => format!("Нагрев · {}", format::duration(secs, s.language())),
+        },
+        Some(Trend::Rate(r)) if r < 0.0 => ui.tr("Cooling").to_string(),
+        Some(Trend::Rate(_)) => ui.tr("Warming").to_string(),
+        Some(Trend::Steady) => ui.tr("Steady").to_string(),
         None => String::new(),
     };
     widgets::text_runs(

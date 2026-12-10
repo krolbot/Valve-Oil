@@ -30,8 +30,14 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
     let r = row(ui, card, "Motors off when idle", None, true);
     let enabled = s.printer.klippy == Klippy::Ready && s.printer.has("vo_motors_off");
     let chosen = motors_off_minutes(&s.printer);
-    let labels: Vec<String> =
-        MOTORS_OFF_CHOICES.iter().map(|m| if *m == 0 { "Never".to_string() } else { format!("{m} m") }).collect();
+    let labels: Vec<String> = MOTORS_OFF_CHOICES
+        .iter()
+        .map(|m| match (s.language(), *m) {
+            (_, 0) => ui.tr("Never").to_string(),
+            (crate::data::i18n::Language::English, _) => format!("{m} m"),
+            (crate::data::i18n::Language::Russian, _) => format!("{m} мин"),
+        })
+        .collect();
     let widths: Vec<f32> = labels.iter().map(|l| 32.0 + ui.measure(l, &TextStyle::new(16.0, CONTROL))).collect();
     let mut x = r.right() - widths.iter().sum::<f32>() - 6.0 * (widths.len() - 1) as f32;
     for ((minutes, label), w) in MOTORS_OFF_CHOICES.iter().zip(&labels).zip(&widths) {

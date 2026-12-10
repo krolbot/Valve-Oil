@@ -38,17 +38,20 @@ pub fn available(p: &Printer) -> Option<(bool, bool, u32, u32)> {
 }
 
 /// The Tune button's line when Pause at layer is offered: "Off", "Next layer", or "Layer 140".
-pub fn armed(p: &Printer) -> Option<String> {
+pub fn armed(p: &Printer, language: crate::data::i18n::Language) -> Option<String> {
     available(p)?;
     let vars = p.status.get(VARIABLES)?;
     let on = |k: &str| vars.get(k).and_then(|v| v.get("enable")).and_then(Value::as_bool) == Some(true);
     Some(if on("pause_next_layer") {
-        "Next layer".into()
+        crate::data::i18n::text(language, "Next layer").into()
     } else if on("pause_at_layer") {
         let layer = vars.get("pause_at_layer").and_then(|v| v.get("layer")).and_then(Value::as_u64).unwrap_or(0);
-        format!("Layer {layer}")
+        match language {
+            crate::data::i18n::Language::English => format!("Layer {layer}"),
+            crate::data::i18n::Language::Russian => format!("Слой {layer}"),
+        }
     } else {
-        "Off".into()
+        crate::data::i18n::text(language, "Off").into()
     })
 }
 
@@ -108,7 +111,10 @@ fn act(e: PauseEdit) -> Action {
 pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
     let p = &s.printer;
     let Some((next, at, current, total)) = available(p) else { return };
-    let error = layer_error(p, d);
+    let error = layer_error(p, d).map(|_| match s.language() {
+        crate::data::i18n::Language::English => format!("Enter a layer after {current}, up to {total}."),
+        crate::data::i18n::Language::Russian => format!("Введите слой после {current}, не выше {total}."),
+    });
     let mut h = 20.0 + lh(20.0) + 8.0 + lh(14.0) + 12.0;
     if next {
         h += 52.0 + if d.next { 48.0 } else { 0.0 };
@@ -129,8 +135,20 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
     let t = ui.theme;
     let (ink, ink_2, ink_3, bad, inset) = (t.ink, t.ink_2, t.ink_3, t.bad, t.inset);
     let inner = r.inset(20.0);
-    widgets::text_fit(ui, inner.x, inner.y, lh(20.0), "Pause at layer", TextStyle::new(20.0, BOLD), ink, inner.w);
-    let now = format!("Now on layer {current} of {total}.");
+    widgets::text_fit(
+        ui,
+        inner.x,
+        inner.y,
+        lh(20.0),
+        ui.tr("Pause at layer"),
+        TextStyle::new(20.0, BOLD),
+        ink,
+        inner.w,
+    );
+    let now = match s.language() {
+        crate::data::i18n::Language::English => format!("Now on layer {current} of {total}."),
+        crate::data::i18n::Language::Russian => format!("Сейчас слой {current} из {total}."),
+    };
     let mut y = inner.y + lh(20.0) + 8.0;
     widgets::text(ui, inner.x, y, lh(14.0), &now, TextStyle::new(14.0, 400), ink_2);
     y += lh(14.0) + 12.0;
@@ -138,7 +156,15 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
     let switch_row = |ui: &mut Ui<Action>, y: f32, label: &str, on: bool, e: PauseEdit| {
         let row = Rect::new(inner.x, y, inner.w, 52.0);
         ui.hit(row, act(e));
-        widgets::text(ui, row.x, row.center_y() - lh(15.0) / 2.0, lh(15.0), label, TextStyle::new(15.0, SEMIBOLD), ink);
+        widgets::text(
+            ui,
+            row.x,
+            row.center_y() - lh(15.0) / 2.0,
+            lh(15.0),
+            crate::data::i18n::text(ui.locale(), label),
+            TextStyle::new(15.0, SEMIBOLD),
+            ink,
+        );
         toggle::draw(ui, row.right() - toggle::WIDTH, row.center_y() - toggle::HEIGHT / 2.0, on, true);
     };
     let call_row = |ui: &mut Ui<Action>, y: f32, chosen: &str, pick: fn(&'static str) -> PauseEdit| {
@@ -148,7 +174,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
             row.x,
             row.center_y() - lh(13.0) / 2.0,
             lh(13.0),
-            "Command",
+            ui.tr("Command"),
             TextStyle::new(13.0, 400),
             ink_3,
         );
@@ -185,7 +211,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
                 row.x,
                 row.center_y() - lh(15.0) / 2.0,
                 lh(15.0),
-                "Layer",
+                ui.tr("Layer"),
                 TextStyle::new(15.0, SEMIBOLD),
                 ink,
             );
@@ -196,7 +222,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
                 ui,
                 minus,
                 ButtonKind::Plain,
-                Label::new("−", 22.0),
+                Label::new(ui.tr("−"), 22.0),
                 act(PauseEdit::Layer(false)),
                 d.layer > current + 1,
             );
@@ -204,7 +230,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
                 ui,
                 plus,
                 ButtonKind::Plain,
-                Label::new("+", 22.0),
+                Label::new(ui.tr("+"), 22.0),
                 act(PauseEdit::Layer(true)),
                 d.layer < total,
             );
@@ -236,12 +262,19 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
         ui,
         Rect::new(row.x, row.y, half, row.h),
         ButtonKind::Plain,
-        Label::new("Cancel", 16.0),
+        Label::new(ui.tr("Cancel"), 16.0),
         close,
         true,
     );
     let ok = Rect::new(row.x + half + 12.0, row.y, half, row.h);
-    widgets::button(ui, ok, ButtonKind::Primary, Label::new("Accept", 16.0), act(PauseEdit::Accept), error.is_none());
+    widgets::button(
+        ui,
+        ok,
+        ButtonKind::Primary,
+        Label::new(ui.tr("Accept"), 16.0),
+        act(PauseEdit::Accept),
+        error.is_none(),
+    );
 }
 
 #[cfg(test)]
@@ -264,7 +297,7 @@ mod tests {
         assert_eq!(available(&printer(false)), None);
         let p = printer(true);
         assert_eq!(available(&p), Some((true, true, 128, 272)));
-        assert_eq!(armed(&p).as_deref(), Some("Layer 140"));
+        assert_eq!(armed(&p, crate::data::i18n::Language::English).as_deref(), Some("Layer 140"));
         assert_eq!(available(&Printer::default()), None);
     }
 

@@ -162,59 +162,105 @@ fn step_slot(p: &Printer, step: Option<&str>) -> Option<usize> {
 
 /// The running or failed step's text in VO UI's English (`box.step.*`), naming its slot and, while heating, the
 /// nozzle target.
-pub fn task_text(p: &Printer, t: &Task) -> String {
+pub fn task_text(p: &Printer, t: &Task, language: crate::data::i18n::Language) -> String {
     let slot = step_slot(p, t.step.as_deref()).map(slot_label);
     let target = p.num("extruder", "target").filter(|v| *v > 0.0).map(|v| v.round());
     let action = t.step.as_deref().and_then(step_info).map(|(a, _)| a);
     let external = t.step.as_deref().is_some_and(|s| s.starts_with("EXT_"));
     let wiping = p.get("vo_box_flow_recovery", "wiping").as_bool();
     let running = match action {
-        None => return if t.paused { "Box step failed".into() } else { "Working…".into() },
-        Some("wipe") if !t.paused && wiping == Some(false) => "Purging".to_string(),
-        Some("heat") => {
-            let mut s = "Heating nozzle".to_string();
-            if let Some(temp) = target {
-                s += &format!(" to {temp} °C");
-            }
-            if external {
-                s += " for the external spool";
-            } else if let Some(l) = &slot {
-                s += &format!(" for {l}");
-            }
-            s
-        }
-        Some(a @ ("load" | "unload" | "eject")) => {
-            let (verb, noun) = match a {
-                "load" => ("Loading", "Loading filament"),
-                "unload" => ("Unloading", "Unloading filament"),
-                _ => ("Ejecting", "Ejecting filament"),
+        None => {
+            return match (language, t.paused) {
+                (crate::data::i18n::Language::English, true) => "Box step failed".into(),
+                (crate::data::i18n::Language::English, false) => "Working…".into(),
+                (crate::data::i18n::Language::Russian, true) => "Сбой операции QIDI Box".into(),
+                (crate::data::i18n::Language::Russian, false) => "Выполняется…".into(),
             };
-            if external {
-                format!("{verb} the external spool")
-            } else if let Some(l) = &slot {
-                format!("{verb} {l}")
-            } else {
-                noun.to_string()
-            }
         }
-        Some("cut") => "Cutting filament".into(),
-        Some("wipe") => "Wiping nozzle".into(),
-        Some("bite") => "Gripping the external spool's filament".into(),
-        Some(_) => "Working…".into(),
+        Some("wipe") if !t.paused && wiping == Some(false) => match language {
+            crate::data::i18n::Language::English => "Purging".to_string(),
+            crate::data::i18n::Language::Russian => "Продувка".to_string(),
+        },
+        Some("heat") => match language {
+            crate::data::i18n::Language::English => {
+                let mut text = "Heating nozzle".to_string();
+                if let Some(temp) = target {
+                    text += &format!(" to {temp} °C");
+                }
+                if external {
+                    text += " for the external spool";
+                } else if let Some(label) = &slot {
+                    text += &format!(" for {label}");
+                }
+                text
+            }
+            crate::data::i18n::Language::Russian => {
+                let mut text = "Нагрев сопла".to_string();
+                if let Some(temp) = target {
+                    text += &format!(" до {temp} °C");
+                }
+                if external {
+                    text += " для внешней катушки";
+                } else if let Some(label) = &slot {
+                    text += &format!(" для {label}");
+                }
+                text
+            }
+        },
+        Some(a @ ("load" | "unload" | "eject")) => match language {
+            crate::data::i18n::Language::English => {
+                let (verb, noun) = match a {
+                    "load" => ("Loading", "Loading filament"),
+                    "unload" => ("Unloading", "Unloading filament"),
+                    _ => ("Ejecting", "Ejecting filament"),
+                };
+                if external {
+                    format!("{verb} the external spool")
+                } else if let Some(label) = &slot {
+                    format!("{verb} {label}")
+                } else {
+                    noun.to_string()
+                }
+            }
+            crate::data::i18n::Language::Russian => {
+                let (verb, noun) = match a {
+                    "load" => ("Загрузка", "Загрузка филамента"),
+                    "unload" => ("Выгрузка", "Выгрузка филамента"),
+                    _ => ("Извлечение", "Извлечение филамента"),
+                };
+                if external {
+                    format!("{verb} внешней катушки")
+                } else if let Some(label) = &slot {
+                    format!("{verb}: {label}")
+                } else {
+                    noun.to_string()
+                }
+            }
+        },
+        Some("cut") => crate::data::i18n::text(language, "Cutting filament").into(),
+        Some("wipe") => crate::data::i18n::text(language, "Wiping nozzle").into(),
+        Some("bite") => crate::data::i18n::text(language, "Gripping the external spool's filament").into(),
+        Some(_) => crate::data::i18n::text(language, "Working…").into(),
     };
     if t.paused {
-        format!("{running} failed")
+        match language {
+            crate::data::i18n::Language::English => format!("{running} failed"),
+            crate::data::i18n::Language::Russian => format!("{running}: сбой"),
+        }
     } else {
         running
     }
 }
 
 /// A failed step's text for Printing's pause card: the Box card's text for a step it knows, else `Step <step>`.
-pub fn failed_step_text(p: &Printer, step: &str) -> String {
+pub fn failed_step_text(p: &Printer, step: &str, language: crate::data::i18n::Language) -> String {
     if step.is_empty() || step_info(step).is_some() {
-        task_text(p, &Task { step: Some(step.to_string()).filter(|s| !s.is_empty()), paused: true })
+        task_text(p, &Task { step: Some(step.to_string()).filter(|s| !s.is_empty()), paused: true }, language)
     } else {
-        format!("Step {step}")
+        match language {
+            crate::data::i18n::Language::English => format!("Step {step}"),
+            crate::data::i18n::Language::Russian => format!("Шаг {step}"),
+        }
     }
 }
 
@@ -402,7 +448,7 @@ pub fn derive(s: &State) -> BoxModel {
         }
     }
     let has = |c: &str| s.commands.iter().any(|k| k == c);
-    let task_text = t.as_ref().map(|t| task_text(p, t));
+    let task_text = t.as_ref().map(|t| task_text(p, t, s.language()));
     let waiting = t.as_ref().is_some_and(|t| matches!(t.step.as_deref(), Some("EXT_BITE" | "EXT_LOAD")))
         && toolhead_filament == Some(false);
     let database_ok = s.filament_db.as_ref().is_some_and(|d| !d.is_empty());
@@ -507,17 +553,23 @@ pub fn slot_actions(b: &BoxModel, slot: &Slot) -> SlotActions {
         // A spool on an empty slot's rollers can be tagged before its filament is fed.
         write_tag: b.can_write_tag && is_box && !b.busy,
         cut: b.can_cut && !b.mapping_locked,
-        hint: b.stranded_recovery.then(|| stranded_hint(b, slot)),
+        hint: b.stranded_recovery.then(|| stranded_hint(b, slot, crate::data::i18n::Language::English)),
     }
 }
 
-fn stranded_hint(b: &BoxModel, slot: &Slot) -> String {
-    match b.stranded_slot {
-        None => "Filament is stopped between the hub and the toolhead. Unload pulls it back into the Box; Eject removes it from the Box.".into(),
-        Some(at) if at == slot.index => format!("{}'s filament is stopped between the hub and the toolhead. Unload pulls it back into the Box; Eject removes it from the Box.", slot_label(at)),
-        Some(at) => {
-            let l = slot_label(at);
-            format!("{l}'s filament is stopped between the hub and the toolhead. Unload or eject {l} first.")
+pub fn stranded_hint(b: &BoxModel, slot: &Slot, language: crate::data::i18n::Language) -> String {
+    match (language, b.stranded_slot) {
+        (crate::data::i18n::Language::English, None) => "Filament is stopped between the hub and the toolhead. Unload pulls it back into the Box; Eject removes it from the Box.".into(),
+        (crate::data::i18n::Language::English, Some(at)) if at == slot.index => format!("{}'s filament is stopped between the hub and the toolhead. Unload pulls it back into the Box; Eject removes it from the Box.", slot_label(at)),
+        (crate::data::i18n::Language::English, Some(at)) => {
+            let label = slot_label(at);
+            format!("{label}'s filament is stopped between the hub and the toolhead. Unload or eject {label} first.")
+        }
+        (crate::data::i18n::Language::Russian, None) => "Филамент остановился между разветвителем и печатающей головкой. «Выгрузить» втянет его в QIDI Box, а «Извлечь» удалит из QIDI Box.".into(),
+        (crate::data::i18n::Language::Russian, Some(at)) if at == slot.index => format!("Филамент из {} остановился между разветвителем и печатающей головкой. «Выгрузить» втянет его в QIDI Box, а «Извлечь» удалит из QIDI Box.", slot_label(at)),
+        (crate::data::i18n::Language::Russian, Some(at)) => {
+            let label = slot_label(at);
+            format!("Филамент из {label} остановился между разветвителем и печатающей головкой. Сначала выгрузите или извлеките {label}.")
         }
     }
 }
@@ -565,34 +617,42 @@ pub fn shown_buttons(b: &BoxModel, slot: &Slot) -> Shown {
 }
 
 /// `slotOverline`: the slot, its tools, and whether it's loaded.
-pub fn overline(b: &BoxModel, slot: &Slot) -> String {
+pub fn overline(b: &BoxModel, slot: &Slot, language: crate::data::i18n::Language) -> String {
     if b.base.box_count == 0 {
-        return if b.base.loaded == Some(slot.index) { "Loaded to the toolhead".into() } else { "Not loaded".into() };
+        return match (language, b.base.loaded == Some(slot.index)) {
+            (crate::data::i18n::Language::English, true) => "Loaded to the toolhead".into(),
+            (crate::data::i18n::Language::English, false) => "Not loaded".into(),
+            (crate::data::i18n::Language::Russian, true) => "Загружено в печатающую головку".into(),
+            (crate::data::i18n::Language::Russian, false) => "Не загружено".into(),
+        };
     }
     let mut parts: Vec<String> = if slot.index == EXTERNAL_SLOT {
-        vec!["External spool".into()]
+        vec![crate::data::i18n::text(language, "External spool").into()]
     } else {
-        vec![format!("Box {}", slot.index / 4 + 1), slot.label.clone()]
+        vec![format!("{} {}", language.select("Box", "QIDI Box"), slot.index / 4 + 1), slot.label.clone()]
     };
     parts.extend(b.base.tools.get(&slot.index).cloned().unwrap_or_default());
     if b.base.loaded == Some(slot.index) {
-        parts.push("loaded".into());
+        parts.push(crate::data::i18n::text(language, "loaded").into());
     } else if external_idle(b, slot) {
-        parts.push("not loaded".into());
+        parts.push(crate::data::i18n::text(language, "not loaded").into());
     }
     parts.join(" · ")
 }
 
 /// `reloadText`.
-pub fn reload_text(b: &BoxModel, slot: &Slot) -> String {
+pub fn reload_text(b: &BoxModel, slot: &Slot, language: crate::data::i18n::Language) -> String {
     if !b.auto_reload {
-        return "Automatic reload is off".into();
+        return crate::data::i18n::text(language, "Automatic reload is off").into();
     }
     match b.reload_groups.get(&slot.index) {
-        None => "No auto-reload backup".into(),
+        None => crate::data::i18n::text(language, "No auto-reload backup").into(),
         Some(g) => {
             let others: Vec<String> = g.members.iter().filter(|m| **m != slot.index).map(|m| slot_label(*m)).collect();
-            format!("Auto-reload with {}", others.join(", "))
+            match language {
+                crate::data::i18n::Language::English => format!("Auto-reload with {}", others.join(", ")),
+                crate::data::i18n::Language::Russian => format!("Автозагрузка из {}", others.join(", ")),
+            }
         }
     }
 }
@@ -622,9 +682,9 @@ pub fn slot_status(b: &BoxModel, slot: &Slot) -> SlotStatus {
 }
 
 /// The filament as one name (SlotPanel): the vendor, then its name, unless the name already starts with it.
-pub fn filament_name(slot: &Slot) -> Option<String> {
+pub fn filament_name(slot: &Slot, language: crate::data::i18n::Language) -> Option<String> {
     if !slot.present {
-        return Some("Empty".into());
+        return Some(crate::data::i18n::text(language, "Empty").into());
     }
     let name = slot.name.as_ref().or(slot.kind.as_ref())?;
     Some(match &slot.vendor {
@@ -634,21 +694,27 @@ pub fn filament_name(slot: &Slot) -> Option<String> {
 }
 
 /// Slot details under its name: nozzle range, Box heating limit, tag reading or read, and automatic reload.
-pub fn details(b: &BoxModel, slot: &Slot) -> Vec<String> {
+pub fn details(b: &BoxModel, slot: &Slot, language: crate::data::i18n::Language) -> Vec<String> {
     let mut out = Vec::new();
     if let (true, Some(min), Some(max)) = (slot.present, slot.min_temp, slot.max_temp) {
-        out.push(format!("Nozzle {min}–{max} °C"));
+        out.push(match language {
+            crate::data::i18n::Language::English => format!("Nozzle {min}–{max} °C"),
+            crate::data::i18n::Language::Russian => format!("Сопло {min}–{max} °C"),
+        });
     }
     if let (true, Some(t)) = (slot.present, slot.box_max_temp.filter(|t| *t > 0.0)) {
-        out.push(format!("Heat up to {t} °C"));
+        out.push(match language {
+            crate::data::i18n::Language::English => format!("Heat up to {t} °C"),
+            crate::data::i18n::Language::Russian => format!("Нагрев до {t} °C"),
+        });
     }
     if slot.reading {
-        out.push("Reading RFID…".into());
+        out.push(crate::data::i18n::text(language, "Reading RFID…").into());
     } else if b.from_tag.contains_key(&slot.index) {
-        out.push("Set from the spool’s tag".into());
+        out.push(crate::data::i18n::text(language, "Set from the spool’s tag").into());
     }
     if slot.present && slot.index != EXTERNAL_SLOT {
-        out.push(reload_text(b, slot));
+        out.push(reload_text(b, slot, language));
     }
     out
 }
@@ -659,12 +725,18 @@ fn in_box(number: usize) -> std::ops::Range<usize> {
 }
 
 /// "1A", "1A and 1B", "1A, 1B, and 1C", as `Intl.ListFormat` in English.
-pub fn list_and(items: &[String]) -> String {
+pub fn list_and(items: &[String], language: crate::data::i18n::Language) -> String {
     match items {
         [] => String::new(),
         [a] => a.clone(),
-        [a, b] => format!("{a} and {b}"),
-        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+        [a, b] => match language {
+            crate::data::i18n::Language::English => format!("{a} and {b}"),
+            crate::data::i18n::Language::Russian => format!("{a} и {b}"),
+        },
+        [rest @ .., last] => match language {
+            crate::data::i18n::Language::English => format!("{}, and {last}", rest.join(", ")),
+            crate::data::i18n::Language::Russian => format!("{} и {last}", rest.join(", ")),
+        },
     }
 }
 
@@ -858,7 +930,7 @@ mod tests {
         assert!(other.load && !other.unload);
         let empty = slot_actions(&b, b.slot(2).unwrap());
         assert!(!empty.load && !empty.unload && !empty.rfid);
-        assert_eq!(overline(&b, loaded), "Box 1 · 1B · T1 · loaded");
+        assert_eq!(overline(&b, loaded, crate::data::i18n::Language::English), "Box 1 · 1B · T1 · loaded");
         assert_eq!(cmd::unload(&b, 1), "UNLOAD_FILAMENT_CONTROL SLOT=1 COLD=1");
         assert_eq!(cmd::load(&b, 0), "LOAD_FILAMENT_CONTROL SLOT=0");
         assert_eq!(cmd::rfid(&b, 0), "READ_RFID SLOT=0");
@@ -941,13 +1013,13 @@ mod tests {
         let b = derive(&state(one_box(json!({})), &[]));
         let ext = b.slot(EXTERNAL_SLOT).unwrap();
         assert!(external_idle(&b, ext));
-        assert_eq!(overline(&b, ext), "External spool · not loaded");
+        assert_eq!(overline(&b, ext, crate::data::i18n::Language::English), "External spool · not loaded");
         let mut v = one_box(json!({}));
         v["save_variables"]["variables"]["slot_sync"] = json!("slot16");
         let b = derive(&state(v, &[]));
         let ext = b.slot(EXTERNAL_SLOT).unwrap();
         assert!(!external_idle(&b, ext));
-        assert_eq!(overline(&b, ext), "External spool · loaded");
+        assert_eq!(overline(&b, ext, crate::data::i18n::Language::English), "External spool · loaded");
         // Without a toolhead sensor reading it's shown as it was.
         let mut v = one_box(json!({}));
         v.as_object_mut().unwrap().remove("filament_switch_sensor filament_switch_sensor");
@@ -976,7 +1048,7 @@ mod tests {
         assert_eq!(shown_buttons(&b, ext), Shown { load: true, unload: false, eject: false, cut: false });
         let a = slot_actions(&b, ext);
         assert!(a.load && !a.unload);
-        assert_eq!(overline(&b, ext), "Not loaded");
+        assert_eq!(overline(&b, ext, crate::data::i18n::Language::English), "Not loaded");
         assert_eq!(cmd::unload(&b, EXTERNAL_SLOT), "UNLOAD_FILAMENT_CONTROL SLOT=16");
     }
 
@@ -1012,14 +1084,17 @@ mod tests {
             &[],
         );
         let t = task(&p.printer).unwrap();
-        assert_eq!(task_text(&p.printer, &t), "Heating nozzle to 250 °C for 1C");
+        assert_eq!(task_text(&p.printer, &t, crate::data::i18n::Language::English), "Heating nozzle to 250 °C for 1C");
         let t = Task { step: Some("EXT_LOAD".into()), paused: false };
-        assert_eq!(task_text(&p.printer, &t), "Loading the external spool");
+        assert_eq!(task_text(&p.printer, &t, crate::data::i18n::Language::English), "Loading the external spool");
         let t = Task { step: Some("WHATEVER".into()), paused: true };
-        assert_eq!(task_text(&p.printer, &t), "Box step failed");
-        assert_eq!(failed_step_text(&p.printer, "EXT_CUT"), "Cutting filament failed");
-        assert_eq!(failed_step_text(&p.printer, "WHATEVER"), "Step WHATEVER");
-        assert_eq!(failed_step_text(&p.printer, ""), "Box step failed");
+        assert_eq!(task_text(&p.printer, &t, crate::data::i18n::Language::English), "Box step failed");
+        assert_eq!(
+            failed_step_text(&p.printer, "EXT_CUT", crate::data::i18n::Language::English),
+            "Cutting filament failed"
+        );
+        assert_eq!(failed_step_text(&p.printer, "WHATEVER", crate::data::i18n::Language::English), "Step WHATEVER");
+        assert_eq!(failed_step_text(&p.printer, "", crate::data::i18n::Language::English), "Box step failed");
     }
 
     #[test]
@@ -1042,7 +1117,10 @@ mod tests {
             cmd::heater("heater_generic heater_box1", 0.0),
             "SET_HEATER_TEMPERATURE HEATER=heater_box1 TARGET=0"
         );
-        assert_eq!(list_and(&["1A".into(), "1B".into(), "1C".into()]), "1A, 1B, and 1C");
+        assert_eq!(
+            list_and(&["1A".into(), "1B".into(), "1C".into()], crate::data::i18n::Language::English),
+            "1A, 1B, and 1C"
+        );
     }
 
     #[test]

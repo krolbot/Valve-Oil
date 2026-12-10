@@ -73,7 +73,8 @@ pub fn row_button(ui: &mut Ui<Action>, s: &State, right: f32, cy: f32) {
     let saver = s.system.prefs.screensaver;
     let action = Action::Settings(Act::SaverPicker(true));
     let style = TextStyle::new(16.0, CONTROL);
-    let w = 6.0 + 60.0 + 12.0 + ui.measure(saver.label(), &style) + 12.0 + 18.0 + 12.0;
+    let label = ui.tr(saver.label());
+    let w = 6.0 + 60.0 + 12.0 + ui.measure(label, &style) + 12.0 + 18.0 + 12.0;
     let b = Rect::new(right - w, cy - 24.0, w, 48.0);
     let t = ui.theme;
     let fill = if ui.is_pressed(&action) { t.hover_2 } else { t.inset };
@@ -82,7 +83,7 @@ pub fn row_button(ui: &mut Ui<Action>, s: &State, right: f32, cy: f32) {
     let (pw, ph) = (ROW_PREVIEW.0 as f32, ROW_PREVIEW.1 as f32);
     small(ui, Rect::new(b.x + 6.0, b.center_y() - ph / 2.0, pw, ph), row_preview(s, saver), 6.0);
     let x = b.x + 6.0 + 60.0 + 12.0;
-    widgets::text(ui, x, b.center_y() - lh(16.0) / 2.0, lh(16.0), saver.label(), style, ink);
+    widgets::text(ui, x, b.center_y() - lh(16.0) / 2.0, lh(16.0), label, style, ink);
     ui.push(Step::Icon {
         icon: Icon::ChevronRight,
         x: b.right() - 12.0 - 18.0,
@@ -97,10 +98,18 @@ pub fn row_button(ui: &mut Ui<Action>, s: &State, right: f32, cy: f32) {
 pub fn title(ui: &mut Ui<Action>, r: Rect) {
     let ink = ui.theme.ink;
     let back = Rect::new(r.x, r.center_y() - 19.0, 44.0, 38.0);
-    let label = Label::new("", 15.0).icon(Icon::ArrowLeft, 20.0);
+    let label = Label::new(ui.tr(""), 15.0).icon(Icon::ArrowLeft, 20.0);
     widgets::button(ui, back, ButtonKind::Plain, label, Action::Settings(Act::SaverPicker(false)), true);
     let x = back.right() + 8.0;
-    widgets::text(ui, x, r.center_y() - lh(18.0) / 2.0, lh(18.0), "Screensaver", TextStyle::new(18.0, BOLD), ink);
+    widgets::text(
+        ui,
+        x,
+        r.center_y() - lh(18.0) / 2.0,
+        lh(18.0),
+        ui.tr("Screensaver"),
+        TextStyle::new(18.0, BOLD),
+        ink,
+    );
 }
 
 /// The page: each screensaver drawn small with its name, the chosen one ringed and ticked.
@@ -136,7 +145,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
             ui.push(Step::Icon { icon: Icon::Power, x, y: ly + (lh(16.0) - 15.0) / 2.0, size: 15.0, color: t.ink_3 });
             x += 15.0 + 6.0;
         }
-        widgets::text(ui, x, ly, lh(16.0), saver.label(), TextStyle::new(16.0, SEMIBOLD), color);
+        widgets::text(ui, x, ly, lh(16.0), ui.tr(saver.label()), TextStyle::new(16.0, SEMIBOLD), color);
         if on {
             ui.push(Step::Icon {
                 icon: Icon::Check,

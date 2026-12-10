@@ -166,15 +166,32 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, v: &BoxView) {
 }
 
 /// The top bar's title and back button over a page, or None on the slots.
-pub fn title(v: &BoxView) -> Option<String> {
+pub fn title(v: &BoxView, language: crate::data::i18n::Language) -> Option<String> {
     match &v.page {
         Page::Slots => None,
-        Page::Edit(e) if e.tag_only => {
-            Some(format!("Write tag · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot)))
+        Page::Edit(e) if e.tag_only => Some(match language {
+            crate::data::i18n::Language::English => {
+                format!("Write tag · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
+            }
+            crate::data::i18n::Language::Russian => {
+                format!("Запись метки · QIDI Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
+            }
+        }),
+        Page::Edit(e) if e.slot == EXTERNAL_SLOT => {
+            Some(crate::data::i18n::text(language, "External spool filament").into())
         }
-        Page::Edit(e) if e.slot == EXTERNAL_SLOT => Some("External spool filament".into()),
-        Page::Edit(e) => Some(format!("Box {} · {} filament", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))),
-        Page::Heater(h) => Some(format!("Box {} heater", h.number)),
+        Page::Edit(e) => Some(match language {
+            crate::data::i18n::Language::English => {
+                format!("Box {} · {} filament", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
+            }
+            crate::data::i18n::Language::Russian => {
+                format!("QIDI Box {} · филамент {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
+            }
+        }),
+        Page::Heater(h) => Some(match language {
+            crate::data::i18n::Language::English => format!("Box {} heater", h.number),
+            crate::data::i18n::Language::Russian => format!("Нагрев QIDI Box {}", h.number),
+        }),
     }
 }
 
@@ -195,7 +212,7 @@ pub fn use_box_switch(s: &State) -> Option<(bool, bool)> {
 
 /// How wide Use QIDI Box is in the top bar.
 pub fn switch_width(ui: &Ui<Action>) -> f32 {
-    ui.measure(SWITCH_LABEL, &SWITCH_STYLE) + 10.0 + toggle::WIDTH
+    ui.measure(ui.tr(SWITCH_LABEL), &SWITCH_STYLE) + 10.0 + toggle::WIDTH
 }
 
 /// Draws Use QIDI Box in the top bar, ending at `right` and centred on `mid`; the label and the switch are one target.
@@ -203,7 +220,7 @@ pub fn draw_switch(ui: &mut Ui<Action>, right: f32, mid: f32, on: bool, enabled:
     let w = switch_width(ui);
     let x = right - w;
     let ink = if enabled { ui.theme.ink } else { ui.theme.ink_3 };
-    widgets::text(ui, x, mid - lh(15.0) / 2.0, lh(15.0), SWITCH_LABEL, SWITCH_STYLE, ink);
+    widgets::text(ui, x, mid - lh(15.0) / 2.0, lh(15.0), ui.tr(SWITCH_LABEL), SWITCH_STYLE, ink);
     let target = Rect::new(x - 8.0, mid - 22.0, w + 16.0, 44.0);
     let tx = right - toggle::WIDTH;
     toggle::toggle(ui, tx, mid - toggle::HEIGHT / 2.0, on, target, BoxAction::UseBox(!on).into(), enabled);

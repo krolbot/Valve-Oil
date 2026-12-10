@@ -104,7 +104,7 @@ pub fn chip_row(ui: &mut Ui<Action>, row: ChipRow, make: impl Fn(String) -> Acti
     }
     if has_more {
         let cr = Rect::new(r.x + shown.len() as f32 * (w + gap), r.y, w, r.h);
-        widgets::button(ui, cr, ButtonKind::Plain, Label::new("More", size), more, enabled);
+        widgets::button(ui, cr, ButtonKind::Plain, Label::new(ui.tr("More"), size), more, enabled);
     }
 }
 
@@ -141,13 +141,13 @@ pub fn chip_grid(
         k += 1;
     }
     if paged {
-        widgets::button(ui, cell(k), ButtonKind::Plain, Label::new("More", 16.0), next, true);
+        widgets::button(ui, cell(k), ButtonKind::Plain, Label::new(ui.tr("More"), 16.0), next, true);
         k += 1;
     }
     let ink_3 = ui.theme.ink_3;
     let fr = cell(k);
-    widgets::button(ui, fr, ButtonKind::Plain, Label::new("", 16.0), fewer, true);
+    widgets::button(ui, fr, ButtonKind::Plain, Label::new(ui.tr(""), 16.0), fewer, true);
     let lh16 = lh(16.0);
     let tw = ui.measure("Fewer", &style);
-    widgets::text(ui, fr.center_x() - tw / 2.0, fr.center_y() - lh16 / 2.0, lh16, "Fewer", style, ink_3);
+    widgets::text(ui, fr.center_x() - tw / 2.0, fr.center_y() - lh16 / 2.0, lh16, ui.tr("Fewer"), style, ink_3);
 }

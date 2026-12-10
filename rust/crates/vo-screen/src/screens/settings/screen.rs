@@ -5,6 +5,7 @@
 //! in VO UI only.
 
 use super::{row, Act};
+use crate::data::i18n::Language;
 use crate::data::state::State;
 use crate::data::system::{BRIGHTNESS_MIN, SLEEP_CHOICES};
 use crate::data::vo_status::screen_blocked_text;
@@ -43,15 +44,18 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
     let switching = u.screen_switching() || u.screen_request.is_some();
     // Under the app choice: the switch running, why it can't switch now, or the printer's refusal.
     let note = if switching {
-        Some("Switching the touchscreen…".to_string())
+        Some(ui.tr("Switching the touchscreen…").to_string())
     } else if !u.screen_error.is_empty() {
         Some(if u.screen_blocked_by.is_empty() {
-            format!("The touchscreen wasn't switched: {}", u.screen_error)
+            match s.language() {
+                Language::English => format!("The touchscreen wasn't switched: {}", u.screen_error),
+                Language::Russian => format!("Не удалось переключить сенсорный экран: {}", u.screen_error),
+            }
         } else {
-            screen_blocked_text(&u.screen_blocked_by)
+            screen_blocked_text(&u.screen_blocked_by, s.language())
         })
     } else {
-        screen.filter(|sc| !sc.switch.allowed).map(|sc| screen_blocked_text(&sc.switch.blocked_by))
+        screen.filter(|sc| !sc.switch.allowed).map(|sc| screen_blocked_text(&sc.switch.blocked_by, s.language()))
     };
     let app_h = super::row_height(ui, c.w, note.as_deref(), 55.0);
     let top = Rect::new(c.x, c.y, c.w, 52.0 + 52.0 + 52.0 + 54.0 + 1.0 + app_h);
@@ -59,14 +63,42 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
 
     // Brightness: 250 wide, 44 tall, 50 to 100 percent.
     let r = row(ui, Rect::new(top.x, top.y, top.w, 52.0), "Brightness", None, true);
-    let track = Rect::new(r.right() - 250.0, r.center_y() - 22.0, 250.0, 44.0);
+    let track = Rect::new(r.right() - 170.0, r.center_y() - 22.0, 170.0, 44.0);
     let target = slider::target(track);
     slider::slider(ui, track, fraction(s.system.prefs.brightness), target, Action::Settings(Act::Brightness));
+    let languages = [Language::English, Language::Russian];
+    let labels: Vec<&str> = languages.iter().map(|language| language.label(s.system.prefs.language)).collect();
+    let style = TextStyle::new(13.0, CONTROL);
+    let widths: Vec<f32> = labels.iter().map(|label| ui.measure(label, &style) + 24.0).collect();
+    let mut x = r.right() - widths.iter().sum::<f32>() - 6.0;
+    let language_label = ui.tr("Language");
+    let language_w = ui.measure(language_label, &TextStyle::new(14.0, CONTROL));
+    widgets::text(
+        ui,
+        x - 12.0 - language_w,
+        r.center_y() - 10.0,
+        20.0,
+        language_label,
+        TextStyle::new(14.0, CONTROL),
+        ui.theme.ink_3,
+    );
+    for ((language, label), width) in languages.into_iter().zip(labels).zip(widths) {
+        let b = Rect::new(x, r.center_y() - 18.0, width, 36.0);
+        let kind = if s.system.prefs.language == language { ButtonKind::On } else { ButtonKind::Plain };
+        widgets::button(ui, b, kind, Label::new(label, 13.0), Action::Settings(Act::Language(language)), true);
+        x += width + 6.0;
+    }
 
     // Sleep when idle: Never, 5 m, 10 m, 30 m.
     let r = row(ui, Rect::new(top.x, top.y + 52.0, top.w, 52.0), "Sleep when idle", None, false);
-    let labels: Vec<String> =
-        SLEEP_CHOICES.iter().map(|m| if *m == 0 { "Never".to_string() } else { format!("{m} m") }).collect();
+    let labels: Vec<String> = SLEEP_CHOICES
+        .iter()
+        .map(|m| match (s.language(), *m) {
+            (_, 0) => ui.tr("Never").to_string(),
+            (Language::English, _) => format!("{m} m"),
+            (Language::Russian, _) => format!("{m} мин"),
+        })
+        .collect();
     let widths: Vec<f32> = labels.iter().map(|l| 32.0 + ui.measure(l, &TextStyle::new(16.0, CONTROL))).collect();
     let mut x = r.right() - widths.iter().sum::<f32>() - 6.0 * (widths.len() - 1) as f32;
     for ((minutes, label), w) in SLEEP_CHOICES.iter().zip(&labels).zip(&widths) {
@@ -85,7 +117,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
         ui,
         b,
         if on { ButtonKind::On } else { ButtonKind::Plain },
-        Label::new(if on { "On" } else { "Off" }, 15.0),
+        Label::new(ui.tr(if on { "On" } else { "Off" }), 15.0),
         Action::Settings(Act::SleepDuringPrint(!on)),
         true,
     );
@@ -102,7 +134,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
     let choices = [("valve_oil", "VO screen"), ("qidi", "QIDI's app")]
         .into_iter()
         .map(|(app, name)| Segment {
-            label: Label::new(name, 15.0),
+            label: Label::new(ui.tr(name), 15.0),
             // While QIDI's app stands in for the VO screen, choosing the VO screen again tries it again.
             on: selected == app && !(fallback && app == "valve_oil"),
             action: Action::Settings(Act::ScreenApp(app.to_string())),

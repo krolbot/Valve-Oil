@@ -30,13 +30,14 @@ pub fn shown(s: &State) -> bool {
 }
 
 /// VO UI's `klippyTitle`.
-pub fn title(k: Klippy) -> &'static str {
-    match k {
+pub fn title(k: Klippy, language: crate::data::i18n::Language) -> &'static str {
+    let english = match k {
         Klippy::Startup => "Klipper is starting…",
         Klippy::Shutdown => "Klipper stopped",
         Klippy::Error => "Klipper reported an error",
         _ => "Klipper isn’t running",
-    }
+    };
+    crate::data::i18n::text(language, english)
 }
 
 /// Klipper's message as lines, without blank ones (as VO UI splits it).
@@ -66,11 +67,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
     let hx = tile.right() + 12.0;
     let hy = tile.center_y() - head / 2.0;
     let hw = inner.right() - hx;
-    widgets::text_fit(ui, hx, hy, lh(22.0), title(klippy), TextStyle::new(22.0, BOLD), ink, hw);
-    let meaning = match klippy {
+    widgets::text_fit(ui, hx, hy, lh(22.0), title(klippy, s.language()), TextStyle::new(22.0, BOLD), ink, hw);
+    let meaning = ui.tr(match klippy {
         Klippy::Startup => "The printer can be used once Klipper is ready.",
         _ => "The printer won't move or heat until Klipper restarts.",
-    };
+    });
     widgets::text_fit(ui, hx, hy + lh(22.0), lh(14.0), meaning, TextStyle::new(14.0, 400), ink_2, hw);
 
     let updating = s.system.updates.running();
@@ -115,7 +116,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
             ui,
             left,
             ButtonKind::Primary,
-            Label::new("Firmware restart", 17.0).icon(Icon::RefreshCw, 20.0),
+            Label::new(ui.tr("Firmware restart"), 17.0).icon(Icon::RefreshCw, 20.0),
             Action::Klipper(Act::FirmwareRestart),
             true,
         );
@@ -123,7 +124,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
             ui,
             right,
             ButtonKind::Plain,
-            Label::new("Restart Klipper", 17.0),
+            Label::new(ui.tr("Restart Klipper"), 17.0),
             Action::Klipper(Act::Restart),
             true,
         );
@@ -136,10 +137,20 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
             .as_ref()
             .and_then(|st| st.progress.as_ref())
             .filter(|p| p.state == "running" && p.index > 0)
-            .map(|p| format!("Step {} of {}: {}", p.index, p.steps.len(), p.steps[p.index - 1]));
+            .map(|p| match s.language() {
+                crate::data::i18n::Language::English => {
+                    format!("Step {} of {}: {}", p.index, p.steps.len(), p.steps[p.index - 1])
+                }
+                crate::data::i18n::Language::Russian => {
+                    format!("Шаг {} из {}: {}", p.index, p.steps.len(), p.steps[p.index - 1])
+                }
+            });
         let text = match step {
-            Some(step) => format!("Valve Oil is updating. {step}"),
-            None => "Valve Oil is updating.".to_string(),
+            Some(step) => match s.language() {
+                crate::data::i18n::Language::English => format!("Valve Oil is updating. {step}"),
+                crate::data::i18n::Language::Russian => format!("Valve Oil обновляется. {step}"),
+            },
+            None => ui.tr("Valve Oil is updating.").to_string(),
         };
         let y = row.center_y() - lh(15.0);
         widgets::text_fit(ui, row.x, y, lh(15.0), &text, TextStyle::new(15.0, 600), ink_2, row.w);
@@ -149,7 +160,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
             row.x,
             y + lh(15.0),
             lh(15.0),
-            "Don't turn the printer off until it finishes.",
+            ui.tr("Don't turn the printer off until it finishes."),
             TextStyle::new(15.0, 500),
             warn,
             row.w,

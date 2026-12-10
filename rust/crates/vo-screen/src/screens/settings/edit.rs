@@ -22,15 +22,18 @@ pub fn title(ui: &mut Ui<Action>, r: Rect, edit: &Edit) {
         ui,
         back,
         ButtonKind::Plain,
-        Label::new("", 15.0).icon(Icon::ArrowLeft, 20.0),
+        Label::new(ui.tr(""), 15.0).icon(Icon::ArrowLeft, 20.0),
         Action::Settings(Act::Back),
         true,
     );
     let x = back.right() + 8.0;
     let w = r.right() - x;
     let heading = match &edit.what {
-        Editing::Name => "Printer name".to_string(),
-        Editing::Password { ssid } => format!("Join {ssid}"),
+        Editing::Name => ui.tr("Printer name").to_string(),
+        Editing::Password { ssid } => match ui.locale() {
+            crate::data::i18n::Language::English => format!("Join {ssid}"),
+            crate::data::i18n::Language::Russian => format!("Подключение к {ssid}"),
+        },
     };
     if edit.message.is_empty() {
         widgets::text_fit(ui, x, r.center_y() - lh(18.0) / 2.0, lh(18.0), &heading, TextStyle::new(18.0, BOLD), ink, w);
@@ -65,7 +68,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, edit: &Edit) {
             ui,
             eye,
             ButtonKind::Plain,
-            Label::new("", 15.0).icon(icon, 20.0),
+            Label::new(ui.tr(""), 15.0).icon(icon, 20.0),
             Action::Settings(Act::Eye),
             true,
         );
@@ -92,7 +95,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, edit: &Edit) {
         fill: accent_ink,
         ring: None,
     });
-    let label = if secret { "Join" } else { "Save" };
+    let label = ui.tr(if secret { "Join" } else { "Save" });
     let pending = s.system.network.join_pending && secret;
     widgets::button(ui, done, ButtonKind::Primary, Label::new(label, 16.0), Action::Settings(Act::Done), !pending);
 

@@ -124,6 +124,10 @@ pub fn screen_brightness(percent: f64) -> Call {
     post_item("valve_oil_ui", "vo_screen.brightness", json!(percent.round().clamp(50.0, 100.0) as u32))
 }
 
+pub fn screen_language(language: crate::data::i18n::Language) -> Call {
+    post_item("valve_oil_ui", "vo_screen.language", json!(language.id()))
+}
+
 pub fn screen_sleep(minutes: u32) -> Call {
     post_item("valve_oil_ui", "vo_screen.sleep_minutes", json!(minutes))
 }
@@ -194,6 +198,14 @@ mod tests {
         assert_eq!(accent(0x30a6a6).params["value"], json!("#30a6a6"));
         assert_eq!(accent(0x30a6a6).params["key"], json!("identity.color"));
         assert_eq!(screen_brightness(20.0).params["value"], json!(50));
+        assert_eq!(
+            screen_language(crate::data::i18n::Language::Russian).params,
+            json!({"namespace": "valve_oil_ui", "key": "vo_screen.language", "value": "ru"})
+        );
+        assert_eq!(
+            screen_language(crate::data::i18n::Language::English).params,
+            json!({"namespace": "valve_oil_ui", "key": "vo_screen.language", "value": "en"})
+        );
         assert_eq!(
             screen_sleep(30).params,
             json!({"namespace": "valve_oil_ui", "key": "vo_screen.sleep_minutes", "value": 30})

@@ -189,10 +189,20 @@ pub fn over(ui: &mut Ui<Action>, s: &State, setup: &Setup) {
     let i = info(s, setup);
     if setup.choosing_mesh {
         let profiles = s.files.profiles.clone().unwrap_or_default();
-        let mut labels: Vec<(String, String)> = vec![(String::new(), "Measure the print’s area".to_string())];
-        labels.extend(profiles.iter().map(|p| (p.clone(), format!("Load {p}"))));
+        let mut labels: Vec<(String, String)> = vec![(String::new(), ui.tr("Measure the print’s area").to_string())];
+        labels.extend(profiles.iter().map(|p| {
+            let label = match s.language() {
+                crate::data::i18n::Language::English => format!("Load {p}"),
+                crate::data::i18n::Language::Russian => format!("Загрузить {p}"),
+            };
+            (p.clone(), label)
+        }));
         if !i.chosen.mesh.is_empty() && !profiles.contains(&i.chosen.mesh) {
-            labels.push((i.chosen.mesh.clone(), format!("Load {} (not saved)", i.chosen.mesh)));
+            let label = match s.language() {
+                crate::data::i18n::Language::English => format!("Load {} (not saved)", i.chosen.mesh),
+                crate::data::i18n::Language::Russian => format!("Загрузить {} (не сохранено)", i.chosen.mesh),
+            };
+            labels.push((i.chosen.mesh.clone(), label));
         }
         let choices: Vec<Choice<Action>> = labels
             .iter()
@@ -202,7 +212,7 @@ pub fn over(ui: &mut Ui<Action>, s: &State, setup: &Setup) {
                 chosen: *value == i.chosen.mesh,
             })
             .collect();
-        picker::picker(ui, Rect::new(0.0, 0.0, 800.0, 480.0), "Bed mesh", &choices, act(FilesAction::CloseMenu));
+        picker::picker(ui, Rect::new(0.0, 0.0, 800.0, 480.0), ui.tr("Bed mesh"), &choices, act(FilesAction::CloseMenu));
     }
 }
 
@@ -238,10 +248,24 @@ fn left_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
     let m = i.meta;
     let dash = || "—".to_string();
     let stats = [
-        ("Time", m.and_then(|m| m.estimated_time).map(format::duration).unwrap_or_else(dash)),
-        ("Filament", m.and_then(|m| m.filament_weight_total).map(|g| format!("{g:.0} g")).unwrap_or_else(dash)),
-        ("Layer", m.and_then(|m| m.layer_height).map(|h| format!("{h:.2} mm")).unwrap_or_else(dash)),
-        ("Slicer", m.and_then(|m| m.slicer.as_deref()).map(slicer_name).unwrap_or_else(dash)),
+        (
+            ui.tr("Time"),
+            m.and_then(|m| m.estimated_time).map(|t| format::duration(t, s.language())).unwrap_or_else(dash),
+        ),
+        (
+            ui.tr("Filament"),
+            m.and_then(|m| m.filament_weight_total).map(|g| format::weight(g, s.language())).unwrap_or_else(dash),
+        ),
+        (
+            ui.tr("Layer"),
+            m.and_then(|m| m.layer_height)
+                .map(|h| match s.language() {
+                    crate::data::i18n::Language::English => format!("{h:.2} mm"),
+                    crate::data::i18n::Language::Russian => format!("{h:.2} мм"),
+                })
+                .unwrap_or_else(dash),
+        ),
+        (ui.tr("Slicer"), m.and_then(|m| m.slicer.as_deref()).map(slicer_name).unwrap_or_else(dash)),
     ];
     let col_w = (inner.w - 8.0) / 2.0;
     let stat_h = lh(11.0) + 18.0 * 1.25;
@@ -255,14 +279,15 @@ fn left_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
     let start = Rect::new(inner.x, inner.bottom() - 56.0, inner.w, 56.0);
     if i.busy {
         let style = TextStyle::new(13.0, SEMIBOLD);
-        let lines = widgets::wrap(ui, "A print is running. Start this one after it finishes.", &style, inner.w, 3);
+        let lines =
+            widgets::wrap(ui, ui.tr("A print is running. Start this one after it finishes."), &style, inner.w, 3);
         let mut y = start.y - 8.0 - lines.len() as f32 * lh(13.0);
         for line in lines {
             widgets::text(ui, inner.x, y, lh(13.0), &line, style, warn);
             y += lh(13.0);
         }
     }
-    let label = if setup.starting { "Starting…" } else { "Start print" };
+    let label = ui.tr(if setup.starting { "Starting…" } else { "Start print" });
     widgets::button(
         ui,
         start,
@@ -322,7 +347,7 @@ fn right_column(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
     y += card_h + GAP;
     if draw {
         let ink_3 = ui.theme.ink_3;
-        widgets::text_fit(ui, r.x + 4.0, y, lh(13.0), FOOTNOTE, TextStyle::new(13.0, 400), ink_3, r.w - 8.0);
+        widgets::text_fit(ui, r.x + 4.0, y, lh(13.0), ui.tr(FOOTNOTE), TextStyle::new(13.0, 400), ink_3, r.w - 8.0);
     }
     y += lh(13.0);
     y - (r.y - scroll)
@@ -358,7 +383,7 @@ fn box_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, tools: &[Fi
                         inner_x + LABEL_W + 8.0,
                         y + (28.0 - lh(14.0)) / 2.0,
                         lh(14.0),
-                        "External spool",
+                        ui.tr("External spool"),
                         TextStyle::new(14.0, 400),
                         ink_3,
                     );
@@ -391,9 +416,14 @@ fn box_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, tools: &[Fi
                     if options.is_empty() {
                         let ink_3 = ui.theme.ink_3;
                         let msg = if kind.is_empty() {
-                            "No matching filament is loaded in the Box.".to_string()
+                            ui.tr("No matching filament is loaded in the Box.").to_string()
                         } else {
-                            format!("No {kind} filament is loaded in the Box.")
+                            match s.language() {
+                                crate::data::i18n::Language::English => {
+                                    format!("No {kind} filament is loaded in the Box.")
+                                }
+                                crate::data::i18n::Language::Russian => format!("В боксе не загружен филамент {kind}."),
+                            }
                         };
                         let r = cell(1);
                         let style = TextStyle::new(13.0, 400);
@@ -435,12 +465,24 @@ fn box_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, tools: &[Fi
         s.printer.get("filament_switch_sensor filament_switch_sensor", "filament_detected").as_bool() == Some(false);
     let mut notes: Vec<(&str, Tone)> = Vec::new();
     if !i.use_box {
-        notes.push(("The QIDI Box is off. Turn it on from the Box tab.", Tone::Info));
+        notes.push((
+            crate::data::i18n::text(s.language(), "The QIDI Box is off. Turn it on from the Box tab."),
+            Tone::Info,
+        ));
     } else if !i.mapping_ok {
-        notes.push(("Choose a Box slot or the external spool for every filament.", Tone::Warn));
+        notes.push((
+            crate::data::i18n::text(s.language(), "Choose a Box slot or the external spool for every filament."),
+            Tone::Warn,
+        ));
     }
     if (!i.use_box || i.external) && toolhead_empty {
-        notes.push(("No filament is detected at the toolhead. Load the external spool before printing.", Tone::Warn));
+        notes.push((
+            crate::data::i18n::text(
+                s.language(),
+                "No filament is detected at the toolhead. Load the external spool before printing.",
+            ),
+            Tone::Warn,
+        ));
     }
     let mut h = 12.0 + TOGGLE_ROW;
     for (rh, _) in &rows {
@@ -462,7 +504,7 @@ fn box_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, tools: &[Fi
         inner_x,
         top + (TOGGLE_ROW - lh(16.0)) / 2.0,
         lh(16.0),
-        "Filament source",
+        ui.tr("Filament source"),
         TextStyle::new(16.0, BOLD),
         ink,
     );
@@ -483,8 +525,12 @@ fn box_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, tools: &[Fi
 /// The external spool as a choice beside the Box slots: its spool, "External", and its filament when set.
 fn external_choice(ui: &mut Ui<Action>, r: Rect, ext: &Slot, on: bool, action: Action, enabled: bool) {
     let shown = Slot {
-        label: "External".into(),
-        name: ext.name.clone().or_else(|| ext.kind.clone()).or_else(|| Some("Not set".into())),
+        label: crate::data::i18n::text(ui.locale(), "External").into(),
+        name: ext
+            .name
+            .clone()
+            .or_else(|| ext.kind.clone())
+            .or_else(|| Some(crate::data::i18n::text(ui.locale(), "Not set").into())),
         present: true,
         ..ext.clone()
     };
@@ -495,7 +541,7 @@ fn external_choice(ui: &mut Ui<Action>, r: Rect, ext: &Slot, on: bool, action: A
 fn slot_choice(ui: &mut Ui<Action>, r: Rect, slot: &Slot, on: bool, action: Action, enabled: bool) {
     let t = ui.theme;
     let kind = if on { ButtonKind::On } else { ButtonKind::Plain };
-    widgets::button(ui, r, kind, Label::new("", 15.0), action, enabled);
+    widgets::button(ui, r, kind, Label::new(ui.tr(""), 15.0), action, enabled);
     let fade = |c: Color| if enabled { c } else { c.with_alpha(0.45) };
     let (label_ink, name_ink) = (fade(if on { t.accent_ink } else { t.ink }), fade(t.ink_2));
     widgets::spool(ui, r.x + 10.0 + 18.0, r.center_y(), 30.0, slot.color, slot.present, false);
@@ -515,17 +561,31 @@ fn options_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
     widgets::card(ui, r);
     let x = r.x + 12.0;
     let right = r.right() - 12.0;
-    widgets::text(ui, x, r.y + (OPTION_ROW - lh(16.0)) / 2.0, lh(16.0), "Bed mesh", TextStyle::new(16.0, BOLD), ink);
+    widgets::text(
+        ui,
+        x,
+        r.y + (OPTION_ROW - lh(16.0)) / 2.0,
+        lh(16.0),
+        ui.tr("Bed mesh"),
+        TextStyle::new(16.0, BOLD),
+        ink,
+    );
     let profiles = s.files.profiles.as_deref().unwrap_or(&[]);
     let mesh_label = if i.chosen.mesh.is_empty() {
-        "Measure the print’s area".to_string()
+        ui.tr("Measure the print’s area").to_string()
     } else if profiles.contains(&i.chosen.mesh) {
-        format!("Load {}", i.chosen.mesh)
+        match s.language() {
+            crate::data::i18n::Language::English => format!("Load {}", i.chosen.mesh),
+            crate::data::i18n::Language::Russian => format!("Загрузить {}", i.chosen.mesh),
+        }
     } else {
-        format!("Load {} (not saved)", i.chosen.mesh)
+        match s.language() {
+            crate::data::i18n::Language::English => format!("Load {} (not saved)", i.chosen.mesh),
+            crate::data::i18n::Language::Russian => format!("Загрузить {} (не сохранено)", i.chosen.mesh),
+        }
     };
     let style = TextStyle::new(15.0, CONTROL);
-    let label_room = right - x - ui.measure("Bed mesh", &TextStyle::new(16.0, BOLD)) - 12.0;
+    let label_room = right - x - ui.measure(ui.tr("Bed mesh"), &TextStyle::new(16.0, BOLD)) - 12.0;
     let w = (12.0 + ui.measure(&mesh_label, &style) + 7.0 + 18.0 + 12.0).clamp(240.0, label_room);
     let b = Rect::new(right - w, r.y + (OPTION_ROW - 48.0) / 2.0, w, 48.0);
     let action = act(FilesAction::MeshMenu);
@@ -554,7 +614,7 @@ fn options_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
             x,
             body_y + (body_h - lh(16.0)) / 2.0,
             lh(16.0),
-            "Polar cooler",
+            ui.tr("Polar cooler"),
             TextStyle::new(16.0, BOLD),
             ink,
         );
