@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Activity, Bell, Box, CircleHelp, Gauge, Play, RotateCcw, ShieldCheck } from 'lucide-react'
+import { Activity, Bell, Box, CircleHelp, Fan, Gauge, Play, RotateCcw, ShieldCheck } from 'lucide-react'
 import { Stepper, Toggle } from '../ui'
 import { attempt } from '../toast'
 import { gcode } from '../control/gcode'
@@ -16,6 +16,7 @@ import { t, type MessageKey } from '../../i18n'
 const GROUP_ICONS: Record<VoSettingGroup, ReactNode> = {
   print: <Play size={14} />,
   motion: <ShieldCheck size={14} />,
+  fans: <Fan size={14} />,
   box: <Box size={14} />,
   alerts: <Bell size={14} />,
   calibration: <Gauge size={14} />,
@@ -65,17 +66,14 @@ function SettingRow({ setting, value, disabled, inactive }: { setting: VoSetting
       </a>
     </span>
   )
-  const sub = (
+  const sub = (setting.bare ? setting.restart || changed : true) && (
     <>
-      {t(`settings.printer.${setting.name}_sub` as MessageKey)}
-      {setting.restart && <> {t('settings.printer.restart')}</>}
+      {!setting.bare && <>{t(`settings.printer.${setting.name}_sub` as MessageKey)} </>}
+      {setting.restart && <>{t('settings.printer.restart')} </>}
       {changed && (
-        <>
-          {' '}
-          <button type="button" className="inline-flex items-center gap-1 border-0 bg-transparent p-0 align-baseline font-medium text-accent-ink hover:underline" disabled={disabled} onClick={() => save(setting.default)}>
-            <RotateCcw size={11} /> {t('settings.printer.reset', { value: shownDefault(setting) })}
-          </button>
-        </>
+        <button type="button" className="inline-flex items-center gap-1 border-0 bg-transparent p-0 align-baseline font-medium text-accent-ink hover:underline" disabled={disabled} onClick={() => save(setting.default)}>
+          <RotateCcw size={11} /> {t('settings.printer.reset', { value: shownDefault(setting) })}
+        </button>
       )}
     </>
   )

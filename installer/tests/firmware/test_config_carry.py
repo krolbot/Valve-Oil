@@ -203,6 +203,39 @@ class CarryTests(unittest.TestCase):
         self.assertEqual(len(kept.not_carried), 1)
         self.assertFalse((self.config / "my_macros.cfg").exists())
 
+    def test_the_max4_fan_settings_survive_updates(self):
+        # A Max 4 with its hotend fan on THR:PB10 shuts down at QIDI's fan check (QDE_002_002) once the nozzle
+        # passes 50 C if the setting is lost, and printer.cfg goes back to THR:PA15 at every QIDI package.
+        variables = self.config / "saved_variables.cfg"
+        with variables.open("a", encoding="utf-8") as handle:
+            handle.write("vo_board_fan_speed = 80\nvo_hotend_fan_pin = 'thr:pb10'\n")
+
+        def saved():
+            parser = configparser.ConfigParser()
+            parser.read_string(variables.read_text(encoding="utf-8"))
+            return {name: parser.get("Variables", name) for name in ("vo_board_fan_speed", "vo_hotend_fan_pin")}
+
+        expected = {"vo_board_fan_speed": "80", "vo_hotend_fan_pin": "'thr:pb10'"}
+        # A Valve Oil update installs over them and keeps them, with the Max 4's section installed again.
+        run_install(self.paths, MANIFEST, PlainReporter(io.StringIO()),
+                    urlopen=moonraker_urlopen(saved_variables_path=variables))
+        self.assertEqual(saved(), expected)
+        self.assertIn("[vo_max4_fans]", (self.config / "vo-macros/fans.cfg").read_text(encoding="utf-8"))
+
+        # QIDI's postinst, with no saved_variables.cfg.bak, resets the file to its package's defaults, and the
+        # firmware update puts the operator's back.
+        captured = saved_calibration.capture(self.config)
+        qidi_package(self.config, NEW)
+        variables.write_text("[Variables]\nbox_count = 0\n", encoding="utf-8")
+        restored = saved_calibration.restore(self.config, captured, protected=set(), firmware=NEW)
+        self.assertEqual(restored.saved_variables, "restored")
+        self.assertEqual(saved(), expected)
+
+        # Copied back out of saved_variables.cfg.bak, the postinst strips the pin's quotes, and the update repairs it.
+        variables.write_text("[Variables]\nvo_board_fan_speed = 80\nvo_hotend_fan_pin = thr:pb10\n", encoding="utf-8")
+        self.assertEqual(saved_calibration.repair_saved_variables(variables), ["vo_hotend_fan_pin"])
+        self.assertEqual(saved(), expected)
+
 
 class StockSnapshotTests(unittest.TestCase):
     def test_every_firmware_a_release_updates_from_has_its_stock_config_in_the_bundle(self):
