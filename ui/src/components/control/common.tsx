@@ -121,7 +121,13 @@ export function Slider({
     stopKeys()
     keyTimer.current = setTimeout(commit, 400)
   }
-  useEffect(() => stopKeys, [])
+  // Keys pressed just before the slider goes, as when its dialog closes, are still sent.
+  useEffect(
+    () => () => {
+      if (keyTimer.current) commit()
+    },
+    [],
+  )
   const snap = (v: number) => Math.min(max, Math.max(min, min + Math.round((v - min) / step) * step))
   const track = () => {
     const r = input.current!.getBoundingClientRect()
