@@ -169,7 +169,12 @@ function MoveBody({ homed, free, onFree }: { homed: string; free: boolean; onFre
               </span>
             </button>
           ))}
-          <span className="flex-1" />
+          {/* Reserve the conditional labels' width without adding visible or focusable controls. */}
+          <span className="action-width" aria-hidden="true">
+            <span>{t('home.toolhead.no_homing')}</span>
+            <span>{t('home.toolhead.unhomed')}</span>
+            <span>{t('control.toolhead.motors_off')}</span>
+          </span>
           <button type="button" className={`homeall ${homed === 'xyz' ? '' : 'need'}`} disabled={printing} onClick={() => tracked('G28')} title={homed === 'xyz' ? t('home.toolhead.home_again') : t('control.toolhead.axes_not_homed', { axes: 'XYZ'.split('').filter((a) => !homed.includes(a.toLowerCase())).join(', ') })}>
             <House size={15} />
             <span>{t('tune.shared.home_all')}</span>
