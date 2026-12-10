@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use vo_screen::fixture;
 use vo_screen::screens::{self, Look};
 use vo_screen::ui::frame::{MemoryPanel, Renderer};
+use vo_screen::ui::step::Step;
 
 fn fixture_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{name}.json"))
@@ -100,6 +101,65 @@ fn every_screen_redraws_exactly_after_the_one_before() {
         let frame = screens::build(&state, &look, &view, &whole.fonts, None);
         whole.draw(frame.items, look.theme.page, &mut reference);
         assert!(panel.bgra == reference.bgra, "{name}: drawn over the screen before it differs from drawing it whole");
+    }
+}
+
+#[test]
+fn russian_settings_copy_is_visible_without_ellipsis() {
+    for name in [
+        "settings-printer-heartbeat-ru",
+        "settings-timelapse-locked-ru",
+        "settings-timelapse-parking-ru",
+        "settings-timelapse-render-end-ru",
+        "settings-printer-ru",
+        "settings-printer-tune-ru",
+        "settings-timelapse-ru",
+        "settings-timelapse-loading-ru",
+        "settings-timelapse-error-ru",
+        "settings-timelapse-parking-scroll-ru",
+        "settings-timelapse-render-ru",
+        "settings-timelapse-park-picker-ru",
+        "settings-timelapse-camera-picker-ru",
+    ] {
+        let (state, view) = fixture::load(&fixture_path(name)).expect("fixture");
+        let look = Look::new(&state.identity);
+        let renderer = Renderer::new();
+        let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
+        let text: Vec<&str> = frame
+            .items
+            .iter()
+            .filter_map(|item| match &item.step {
+                Step::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        let intentional_ellipsis = ["Чтение настроек таймлапса…"];
+        assert!(
+            text.iter().all(|text| !text.contains('…') || intentional_ellipsis.contains(text)),
+            "{name} contains truncated text: {text:?}"
+        );
+        if !name.contains("picker") && name != "settings-printer-tune-ru" {
+            for (index, item) in frame.items.iter().enumerate() {
+                let Step::Text { text: label, .. } = &item.step else { continue };
+                for later in &frame.items[index + 1..] {
+                    if let Step::Box { r, radius, .. } = &later.step {
+                        if *radius > 0.0 {
+                            let b = item.bounds;
+                            assert!(
+                                b.x as f32 >= r.right()
+                                    || (b.x + b.w) as f32 <= r.x
+                                    || b.y as f32 >= r.bottom()
+                                    || (b.y + b.h) as f32 <= r.y,
+                                "{name}: {label:?} is covered by a later control {r:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if name == "settings-timelapse-camera-picker-ru" {
+            assert!(text.contains(&"Settings"), "external camera name changed: {text:?}");
+        }
     }
 }
 

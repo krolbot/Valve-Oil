@@ -356,4 +356,18 @@ mod tests {
         assert!(!t.changed(&json!({"action": "newframe", "frame": "1"})));
         assert_eq!(with(json!({"camera": ""})).camera_name(), "Default camera");
     }
+
+    #[test]
+    fn all_owned_setting_labels_have_russian_copy() {
+        use crate::data::i18n::{text, Language};
+
+        for label in ROWS
+            .iter()
+            .map(|row| row.title)
+            .chain(PARK_POSITIONS.iter().map(|(_, label)| *label))
+            .chain(MODES.iter().map(|(_, label)| *label))
+        {
+            assert_ne!(text(Language::Russian, label), label, "{label}");
+        }
+    }
 }

@@ -110,6 +110,7 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
         s.timelapse.present = true;
         s.timelapse.set(&v["timelapse"]);
     }
+    s.timelapse.failed = v["timelapse_failed"].as_bool().unwrap_or(false);
     s.timelapse.set_cameras(&serde_json::json!({ "webcams": v["webcams"] }));
     s.spool = v["spool"].as_object().map(|o| Spool {
         id: o.get("id").and_then(Value::as_u64).unwrap_or(0),
