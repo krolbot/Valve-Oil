@@ -10,6 +10,7 @@ pub mod printer;
 pub mod saver;
 pub mod screen;
 pub mod time_zone;
+pub mod timelapse;
 pub mod updates;
 
 use super::{Action, Look};
@@ -71,6 +72,25 @@ pub struct TimeZonePage {
     pub drag_from: Option<usize>,
 }
 
+/// Printer's Timelapse page: its tab, the first row shown, and that row when a drag began.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct TimelapsePage {
+    pub group: crate::data::timelapse::Group,
+    pub top: usize,
+    pub drag_from: Option<usize>,
+}
+
+/// A list of choices open over Printer or its Timelapse page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choose {
+    /// The load alert's tune.
+    Tune,
+    /// The timelapse's camera.
+    Camera,
+    /// The timelapse's park position.
+    ParkPosition,
+}
+
 /// What Settings shows: its tab, the keyboard, the Time zone page, a question, and the page of networks.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Local {
@@ -83,6 +103,10 @@ pub struct Local {
     pub page: usize,
     /// The screensaver page is open, over Screen.
     pub picker: bool,
+    /// Printer's Timelapse page is open.
+    pub timelapse: Option<TimelapsePage>,
+    /// A list of choices is open.
+    pub choose: Option<Choose>,
 }
 
 impl Local {
@@ -122,7 +146,34 @@ impl Local {
             top: t["top"].as_u64().unwrap_or(0) as usize,
             drag_from: None,
         });
-        Local { pane, edit, time_zone, ask, undo_os: true, page: 0, picker: v["picker"].as_bool().unwrap_or(false) }
+        // `timelapse`: `{"group": "parking", "top": 2}`; `choose`: `tune`, `camera`, or `park_position`.
+        let tl = &v["timelapse"];
+        let timelapse = tl.is_object().then(|| TimelapsePage {
+            group: match tl["group"].as_str() {
+                Some("parking") => crate::data::timelapse::Group::Parking,
+                Some("render") => crate::data::timelapse::Group::Render,
+                _ => crate::data::timelapse::Group::Capture,
+            },
+            top: tl["top"].as_u64().unwrap_or(0) as usize,
+            drag_from: None,
+        });
+        let choose = match v["choose"].as_str() {
+            Some("tune") => Some(Choose::Tune),
+            Some("camera") => Some(Choose::Camera),
+            Some("park_position") => Some(Choose::ParkPosition),
+            _ => None,
+        };
+        Local {
+            pane,
+            edit,
+            time_zone,
+            ask,
+            undo_os: true,
+            page: 0,
+            picker: v["picker"].as_bool().unwrap_or(false),
+            timelapse,
+            choose,
+        }
     }
 }
 
@@ -137,6 +188,24 @@ pub enum Act {
     CaselightSleep(bool),
     /// Motors off when idle, in minutes; 0 for never.
     MotorsOff(u32),
+    /// Save the load alert's tune.
+    Tune(String),
+    /// Play the load alert's tune.
+    PlayTune,
+    /// The load alert's RGB light.
+    AlertLight(bool),
+    /// Open a list of choices, or close it.
+    Choose(Option<Choose>),
+    /// Open Printer's Timelapse page (Back closes it).
+    Timelapse,
+    /// Show a tab of the Timelapse page.
+    TimelapseGroup(crate::data::timelapse::Group),
+    /// Turn a timelapse switch on or off.
+    TimelapseSwitch(&'static str, bool),
+    /// − or + on a timelapse number.
+    TimelapseStep(&'static str, bool),
+    /// Save a timelapse choice: the mode, camera, or park position.
+    TimelapseChoice(&'static str, String),
     /// Open or close the screensaver page.
     SaverPicker(bool),
     /// Choose the screensaver.
@@ -214,6 +283,12 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local, title: R
         time_zone::draw(ui, s, page);
         return;
     }
+    if let Some(page) = &local.timelapse {
+        timelapse::title(ui, title, page);
+        timelapse::draw(ui, s, page);
+        timelapse::choices(ui, s, local.choose);
+        return;
+    }
     let tabs = PANES
         .iter()
         .map(|(pane, icon, name)| Segment {
@@ -228,7 +303,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local, title: R
         Pane::Screen => screen::draw(ui, s, look),
         Pane::Updates => updates::draw(ui, s),
         Pane::Network => network::draw(ui, s, local),
-        Pane::Printer => printer::draw(ui, s),
+        Pane::Printer => {
+            printer::draw(ui, s);
+            printer::choices(ui, s, local.choose);
+        }
         Pane::About => about::draw(ui, s),
     }
     if let Some(ask) = &local.ask {
@@ -257,6 +335,52 @@ pub fn row(ui: &mut Ui<Action>, r: Rect, name: &str, sub: Option<&str>, first: b
         y += lh(13.0);
     }
     inner
+}
+
+/// A button that opens a page or a list (VO UI's `<select>`), its right edge at `right`: what's chosen and a chevron,
+/// on the inset color. Returns its box.
+pub fn open_button(ui: &mut Ui<Action>, right: f32, cy: f32, text: &str, action: Action, enabled: bool) -> Rect {
+    let style = TextStyle::new(16.0, widgets::CONTROL);
+    let text = ui.fit(text, &style, 220.0);
+    let w = 16.0 + ui.measure(&text, &style) + 10.0 + 18.0 + 12.0;
+    let b = Rect::new(right - w, cy - 22.0, w, 44.0);
+    let t = ui.theme;
+    let fill = if enabled && ui.is_pressed(&action) { t.hover_2 } else { t.inset };
+    let fade = |c: crate::gfx::color::Color| if enabled { c } else { c.with_alpha(c.a as f32 / 255.0 * 0.45) };
+    let (ring, ink, ink_3) = (fade(t.line_strong), fade(t.ink), fade(t.ink_3));
+    ui.push(Step::Box { r: b, radius: 10.0, fill, ring: Some(crate::ui::step::Ring::outset(ring, 1.0)) });
+    widgets::text(ui, b.x + 16.0, b.center_y() - lh(16.0) / 2.0, lh(16.0), &text, style, ink);
+    ui.push(Step::Icon {
+        icon: Icon::ChevronRight,
+        x: b.right() - 12.0 - 18.0,
+        y: b.center_y() - 9.0,
+        size: 18.0,
+        color: ink_3,
+    });
+    if enabled {
+        ui.hit(b, action);
+    }
+    b
+}
+
+/// VO UI's `Stepper` at a row's right edge: −, the value on the inset color, and +, each enabled on its own.
+pub fn stepper(ui: &mut Ui<Action>, right: f32, cy: f32, value: &str, down: Option<Action>, up: Option<Action>) {
+    let (bw, fw, gap) = (48.0, 104.0, 6.0);
+    let plus = Rect::new(right - bw, cy - 22.0, bw, 44.0);
+    let field = Rect::new(plus.x - gap - fw, cy - 22.0, fw, 44.0);
+    let minus = Rect::new(field.x - gap - bw, cy - 22.0, bw, 44.0);
+    let none = Action::Settings(Act::Stay);
+    let (down_ok, up_ok) = (down.is_some(), up.is_some());
+    let icon = |i| Label::new("", 20.0).icon(i, 20.0);
+    widgets::button(ui, minus, ButtonKind::Plain, icon(Icon::Minus), down.unwrap_or(none.clone()), down_ok);
+    let t = ui.theme;
+    let (inset, ink) = (t.inset, t.ink);
+    ui.push(Step::Box { r: field, radius: 10.0, fill: inset, ring: None });
+    let style = TextStyle::new(16.0, BOLD);
+    let text = ui.fit(value, &style, fw - 12.0);
+    let w = ui.measure(&text, &style);
+    widgets::text(ui, field.center_x() - w / 2.0, cy - lh(16.0) / 2.0, lh(16.0), &text, style, ink);
+    widgets::button(ui, plus, ButtonKind::Plain, icon(Icon::Plus), up.unwrap_or(none), up_ok);
 }
 
 /// The height a row with `sub` needs: at least `min`, more when its sub takes two lines.
