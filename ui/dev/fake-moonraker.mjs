@@ -1466,7 +1466,8 @@ const server = createServer(async (req, res) => {
     }
     if (path.startsWith('/server/files/gcodes/') && path.includes('/.thumbs/')) {
       const name = path.split('/').pop().replace(/-\d+x\d+\.png$/, '')
-      res.writeHead(200, { 'Content-Type': 'image/svg+xml' })
+      // Moonraker (Tornado's static handler) lets the browser keep a file asked for with ?v= for good.
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml', ...(url.searchParams.has('v') ? { 'Cache-Control': 'max-age=315360000' } : {}) })
       return res.end(thumbSvg(name))
     }
     if (path === '/server/files/config/qidi_filament_config/filament-0.4.json') {

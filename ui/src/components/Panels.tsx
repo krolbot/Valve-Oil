@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
 import { Activity, ChevronRight } from 'lucide-react'
 import { href } from '../lib/router'
-import { client, useConnected, useFilesRev, usePrinter } from '../state/printer'
+import { usePrinter } from '../state/printer'
+import { useGcodesDisk } from '../state/files'
 import { fmtDuration, prettyName } from '../lib/format'
 import { usePopup } from '../lib/browser'
 import { KV } from './ui'
@@ -133,16 +133,5 @@ function LevelBar({ v, limits: [warn, bad] }: { v: number; limits: readonly [num
   )
 }
 
-function useDisk(): Disk | null {
-  const [disk, setDisk] = useState<Disk | null>(null)
-  const rev = useFilesRev()
-  const ready = useConnected()
-  useEffect(() => {
-    if (!ready) return
-    client
-      .call<{ disk_usage?: Disk }>('server.files.get_directory', { path: 'gcodes', extended: false })
-      .then((r) => setDisk(r.disk_usage ?? null))
-      .catch(() => setDisk(null))
-  }, [rev, ready])
-  return disk
-}
+// One read shared by the top bar and its popup, kept current after changes in gcodes at most every 30 s.
+const useDisk = (): Disk | null => useGcodesDisk()

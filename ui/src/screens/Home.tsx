@@ -360,7 +360,9 @@ const RECENT_ROWS_KEY = 'vo-home-recent-rows'
 const RECENT_ROW_PX = 52
 
 export function RecentFiles({ jobs, className = '' }: { jobs: HistoryJob[] | null; className?: string }) {
-  const files = useFiles()
+  const fold = usePhoneFold('recent')
+  // Folded on a phone, the card doesn't read the file list.
+  const files = useFiles(fold.open)
   const [open, setOpen] = useState<string | null>(null)
   const recent = useMemo(() => {
     if (!files) return []
@@ -374,7 +376,6 @@ export function RecentFiles({ jobs, className = '' }: { jobs: HistoryJob[] | nul
     if (files) saveLocal(RECENT_ROWS_KEY, String(recent.length))
   }, [files, recent.length])
   const reserved = files ? undefined : Math.min(Number(readLocal(RECENT_ROWS_KEY)) || 0, 20) * RECENT_ROW_PX
-  const fold = usePhoneFold('recent')
   return (
     <section className={fold.open ? `card grow ${className}` : 'card folded'}>
       <h3 className="card-title">

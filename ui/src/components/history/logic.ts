@@ -306,14 +306,22 @@ export function exportValue(job: Job, key: string): unknown {
 // ---------------------------------------------------------------------------------------------------------------
 // Searching, filtering, sorting
 
+// Each job's searchable text, made once per job and language rather than on every keystroke.
+const searchText = new WeakMap<Job, { lang: string; text: string }>()
+
 export function filterJobs(jobs: Job[], query: string, group: StatusGroup | 'all'): Job[] {
   const q = query.trim().toLowerCase()
+  const lang = q ? locale() : ''
   return jobs.filter((j) => {
     if (group !== 'all' && statusGroup(j.status) !== group) return false
     if (!q) return true
-    const m = (j.metadata ?? {}) as Record<string, unknown>
-    const hay = [j.filename, statusLabel(j.status), j.user, m.slicer, m.filament_type, m.filament_name].filter((x) => typeof x === 'string').join(' ').toLowerCase()
-    return hay.includes(q)
+    let kept = searchText.get(j)
+    if (kept?.lang !== lang) {
+      const m = (j.metadata ?? {}) as Record<string, unknown>
+      kept = { lang, text: [j.filename, statusLabel(j.status), j.user, m.slicer, m.filament_type, m.filament_name].filter((x) => typeof x === 'string').join(' ').toLowerCase() }
+      searchText.set(j, kept)
+    }
+    return kept.text.includes(q)
   })
 }
 
