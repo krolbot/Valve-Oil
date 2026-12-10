@@ -153,15 +153,31 @@ pub struct Label<'s> {
     pub icon_size: f32,
     pub text: &'s str,
     pub size: f32,
+    pub stacked: bool,
 }
 
 impl<'s> Label<'s> {
     pub fn new(text: &'s str, size: f32) -> Label<'s> {
-        Label { icon: None, icon_size: 0.0, text, size }
+        Label { icon: None, icon_size: 0.0, text, size, stacked: false }
     }
 
     pub fn icon(self, icon: Icon, size: f32) -> Label<'s> {
         Label { icon: Some(icon), icon_size: size, ..self }
+    }
+
+    pub fn stacked(self) -> Label<'s> {
+        Label { stacked: true, ..self }
+    }
+
+    /// Full text, optional icon and the standard 12 px side padding.
+    pub fn width<A: Clone + PartialEq>(&self, ui: &Ui<A>) -> f32 {
+        let text = ui.measure(self.text, &TextStyle::new(self.size, CONTROL));
+        let icon = if self.icon.is_some() { self.icon_size } else { 0.0 };
+        24.0 + if self.stacked {
+            text.max(icon)
+        } else {
+            text + icon + if icon > 0.0 && text > 0.0 { 7.0 } else { 0.0 }
+        }
     }
 }
 
@@ -175,6 +191,24 @@ pub fn centered_label<A: Clone + PartialEq>(
     color: Color,
 ) {
     let style = TextStyle::new(label.size, weight);
+    if label.stacked {
+        let line = lh(label.size);
+        let icon_h = if label.icon.is_some() { label.icon_size + 2.0 } else { 0.0 };
+        let max_lines = ((r.h - icon_h) / line).floor().max(1.0) as usize;
+        let lines = wrap(ui, label.text, &style, r.w - 24.0, max_lines);
+        let height = icon_h + lines.len() as f32 * line;
+        let mut y = r.center_y() - height / 2.0;
+        if let Some(icon) = label.icon {
+            ui.push(Step::Icon { icon, x: r.center_x() - label.icon_size / 2.0, y, size: label.icon_size, color });
+            y += icon_h;
+        }
+        for text in lines {
+            let width = ui.measure(&text, &style);
+            self::text(ui, r.center_x() - width / 2.0, y, line, &text, style, color);
+            y += line;
+        }
+        return;
+    }
     let text = label.text;
     let tw = if text.is_empty() { 0.0 } else { ui.measure(text, &style) };
     let iw = if label.icon.is_some() { label.icon_size } else { 0.0 };
@@ -221,6 +255,38 @@ pub fn button<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, kind: ButtonKind, l
     centered_label(ui, r, &label, CONTROL, 7.0, ink);
     if enabled {
         ui.hit(r, action);
+    }
+}
+
+/// Keep equal cells when possible; otherwise give each its measured minimum and share spare space.
+pub fn row_widths(available: f32, minimum: &[f32]) -> Vec<f32> {
+    if minimum.is_empty() {
+        return Vec::new();
+    }
+    let equal = available / minimum.len() as f32;
+    if minimum.iter().all(|w| *w <= equal) {
+        return vec![equal; minimum.len()];
+    }
+    let total: f32 = minimum.iter().sum();
+    if total > available {
+        // A label too long for the row still keeps every cell inside it, each narrowed by the same share.
+        return minimum.iter().map(|w| w * available / total).collect();
+    }
+    let spare = (available - total) / minimum.len() as f32;
+    minimum.iter().map(|w| w + spare).collect()
+}
+
+/// Size localized actions before placing them; narrow rows put icons above their labels.
+pub fn button_row<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, gap: f32, buttons: &[(ButtonKind, Label, A, bool)]) {
+    let available = r.w - gap * buttons.len().saturating_sub(1) as f32;
+    let stacked = buttons.iter().map(|(_, label, _, _)| label.width(ui)).sum::<f32>() > available;
+    let labels: Vec<Label> =
+        buttons.iter().map(|(_, label, _, _)| if stacked { label.stacked() } else { *label }).collect();
+    let widths = row_widths(available, &labels.iter().map(|label| label.width(ui)).collect::<Vec<_>>());
+    let mut x = r.x;
+    for (((kind, _, action, enabled), label), width) in buttons.iter().zip(labels).zip(widths) {
+        button(ui, Rect::new(x, r.y, width, r.h), *kind, label, action.clone(), *enabled);
+        x += width + gap;
     }
 }
 
@@ -523,6 +589,15 @@ mod tests {
     use super::*;
     use crate::gfx::color::Theme;
     use crate::gfx::text::Fonts;
+
+    #[test]
+    fn row_widths_stay_inside_the_row() {
+        assert_eq!(row_widths(300.0, &[50.0, 80.0, 90.0]), vec![100.0; 3]);
+        assert_eq!(row_widths(300.0, &[50.0, 150.0, 40.0]), vec![70.0, 170.0, 60.0]);
+        let tight = row_widths(300.0, &[100.0, 200.0, 100.0]);
+        assert_eq!(tight, vec![75.0, 150.0, 75.0]);
+        assert!(row_widths(300.0, &[]).is_empty());
+    }
 
     #[test]
     fn buttons_are_targets_only_when_enabled() {

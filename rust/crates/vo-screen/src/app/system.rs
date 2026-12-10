@@ -670,6 +670,33 @@ impl App {
         }
     }
 
+    /// A finger went down: where a drag of Settings → Screen starts from.
+    pub(super) fn screen_press(&mut self) {
+        let local = &mut self.view.settings;
+        local.screen_drag_from = (self.view.tab == Tab::Settings && local.screen_rows_visible() && local.ask.is_none())
+            .then_some(local.screen_scroll);
+    }
+
+    /// Dragging Settings → Screen scrolls only its overflowing rows.
+    pub(super) fn screen_drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        let local = &mut self.view.settings;
+        if self.view.tab != Tab::Settings
+            || !local.screen_rows_visible()
+            || local.ask.is_some()
+            || !settings::screen::viewport().contains(from.0, from.1)
+        {
+            return;
+        }
+        let Some(base) = local.screen_drag_from else { return };
+        let ui =
+            crate::ui::frame::Ui::new(&self.renderer.fonts, &self.look.theme, None).language(self.state.language());
+        let scroll = (base + from.1 - to.1).clamp(0.0, settings::screen::max_scroll(&ui, &self.state));
+        if scroll != local.screen_scroll {
+            local.screen_scroll = scroll;
+            self.dirty = true;
+        }
+    }
+
     pub(super) fn timelapse_reply(&mut self, v: Option<&Value>) {
         self.sys.timelapse_inflight = false;
         self.dirty = true;
@@ -734,6 +761,8 @@ impl App {
             Act::Pane(p) => {
                 local.pane = p;
                 local.picker = false;
+                local.screen_scroll = 0.0;
+                local.screen_drag_from = None;
                 local.ask = None;
                 local.page = 0;
                 local.time_zone = None;
@@ -1638,6 +1667,22 @@ mod tests {
         app.timelapse_press();
         app.timelapse_drag((400.0, 100.0), (400.0, 470.0));
         assert_eq!(app.view.settings.timelapse.as_ref().unwrap().top, 0);
+    }
+
+    #[test]
+    fn dragging_settings_screen_reaches_its_lower_rows() {
+        let mut app = app("tests/fixtures/settings-screen.json");
+        app.screen_press();
+        app.screen_drag((400.0, 300.0), (400.0, 0.0));
+        assert!(app.view.settings.screen_scroll > 0.0);
+        app.screen_press();
+        app.screen_drag((400.0, 300.0), (400.0, 480.0));
+        assert_eq!(app.view.settings.screen_scroll, 0.0);
+        app.settings_act(Act::EditName);
+        app.screen_press();
+        app.screen_drag((400.0, 300.0), (400.0, 0.0));
+        assert_eq!(app.view.settings.screen_scroll, 0.0, "the name keyboard does not scroll hidden settings");
+        assert_eq!(app.view.settings.screen_drag_from, None);
     }
 
     #[test]

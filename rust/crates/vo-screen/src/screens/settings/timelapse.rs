@@ -50,11 +50,11 @@ pub fn title(ui: &mut Ui<Action>, r: Rect, page: &TimelapsePage) {
     let label = Label::new("", 15.0).icon(Icon::ArrowLeft, 20.0);
     widgets::button(ui, back, ButtonKind::Plain, label, Action::Settings(Act::Back), true);
     let x = back.right() + 8.0;
-    widgets::text(ui, x, r.center_y() - lh(18.0) / 2.0, lh(18.0), "Timelapse", TextStyle::new(18.0, BOLD), ink);
+    widgets::text(ui, x, r.center_y() - lh(18.0) / 2.0, lh(18.0), ui.tr("Timelapse"), TextStyle::new(18.0, BOLD), ink);
     let tabs: Vec<Segment<Action>> = GROUPS
         .iter()
         .map(|(group, name)| Segment {
-            label: Label::new(name, 15.0),
+            label: Label::new(ui.tr(name), 15.0),
             on: page.group == *group,
             action: Action::Settings(Act::TimelapseGroup(*group)),
             enabled: true,
@@ -70,8 +70,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &TimelapsePage) {
     if tl.settings.is_none() {
         let card = Rect::new(c.x, c.y, c.w, ROW);
         widgets::card(ui, card);
-        let text =
-            if tl.failed { "The timelapse settings couldn't be read." } else { "Reading the timelapse settings…" };
+        let text = if tl.failed {
+            ui.tr("The timelapse settings couldn't be read.")
+        } else {
+            ui.tr("Reading the timelapse settings…")
+        };
         let ink_2 = ui.theme.ink_2;
         widgets::text(
             ui,
@@ -112,7 +115,7 @@ fn setting(ui: &mut Ui<Action>, s: &State, r: &'static Row, at: Rect, first: boo
     let tl = &s.timelapse;
     let locked = tl.locked(r.key);
     let enabled = s.connected && !locked;
-    let inner = row(ui, at, r.title, locked.then_some(LOCKED), first);
+    let inner = row(ui, at, r.title, locked.then_some(ui.tr(LOCKED)), first);
     let (right, cy) = (inner.right(), inner.center_y());
     match r.kind {
         Kind::Switch => {
@@ -127,30 +130,34 @@ fn setting(ui: &mut Ui<Action>, s: &State, r: &'static Row, at: Rect, first: boo
                     .filter(|_| enabled)
                     .map(|_| Action::Settings(Act::TimelapseStep(r.key, up)))
             };
-            stepper(ui, right, cy, &timelapse::shown(r.kind, value), act(false), act(true));
+            stepper(ui, right, cy, &timelapse::shown(r.kind, value, s.language()), act(false), act(true));
         }
         Kind::Mode => {
             let mode = tl.text(r.key);
             let style = TextStyle::new(16.0, CONTROL);
-            let widths: Vec<f32> = MODES.iter().map(|(_, name)| 32.0 + ui.measure(name, &style)).collect();
+            let widths: Vec<f32> = MODES.iter().map(|(_, name)| 32.0 + ui.measure(ui.tr(name), &style)).collect();
             let mut x = right - widths.iter().sum::<f32>() - 6.0;
             for ((id, name), w) in MODES.iter().zip(&widths) {
                 let kind = if mode == *id { ButtonKind::On } else { ButtonKind::Plain };
                 let b = Rect::new(x, cy - 22.0, *w, 44.0);
                 let act = Action::Settings(Act::TimelapseChoice(r.key, id.to_string()));
-                widgets::button(ui, b, kind, Label::new(name, 16.0), act, enabled);
+                widgets::button(ui, b, kind, Label::new(ui.tr(name), 16.0), act, enabled);
                 x += w + 6.0;
             }
         }
         Kind::Camera => {
             let act = Action::Settings(Act::Choose(Some(Choose::Camera)));
-            open_button(ui, right, cy, &tl.camera_name(), act, enabled);
+            let name = if tl.text(r.key).is_empty() { ui.tr("Default camera").to_string() } else { tl.camera_name() };
+            open_button(ui, right, cy, &name, act, enabled);
         }
         Kind::ParkPosition => {
             let pos = tl.text(r.key);
-            let name = PARK_POSITIONS.iter().find(|(id, _)| *id == pos).map_or(pos.as_str(), |(_, n)| *n);
             let act = Action::Settings(Act::Choose(Some(Choose::ParkPosition)));
-            open_button(ui, right, cy, name, act, enabled);
+            if let Some((_, name)) = PARK_POSITIONS.iter().find(|(id, _)| *id == pos) {
+                open_button(ui, right, cy, ui.tr(name), act, enabled);
+            } else {
+                open_button(ui, right, cy, &pos, act, enabled);
+            }
         }
     }
 }
@@ -166,7 +173,7 @@ pub fn choices(ui: &mut Ui<Action>, s: &State, choose: Option<Choose>) {
             let mut list: Vec<Choice<Action>> = Vec::new();
             // VO UI lists the saved camera first when no webcam has it, and every enabled webcam.
             let missing = !tl.cameras.iter().any(|c| c.id == saved);
-            let name = tl.camera_name();
+            let name = if saved.is_empty() { ui.tr("Default camera").to_string() } else { tl.camera_name() };
             if missing {
                 let act = Action::Settings(Act::TimelapseChoice("camera", saved.clone()));
                 list.push(Choice { label: &name, action: act, chosen: true });
@@ -175,19 +182,19 @@ pub fn choices(ui: &mut Ui<Action>, s: &State, choose: Option<Choose>) {
                 let act = Action::Settings(Act::TimelapseChoice("camera", c.id.clone()));
                 list.push(Choice { label: &c.name, action: act, chosen: c.id == saved });
             }
-            picker::picker(ui, screen, "Camera", &list, close);
+            picker::picker(ui, screen, ui.tr("Camera"), &list, close);
         }
         Some(Choose::ParkPosition) => {
             let pos = tl.text("parkpos");
             let list: Vec<Choice<Action>> = PARK_POSITIONS
                 .iter()
                 .map(|(id, name)| Choice {
-                    label: name,
+                    label: ui.tr(name),
                     action: Action::Settings(Act::TimelapseChoice("parkpos", id.to_string())),
                     chosen: *id == pos,
                 })
                 .collect();
-            picker::picker(ui, screen, "Park Position", &list, close);
+            picker::picker(ui, screen, ui.tr("Park Position"), &list, close);
         }
         _ => {}
     }

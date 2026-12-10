@@ -1,7 +1,7 @@
 //! The app's side of the screensavers: reading what they show when the screen goes to sleep or the screensaver page
 //! opens (Moonraker's history and totals, the prints' pictures, and the last print's G-code), turning the backlight
-//! off for Off, and drawing each one small for the screensaver page. A moving screensaver draws its next frame with
-//! the once-a-second sample, as the clock does, so standby wakes the loop no more often than that.
+//! off for Off, and drawing each one small for the screensaver page. Clock has its own animation deadline; the other
+//! moving screensavers draw with the once-a-second sample.
 
 use super::{App, Event, Req};
 use crate::data::saver::{self, Rain};
@@ -38,6 +38,18 @@ pub enum Loaded {
 const REFRESH: f64 = 10.0 * 60.0;
 
 impl App {
+    pub(super) fn clock_tick(&mut self, now: Instant) {
+        if self.view.standby && draw::shown(&self.state) == Saver::Clock {
+            if self.clock_frame_at.is_none_or(|at| now >= at) {
+                self.state.now = crate::data::format::now();
+                self.dirty = true;
+                self.clock_frame_at = Some(now + Duration::from_secs_f64(1.0 / draw::CLOCK_FPS));
+            }
+        } else {
+            self.clock_frame_at = None;
+        }
+    }
+
     /// Reads what the screensavers show, unless it was read in the last [`REFRESH`].
     pub(super) fn saver_load(&mut self) {
         let now = self.state.now;
@@ -314,6 +326,32 @@ mod tests {
             app.state.saver.previews.iter().map(|p| (p.saver, p.card.is_some(), p.row.is_some())).collect();
         v.sort_by_key(|(s, _, _)| s.id());
         v
+    }
+
+    #[test]
+    fn clock_frames_have_their_own_deadline_and_stop_after_wake() {
+        let mut app = app("tests/fixtures/standby.json");
+        let now = Instant::now();
+        let sample = app.sampler.due();
+        app.dirty = false;
+        app.clock_tick(now);
+        assert!(app.dirty);
+        assert_eq!(app.clock_frame_at, Some(now + Duration::from_millis(250)));
+        assert!(app.wake_at() <= now + Duration::from_millis(250));
+        app.dirty = false;
+        app.clock_tick(now + Duration::from_millis(249));
+        assert!(!app.dirty);
+        app.clock_tick(now + Duration::from_millis(250));
+        assert!(app.dirty);
+        assert_eq!(app.sampler.due(), sample, "animation does not accelerate printer samples");
+        app.handle(Event::Touch(crate::panel::touch::Touch::Down(400.0, 240.0), now));
+        assert!(!app.view.standby);
+        app.clock_tick(now);
+        assert_eq!(app.clock_frame_at, None);
+        app.view.standby = true;
+        app.state.system.prefs.screensaver = Saver::Logo;
+        app.clock_tick(now);
+        assert_eq!(app.clock_frame_at, None, "other screensavers keep their existing cadence");
     }
 
     #[test]

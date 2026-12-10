@@ -3,7 +3,7 @@
 //! fun ones.
 //!
 //! The point of a screensaver is that nothing stays lit in one place, so nothing burns into the panel. Logo bounces
-//! and Rain falls. Clock, Gallery, Spools, and Stats keep still between moves but drift as a whole ([`drift`]): every
+//! with Clock, and Rain falls. Gallery, Spools, and Stats keep still between moves but drift as a whole ([`drift`]): every
 //! minute they step a few pixels along a path that crosses all the room they have, and Gallery, Spools, and Stats also
 //! swap sides or rows as they go, so even their largest shapes move across the panel over the hours.
 //!
@@ -29,10 +29,16 @@ use std::hash::{Hash, Hasher};
 
 /// The accents Logo moves through, VO UI's palette.
 const PALETTE: [u32; 8] = [0xf0b158, 0xc94558, 0x30a6a6, 0x3f82cf, 0x8b5ec9, 0x3ea35f, 0xd161a2, 0x6f819b];
-/// Logo's speed in pixels a second, and how often its place steps. The VO screen draws standby once a second, with
-/// the charts' sample, so on the panel it moves a second's steps at a time.
+/// Logo's speed in pixels a second, and how often its place steps. The VO screen draws Logo once a second, with the
+/// charts' sample, so on the panel it moves a second's steps at a time.
 const LOGO_SPEED: f64 = 28.0;
 const LOGO_FPS: f64 = 10.0;
+/// Clock's horizontal speed in pixels a second, and its frames a second, drawn on a timer of its own: a step of 3
+/// pixels across. Each frame redraws the whole clock, about 0.17% of a core on the Smart 5 (0.90% in all at 4 frames
+/// a second, measured 2026-12-10), so the frame rate is what keeps standby under its 1% budget; the speed keeps the
+/// steps small at that rate.
+const CLOCK_SPEED: f64 = 12.0;
+pub const CLOCK_FPS: f64 = 4.0;
 /// How long the Gallery shows each print.
 const SLIDE: f64 = 20.0;
 /// Spools' hubs turn this many degrees a second, in steps this many times a second (drawn once a second, as Logo).
@@ -89,12 +95,13 @@ fn spread(n: u64) -> u64 {
 /// How often the saver's drawing steps, when it steps more than once a minute.
 pub fn interval(saver: Saver) -> Option<f64> {
     match saver {
+        Saver::Clock => Some(1.0 / CLOCK_FPS),
         Saver::Logo => Some(1.0 / LOGO_FPS),
         Saver::Spools => Some(1.0 / SPOOL_FPS),
         Saver::Rain => Some(1.0 / RAIN_FPS),
         // The Gallery's line fills a step a second.
         Saver::Gallery => Some(1.0),
-        Saver::Off | Saver::Clock | Saver::Stats => None,
+        Saver::Off | Saver::Stats => None,
     }
 }
 
@@ -134,7 +141,10 @@ pub fn draw_as<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look, sav
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
     if saver == Saver::Clock {
         let (dx, dy) = standby::room(ui, s, look);
-        let (x, y) = drift(s.now, dx, dy);
+        // Steps at the frame rate and on whole pixels, so a frame is the same however it was reached.
+        let t = (s.now * CLOCK_FPS).floor() / CLOCK_FPS;
+        let x = ((tri(t, 4.0 * dx.max(1.0) as f64 / CLOCK_SPEED) * 2.0 - 1.0) * dx).round();
+        let y = ((tri(t, 4.0 * dy.max(1.0) as f64 / CLOCK_SPEED * 1.37) * 2.0 - 1.0) * dy).round();
         standby::draw_at(ui, s, look, x, y);
         return;
     }
@@ -625,6 +635,22 @@ fn rain<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_fixture_shows_its_own_screensaver() {
+        // A saver with nothing to show falls back to Clock, so a fixture whose data doesn't parse would pass as Clock.
+        for (name, saver) in [
+            ("saver-stats", Saver::Stats),
+            ("saver-logo", Saver::Logo),
+            ("saver-spools", Saver::Spools),
+            ("saver-gallery", Saver::Gallery),
+            ("saver-rain", Saver::Rain),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{name}.json"));
+            let (s, _) = crate::fixture::load(&path).unwrap();
+            assert_eq!(shown(&s), saver, "{name}");
+        }
+    }
 
     #[test]
     fn drift_crosses_its_room_and_moves_once_a_minute() {

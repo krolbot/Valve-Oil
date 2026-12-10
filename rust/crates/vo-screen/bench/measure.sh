@@ -13,8 +13,8 @@
 # context switches (`tap-stages`). SAVER (clock, off, logo, gallery, spools, stats, or rain) runs every screen but
 # printing through print_relay.py with Klipper's own status and that screensaver in place of the saved one, so
 # standby can be measured with each screensaver without changing the printer's setting; its logs are
-# run-<screen>-<saver>.log. With SAVER, standby comes from a sleep time of a minute, as it comes on a printer, rather
-# than from the control file, so the screensaver reads what it shows as it would.
+# run-<screen>-<saver>.log. Standby comes from the control file, which reads what the screensaver shows as the sleep
+# time running out does. (The VO screen takes only the sleep times it offers, so a minute's sleep never came.)
 set -u
 DIR=$1
 SECONDS_EACH=${2:-60}
@@ -77,9 +77,7 @@ run() {
   # After the screen has drawn every screen once, as an operator's first touch would come.
   sleep 3
   y=$(rail_y "$name")
-  if [ "$name" = standby ] && [ -n "$SAVER" ]; then
-    sleep 62
-  elif [ "$name" = standby ]; then
+  if [ "$name" = standby ]; then
     echo standby > ctl
   elif [ "$y" != 98 ]; then
     # Home is already on the screen, and a tap that changes nothing would count the next second's frame.
@@ -140,10 +138,7 @@ for screen in $SCREENS; do
     kill "$RELAY_PID" 2>/dev/null
     RELAY_PID=""
   elif [ -n "$SAVER" ]; then
-    sleep_arg=""
-    [ "$screen" = standby ] && sleep_arg="--sleep 1"
-    # shellcheck disable=SC2086
-    python3 print_relay.py --listen "$DIR/saver.sock" --status real --screensaver "$SAVER" $sleep_arg &
+    python3 print_relay.py --listen "$DIR/saver.sock" --status real --screensaver "$SAVER" &
     RELAY_PID=$!
     sleep 1
     export VO_MOONRAKER_SOCKET="$DIR/saver.sock"

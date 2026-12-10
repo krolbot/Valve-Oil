@@ -13,7 +13,7 @@ pub mod time_zone;
 pub mod timelapse;
 pub mod updates;
 
-use super::{Action, Look};
+use super::Action;
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
@@ -103,6 +103,10 @@ pub struct Local {
     pub page: usize,
     /// The screensaver page is open, over Screen.
     pub picker: bool,
+    /// How far Settings → Screen's rows are scrolled in pixels.
+    pub screen_scroll: f32,
+    /// Scroll position when a drag on Settings → Screen began.
+    pub screen_drag_from: Option<f32>,
     /// Printer's Timelapse page is open.
     pub timelapse: Option<TimelapsePage>,
     /// A list of choices is open.
@@ -110,6 +114,14 @@ pub struct Local {
 }
 
 impl Local {
+    pub fn screen_rows_visible(&self) -> bool {
+        self.pane == Pane::Screen
+            && self.edit.is_none()
+            && self.time_zone.is_none()
+            && self.timelapse.is_none()
+            && !self.picker
+    }
+
     /// From a state file's `view` (`vo-screen render`; see [`crate::fixture`]).
     pub fn from_fixture(v: &serde_json::Value) -> Local {
         let pane = match v["pane"].as_str() {
@@ -171,6 +183,8 @@ impl Local {
             undo_os: true,
             page: 0,
             picker: v["picker"].as_bool().unwrap_or(false),
+            screen_scroll: v["screen"]["scroll"].as_f64().unwrap_or(0.0) as f32,
+            screen_drag_from: None,
             timelapse,
             choose,
         }
@@ -268,7 +282,7 @@ const PANES: [(Pane, Icon, &str); 5] = [
     (Pane::About, Icon::Info, "About"),
 ];
 
-pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local, title: Rect) {
+pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local, title: Rect) {
     if let Some(edit) = &local.edit {
         edit::title(ui, title, edit);
         edit::draw(ui, s, edit);
@@ -303,7 +317,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local, title: R
     let pad = if segments::width(ui, &tabs, 16.0) <= title.w { 16.0 } else { 8.0 };
     segments::segments(ui, title.x, title.center_y() - 22.0, 38.0, pad, tabs);
     match local.pane {
-        Pane::Screen => screen::draw(ui, s, look),
+        Pane::Screen => {} // The scrolling rows are drawn before the frame; titles and dialogs stay above it.
         Pane::Updates => updates::draw(ui, s),
         Pane::Network => network::draw(ui, s, local),
         Pane::Printer => {

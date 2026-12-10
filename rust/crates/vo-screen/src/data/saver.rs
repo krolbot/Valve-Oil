@@ -116,11 +116,12 @@ pub fn gallery(result: &Value) -> Vec<GalleryItem> {
         .collect()
 }
 
-/// `server.history.totals`.
+/// `server.history.totals`. Moonraker sums its totals as floats, so `total_jobs` comes as `12.0`, not `12`.
 pub fn totals(result: &Value) -> Option<Totals> {
     let t = result.get("job_totals")?;
+    let jobs = t.get("total_jobs")?;
     Some(Totals {
-        jobs: t.get("total_jobs")?.as_u64()?,
+        jobs: jobs.as_u64().or_else(|| jobs.as_f64().filter(|n| *n >= 0.0).map(|n| n.round() as u64))?,
         print_time: t.get("total_print_time").and_then(Value::as_f64).unwrap_or(0.0),
         filament: t.get("total_filament_used").and_then(Value::as_f64).unwrap_or(0.0),
     })
@@ -495,6 +496,12 @@ mod tests {
             &json!({"job_totals": {"total_jobs": 612, "total_print_time": 4622400.0, "total_filament_used": 8.2e6}}),
         );
         assert_eq!(t, Some(Totals { jobs: 612, print_time: 4622400.0, filament: 8.2e6 }));
+        // As the Smart 5's Moonraker sends them.
+        let t = totals(
+            &json!({"job_totals": {"total_jobs": 12.0, "total_print_time": 17149.6, "total_filament_used": 45648.2}}),
+        );
+        assert_eq!(t.map(|t| t.jobs), Some(12));
+        assert_eq!(totals(&json!({"job_totals": {"total_jobs": -1.0}})), None);
         assert_eq!(fit(1920, 1080, 440, 330), (440, 248));
         assert_eq!(fit(640, 480, 440, 330), (440, 330));
     }

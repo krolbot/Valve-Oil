@@ -4,7 +4,7 @@
 //! switch is its status-service switch, and the name and accent are VO UI's Settings → General ones. The icon is set
 //! in VO UI only.
 
-use super::{row, Act};
+use super::{row, Act, Local};
 use crate::data::i18n::Language;
 use crate::data::state::State;
 use crate::data::system::{BRIGHTNESS_MIN, SLEEP_CHOICES};
@@ -37,8 +37,47 @@ pub fn brightness_at(fraction: f32) -> f64 {
     ((v / 5.0).round() * 5.0).clamp(BRIGHTNESS_MIN, 100.0)
 }
 
-pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
-    let c = CONTENT;
+/// The part of Settings → Screen that scrolls.
+pub fn viewport() -> Rect {
+    CONTENT
+}
+
+/// How far the separate language row makes Settings → Screen overflow.
+pub fn max_scroll(ui: &Ui<Action>, s: &State) -> f32 {
+    (content_height(ui, s) - viewport().h).max(0.0)
+}
+
+/// Draw Settings → Screen in a clipped child frame so off-screen controls cannot be tapped.
+pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local) {
+    let scroll = local.screen_scroll.clamp(0.0, max_scroll(ui, s));
+    let mut body = Ui::new(ui.fonts, ui.theme, ui.pressed.clone()).language(ui.locale());
+    draw_rows(&mut body, s, look, scroll);
+    let frame = body.finish();
+    for item in frame.items {
+        ui.push_item(item);
+    }
+    crate::screens::files::mask(ui, viewport(), crate::screens::frame::RAIL, 800.0);
+    let extra = max_scroll(ui, s);
+    if extra > 0.0 {
+        let v = viewport();
+        let height = v.h * v.h / (v.h + extra);
+        let r = Rect::new(v.right() - 5.0, v.y + scroll / extra * (v.h - height), 3.0, height);
+        ui.push(Step::Box { r, radius: 1.5, fill: ui.theme.ink_3, ring: None });
+    }
+    for (hit, action) in frame.hits {
+        if let Some(hit) = clip(hit, viewport()) {
+            ui.hit(hit, action);
+        }
+    }
+}
+
+fn clip(r: Rect, to: Rect) -> Option<Rect> {
+    let (x, y) = (r.x.max(to.x), r.y.max(to.y));
+    let (right, bottom) = (r.right().min(to.right()), r.bottom().min(to.bottom()));
+    (right > x && bottom > y).then(|| Rect::new(x, y, right - x, bottom - y))
+}
+
+fn note(ui: &Ui<Action>, s: &State) -> Option<String> {
     let u = &s.system.updates;
     let screen = u.status.as_ref().and_then(|st| st.screen.as_ref());
     let switching = u.screen_switching() || u.screen_request.is_some();
@@ -57,20 +96,31 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
     } else {
         screen.filter(|sc| !sc.switch.allowed).map(|sc| screen_blocked_text(&sc.switch.blocked_by, s.language()))
     };
+    note
+}
+
+fn content_height(ui: &Ui<Action>, s: &State) -> f32 {
+    let app_h = super::row_height(ui, viewport().w, note(ui, s).as_deref(), 55.0);
+    52.0 + 52.0 + 52.0 + 52.0 + 54.0 + 1.0 + app_h + 10.0 + 56.0 + 56.0
+}
+
+fn draw_rows(ui: &mut Ui<Action>, s: &State, look: &Look, scroll: f32) {
+    let c = Rect::new(CONTENT.x, CONTENT.y - scroll, CONTENT.w, CONTENT.h);
+    let u = &s.system.updates;
+    let screen = u.status.as_ref().and_then(|st| st.screen.as_ref());
+    let note = note(ui, s);
     let app_h = super::row_height(ui, c.w, note.as_deref(), 55.0);
-    let top = Rect::new(c.x, c.y, c.w, 52.0 + 52.0 + 52.0 + 54.0 + 1.0 + app_h);
+    let top = Rect::new(c.x, c.y, c.w, 52.0 + 52.0 + 52.0 + 52.0 + 54.0 + 1.0 + app_h);
     widgets::card(ui, top);
 
-    // Brightness and the screen's language share the first row, a cell each: brightness 170 wide, 44 tall, 50 to
-    // 100 percent, and English or Russian.
-    let half = (top.w / 2.0).round();
-    let r = row(ui, Rect::new(top.x, top.y, half, 52.0), "Brightness", None, true);
+    // Brightness: 170 wide, 44 tall, from 50 to 100 percent.
+    let r = row(ui, Rect::new(top.x, top.y, top.w, 52.0), "Brightness", None, true);
     let track = Rect::new(r.right() - 170.0, r.center_y() - 22.0, 170.0, 44.0);
     let target = slider::target(track);
     slider::slider(ui, track, fraction(s.system.prefs.brightness), target, Action::Settings(Act::Brightness));
-    let line = ui.theme.line;
-    ui.push(Step::Box { r: Rect::new(top.x + half, top.y + 10.0, 1.0, 32.0), radius: 0.0, fill: line, ring: None });
-    let r = row(ui, Rect::new(top.x + half + 1.0, top.y, top.w - half - 1.0, 52.0), "Language", None, true);
+
+    // Language has its own full-width row, matching every other Screen setting.
+    let r = row(ui, Rect::new(top.x, top.y + 52.0, top.w, 52.0), "Language", None, false);
     let languages = [Language::English, Language::Russian];
     let labels: Vec<&str> = languages.iter().map(|language| language.label(s.system.prefs.language)).collect();
     let style = TextStyle::new(16.0, CONTROL);
@@ -84,7 +134,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
     }
 
     // Sleep when idle: Never, 5 m, 10 m, 30 m.
-    let r = row(ui, Rect::new(top.x, top.y + 52.0, top.w, 52.0), "Sleep when idle", None, false);
+    let r = row(ui, Rect::new(top.x, top.y + 104.0, top.w, 52.0), "Sleep when idle", None, false);
     let labels: Vec<String> = SLEEP_CHOICES
         .iter()
         .map(|m| match (s.language(), *m) {
@@ -104,7 +154,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
     }
 
     // Sleep during prints: lets the screen enter standby while printing.
-    let r = row(ui, Rect::new(top.x, top.y + 104.0, top.w, 52.0), "Sleep during prints", None, false);
+    let r = row(ui, Rect::new(top.x, top.y + 156.0, top.w, 52.0), "Sleep during prints", None, false);
     let on = s.system.prefs.sleep_during_print;
     let b = Rect::new(r.right() - 88.0, r.center_y() - 20.0, 88.0, 40.0);
     widgets::button(
@@ -117,11 +167,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
     );
 
     // Screensaver: the chosen one drawn small; the page of them opens from it.
-    let r = row(ui, Rect::new(top.x, top.y + 156.0, top.w, 54.0), "Screensaver", None, false);
+    let r = row(ui, Rect::new(top.x, top.y + 208.0, top.w, 54.0), "Screensaver", None, false);
     super::saver::row_button(ui, s, r.right(), r.center_y());
 
     // Touchscreen app: the VO screen or QIDI's app, through the status service's switch.
-    let r = row(ui, Rect::new(top.x, top.y + 210.0, top.w, app_h + 1.0), "Touchscreen app", note.as_deref(), false);
+    let r = row(ui, Rect::new(top.x, top.y + 262.0, top.w, app_h + 1.0), "Touchscreen app", note.as_deref(), false);
     let selected = screen.map_or("valve_oil", |sc| sc.selected.as_str());
     let off = u.screen_disabled() || screen.is_none_or(|sc| !sc.switch.allowed);
     let fallback = screen.is_some_and(|sc| sc.fallback);
@@ -204,6 +254,17 @@ fn name_button(ui: &mut Ui<Action>, b: Rect, name: &str) {
 mod tests {
     use super::*;
 
+    fn frame(language: Language, scroll: f32) -> crate::ui::frame::Frame<Action> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/settings-screen.json");
+        let (mut s, _) = crate::fixture::load(&path).unwrap();
+        s.system.prefs.language = language;
+        let look = Look::new(&s.identity);
+        let fonts = crate::gfx::text::Fonts::new();
+        let mut ui = Ui::new(&fonts, &look.theme, None).language(language);
+        draw(&mut ui, &s, &look, &Local { screen_scroll: scroll, ..Local::default() });
+        ui.finish()
+    }
+
     #[test]
     fn brightness_steps() {
         assert_eq!(brightness_at(0.0), 50.0);
@@ -215,14 +276,8 @@ mod tests {
 
     #[test]
     fn the_language_buttons_leave_the_brightness_slider_free() {
-        let fonts = crate::gfx::text::Fonts::new();
         for language in [Language::English, Language::Russian] {
-            let mut s = State::default();
-            s.system.prefs.language = language;
-            let look = Look::new(&s.identity);
-            let mut ui = Ui::new(&fonts, &look.theme, None).language(language);
-            draw(&mut ui, &s, &look);
-            let frame = ui.finish();
+            let frame = frame(language, 0.0);
             let (track, _) = frame.hits.iter().find(|(_, a)| *a == Action::Settings(Act::Brightness)).unwrap();
             let mut x = track.x;
             while x < track.right() {
@@ -236,6 +291,54 @@ mod tests {
             for language in [Language::English, Language::Russian] {
                 assert!(frame.hits.iter().any(|(_, a)| *a == Action::Settings(Act::Language(language))));
             }
+        }
+    }
+
+    #[test]
+    fn language_is_a_full_row_below_brightness() {
+        for language in [Language::English, Language::Russian] {
+            let frame = frame(language, 0.0);
+            let brightness = frame.hits.iter().find(|(_, a)| *a == Action::Settings(Act::Brightness)).unwrap().0;
+            for language in [Language::English, Language::Russian] {
+                let button =
+                    frame.hits.iter().find(|(_, a)| *a == Action::Settings(Act::Language(language))).unwrap().0;
+                assert!(button.y >= brightness.bottom(), "{language:?} overlaps the brightness row");
+            }
+        }
+    }
+
+    #[test]
+    fn screen_scroll_keeps_every_control_reachable_and_clipped() {
+        let top = frame(Language::English, 0.0);
+        let bottom = frame(Language::English, f32::MAX);
+        let expected = [
+            Action::Settings(Act::Brightness),
+            Action::Settings(Act::Language(Language::English)),
+            Action::Settings(Act::Language(Language::Russian)),
+            Action::Settings(Act::Sleep(0)),
+            Action::Settings(Act::Sleep(5)),
+            Action::Settings(Act::Sleep(10)),
+            Action::Settings(Act::Sleep(30)),
+            Action::Settings(Act::SleepDuringPrint(true)),
+            Action::Settings(Act::SaverPicker(true)),
+            Action::Settings(Act::EditName),
+        ];
+        for action in expected {
+            assert!(
+                [top.hits.as_slice(), bottom.hits.as_slice()].into_iter().flatten().any(|(_, a)| *a == action),
+                "{action:?} is unreachable"
+            );
+        }
+        for accent in 0..PALETTE.len() {
+            assert!(bottom.hits.iter().any(|(_, a)| *a == Action::Settings(Act::Accent(accent))));
+        }
+        for frame in [&top, &bottom] {
+            assert!(frame.hits.iter().all(|(r, _)| {
+                r.x >= viewport().x
+                    && r.right() <= viewport().right()
+                    && r.y >= viewport().y
+                    && r.bottom() <= viewport().bottom()
+            }));
         }
     }
 }

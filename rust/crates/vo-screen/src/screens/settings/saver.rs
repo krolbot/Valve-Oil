@@ -181,7 +181,7 @@ pub fn record(
     use std::hash::Hasher;
     let now = s.now;
     s.now = at;
-    let mut ui = Ui::<Action>::new(fonts, &look.theme, None);
+    let mut ui = Ui::<Action>::new(fonts, &look.theme, None).language(s.language());
     crate::screens::saver::draw_as(&mut ui, s, look, saver);
     s.now = now;
     let frame = ui.finish();

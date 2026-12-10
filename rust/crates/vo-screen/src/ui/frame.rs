@@ -79,7 +79,8 @@ impl<'a, A: Clone + PartialEq> Ui<'a, A> {
     /// Adds a line of text that was just measured: `width` is `self.measure(&text, &style)`.
     pub fn push_text(&mut self, x: f32, baseline: f32, text: String, style: TextStyle, color: Color, width: f32) {
         debug_assert_eq!(width.to_bits(), self.measure(&text, &style).to_bits(), "{text:?} measured otherwise");
-        self.items.push(Item::text(x, baseline, text, style, color, width));
+        let ink = self.fonts.ink(&text, &style);
+        self.items.push(Item::text(x, baseline, text, style, color, width, ink));
     }
 
     /// Adds a step recorded before, as a cached sparkline is.
