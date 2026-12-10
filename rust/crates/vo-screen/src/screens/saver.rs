@@ -34,8 +34,9 @@ const PALETTE: [u32; 8] = [0xf0b158, 0xc94558, 0x30a6a6, 0x3f82cf, 0x8b5ec9, 0x3
 const LOGO_SPEED: f64 = 28.0;
 const LOGO_FPS: f64 = 10.0;
 /// Clock's horizontal speed in pixels a second, and its frames a second, drawn on a timer of its own: a step of 3
-/// pixels across. Each frame redraws the whole clock, about 0.15% of a core on the Smart 5, so the frame rate is
-/// what keeps standby under its 1% budget; the speed keeps the steps small at that rate.
+/// pixels across. Each frame redraws the whole clock, about 0.17% of a core on the Smart 5 (0.90% in all at 4 frames
+/// a second, measured 2026-12-10), so the frame rate is what keeps standby under its 1% budget; the speed keeps the
+/// steps small at that rate.
 const CLOCK_SPEED: f64 = 12.0;
 pub const CLOCK_FPS: f64 = 4.0;
 /// How long the Gallery shows each print.
