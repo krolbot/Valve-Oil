@@ -11,4 +11,3 @@
 ## 3. Printers
 
 - [x] 3.1 Smart 5 on Valve Oil's Klipper, idle, Klipper's main-thread CPU from `/proc` for 10 minutes, three times on an origin/dev build and three times on this build: 1.96, 1.85 and 1.80% of a core before, 1.96, 1.91 and 1.87% after, at 13 to 16 main-thread wakes a second. Idle wakes are too few for the saving to show.
-- [ ] 3.2 A print on Valve Oil's Klipper: `Reactor busy` lines, `print_stall`, `buffer_time`, no "ran out of steps", and Klipper's CPU over the print, against the same print before.
