@@ -175,7 +175,8 @@ pub fn centered_label<A: Clone + PartialEq>(
     color: Color,
 ) {
     let style = TextStyle::new(label.size, weight);
-    let tw = if label.text.is_empty() { 0.0 } else { ui.measure(label.text, &style) };
+    let text = label.text;
+    let tw = if text.is_empty() { 0.0 } else { ui.measure(text, &style) };
     let iw = if label.icon.is_some() { label.icon_size } else { 0.0 };
     let between = if iw > 0.0 && tw > 0.0 { gap } else { 0.0 };
     let mut x = r.center_x() - (iw + between + tw) / 2.0;
@@ -185,7 +186,7 @@ pub fn centered_label<A: Clone + PartialEq>(
     }
     if tw > 0.0 {
         let lh = lh(label.size);
-        ui.push_text(x, baseline(r.center_y() - lh / 2.0, lh, label.size), label.text.to_string(), style, color, tw);
+        ui.push_text(x, baseline(r.center_y() - lh / 2.0, lh, label.size), text.to_string(), style, color, tw);
     }
 }
 
@@ -282,11 +283,21 @@ pub fn rail_item<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, icon: Icon, name
     }
     let size = 13.0;
     let line = size * 1.1;
-    let top = r.center_y() - (24.0 + 4.0 + line) / 2.0;
-    ui.push(Step::Icon { icon, x: r.center_x() - 12.0, y: top, size: 24.0, color: ink });
     let style = TextStyle::new(size, CONTROL);
-    let w = ui.measure(name, &style);
-    ui.push_text(r.center_x() - w / 2.0, baseline(top + 28.0, line, size), name.to_string(), style, ink, w);
+    let lines: Vec<&str> = name.lines().collect();
+    let top = r.center_y() - (24.0 + 4.0 + line * lines.len() as f32) / 2.0;
+    ui.push(Step::Icon { icon, x: r.center_x() - 12.0, y: top, size: 24.0, color: ink });
+    for (row, text) in lines.into_iter().enumerate() {
+        let w = ui.measure(text, &style);
+        ui.push_text(
+            r.center_x() - w / 2.0,
+            baseline(top + 28.0 + row as f32 * line, line, size),
+            text.to_string(),
+            style,
+            ink,
+            w,
+        );
+    }
     ui.hit(r, action);
 }
 
@@ -539,6 +550,17 @@ mod tests {
         };
         assert_eq!(fill_of(None), theme.inset);
         assert_eq!(fill_of(Some(1)), theme.hover_2);
+    }
+
+    #[test]
+    fn raw_text_is_not_localized_by_the_renderer() {
+        let fonts = Fonts::new();
+        let theme = Theme::dark(None);
+        let mut ui: Ui<()> = Ui::new(&fonts, &theme, None).language(crate::data::i18n::Language::Russian);
+        text(&mut ui, 0.0, 0.0, lh(16.0), "Settings", TextStyle::new(16.0, REGULAR), theme.ink);
+        let frame = ui.finish();
+        let Step::Text { text, .. } = &frame.items[0].step else { panic!("text step") };
+        assert_eq!(text, "Settings");
     }
 
     fn log_of(values: &[f32], first: u64) -> TempLog {

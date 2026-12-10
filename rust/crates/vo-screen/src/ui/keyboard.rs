@@ -114,10 +114,10 @@ pub fn keyboard<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, keys: &Keys, acti
                 Page::Letters => {
                     let icon = if keys.shift == Shift::Lock { Icon::ArrowBigUpDash } else { Icon::ArrowBigUp };
                     let kind = if keys.shift == Shift::Off { ButtonKind::Plain } else { ButtonKind::On };
-                    (Label::new("", 15.0).icon(icon, 18.0), Key::Shift, kind)
+                    (Label::new(ui.tr(""), 15.0).icon(icon, 18.0), Key::Shift, kind)
                 }
-                Page::Symbols => (Label::new("#+=", 15.0), Key::Page(Page::More), ButtonKind::Plain),
-                Page::More => (Label::new("123", 15.0), Key::Page(Page::Symbols), ButtonKind::Plain),
+                Page::Symbols => (Label::new(ui.tr("#+="), 15.0), Key::Page(Page::More), ButtonKind::Plain),
+                Page::More => (Label::new(ui.tr("123"), 15.0), Key::Page(Page::Symbols), ButtonKind::Plain),
             };
             widgets::button(ui, Rect::new(x, y, SIDE_W, h), kind, label, action(key), true);
             x += SIDE_W + GAP;
@@ -137,7 +137,7 @@ pub fn keyboard<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, keys: &Keys, acti
             x += KEY_W + GAP;
         }
         if i == 2 {
-            let label = Label::new("", 15.0).icon(Icon::Delete, 20.0);
+            let label = Label::new(ui.tr(""), 15.0).icon(Icon::Delete, 20.0);
             widgets::button(ui, Rect::new(x, y, SIDE_W, h), ButtonKind::Plain, label, action(Key::Backspace), true);
         }
     }
@@ -146,7 +146,7 @@ pub fn keyboard<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, keys: &Keys, acti
     let page_key = Rect::new(r.x, y, PAGE_W, h);
     widgets::button(ui, page_key, ButtonKind::Plain, Label::new(page_label, 15.0), action(Key::Page(page)), true);
     let space = Rect::new(page_key.right() + GAP, y, r.right() - page_key.right() - GAP, h);
-    widgets::button(ui, space, ButtonKind::Plain, Label::new("space", 15.0), action(Key::Space), true);
+    widgets::button(ui, space, ButtonKind::Plain, Label::new(ui.tr("space"), 15.0), action(Key::Space), true);
 }
 
 #[cfg(test)]

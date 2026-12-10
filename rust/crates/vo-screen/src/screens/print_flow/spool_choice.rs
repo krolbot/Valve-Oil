@@ -45,13 +45,13 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     let w = inner.right() - x;
     let title = TextStyle::new(20.0, BOLD);
     let mut y = inner.y;
-    for line in widgets::wrap(ui, TITLE, &title, w, 2) {
+    for line in widgets::wrap(ui, ui.tr(TITLE), &title, w, 2) {
         widgets::text(ui, x, y, lh(20.0), &line, title, ink);
         y += lh(20.0);
     }
     y += 6.0;
     let body = TextStyle::new(14.0, 400);
-    for line in widgets::wrap(ui, BODY, &body, w, 4) {
+    for line in widgets::wrap(ui, ui.tr(BODY), &body, w, 4) {
         widgets::text(ui, x, y, lh(14.0), &line, body, ink_2);
         y += lh(14.0);
     }
@@ -61,13 +61,13 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     let cancel = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
     let print = Rect::new(inner.x, cancel.y - GAP - 52.0, inner.w, 52.0);
     if resuming {
-        let label = Label::new("Resuming…", 16.0).icon(Icon::LoaderCircle, 18.0);
+        let label = Label::new(ui.tr("Resuming…"), 16.0).icon(Icon::LoaderCircle, 18.0);
         widgets::button(ui, print, ButtonKind::Primary, label, Action::Resume, false);
     } else {
-        let label = Label::new("Print from the external spool", 16.0).icon(Icon::Play, 18.0);
+        let label = Label::new(ui.tr("Print from the external spool"), 16.0).icon(Icon::Play, 18.0);
         widgets::button(ui, print, ButtonKind::Primary, label, Action::Resume, ready);
     }
-    let label = Label::new("Cancel print", 16.0).icon(Icon::X, 20.0);
+    let label = Label::new(ui.tr("Cancel print"), 16.0).icon(Icon::X, 20.0);
     widgets::button(ui, cancel, ButtonKind::Danger, label, Action::Cancel, ready);
 }
 

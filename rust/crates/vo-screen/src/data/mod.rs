@@ -9,6 +9,7 @@ pub mod files;
 pub mod format;
 pub mod gcode;
 pub mod heaters;
+pub mod i18n;
 pub mod job;
 pub mod lights;
 pub mod moonraker;

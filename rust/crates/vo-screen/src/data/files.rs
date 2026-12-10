@@ -54,11 +54,11 @@ pub enum Sort {
 impl Sort {
     pub const ALL: [Sort; 3] = [Sort::Newest, Sort::Name, Sort::Time];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self, language: super::i18n::Language) -> &'static str {
         match self {
-            Sort::Newest => "Newest",
-            Sort::Name => "Name",
-            Sort::Time => "Print time",
+            Sort::Newest => super::i18n::text(language, "Newest"),
+            Sort::Name => super::i18n::text(language, "Name"),
+            Sort::Time => super::i18n::text(language, "Print time"),
         }
     }
 }
@@ -94,14 +94,17 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    pub fn label(self) -> String {
+    pub fn label(self, language: super::i18n::Language) -> String {
         match self {
-            Outcome::New => "New".into(),
-            Outcome::Printed(n) if n > 1 => format!("Printed {n}×"),
-            Outcome::Printed(_) => "Printed".into(),
-            Outcome::Printing => "Printing".into(),
-            Outcome::Cancelled => "Cancelled".into(),
-            Outcome::Failed => "Failed".into(),
+            Outcome::New => super::i18n::text(language, "New").into(),
+            Outcome::Printed(n) if n > 1 => match language {
+                super::i18n::Language::English => format!("Printed {n}×"),
+                super::i18n::Language::Russian => format!("Напечатано {n}×"),
+            },
+            Outcome::Printed(_) => super::i18n::text(language, "Printed").into(),
+            Outcome::Printing => super::i18n::text(language, "Printing").into(),
+            Outcome::Cancelled => super::i18n::text(language, "Cancelled").into(),
+            Outcome::Failed => super::i18n::text(language, "Failed").into(),
         }
     }
 }
@@ -475,7 +478,7 @@ mod tests {
             job("a.gcode", 5.0, "error"),
         ];
         assert_eq!(outcome(&h, "a.gcode", 10.0), Outcome::Printed(2));
-        assert_eq!(Outcome::Printed(2).label(), "Printed 2×");
+        assert_eq!(Outcome::Printed(2).label(crate::data::i18n::Language::English), "Printed 2×");
         assert_eq!(outcome(&h, "a.gcode", 25.0), Outcome::Printed(1));
         assert_eq!(outcome(&h, "a.gcode", 40.0), Outcome::New, "replaced since");
         assert_eq!(outcome(&h, "b.gcode", 0.0), Outcome::Cancelled);

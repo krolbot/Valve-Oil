@@ -190,14 +190,21 @@ fn pick(row: Row, value: String) -> BoxAction {
     }
 }
 
-/// The name shown beside Save: the picked filament's.
-pub fn picked_name(s: &State, b: &BoxModel, e: &Edit) -> String {
+fn picked_data_name(s: &State, b: &BoxModel, e: &Edit) -> Option<String> {
     let id = e.picked.filament.as_ref();
-    let name = match database(s, b) {
+    match database(s, b) {
         Some(db) => db.iter().find(|f| Some(&f.id) == id).map(|f| f.name.clone()),
         None => id.and_then(|id| s.filament_list.as_ref()?.get(&format!("fila{id}"))?.get("filament").cloned()),
-    };
-    name.unwrap_or_else(|| "Choose a filament".into())
+    }
+}
+
+fn picked_label(language: crate::data::i18n::Language, name: Option<String>) -> String {
+    name.unwrap_or_else(|| crate::data::i18n::text(language, "Choose a filament").into())
+}
+
+/// The picked filament's name, or the owned fallback used by tag-write state.
+pub fn picked_name(s: &State, b: &BoxModel, e: &Edit) -> String {
+    picked_data_name(s, b, e).unwrap_or_else(|| "Choose a filament".into())
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit) {
@@ -212,14 +219,14 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit) {
     let mut left = bottom.x;
     let primary = if e.tag_only {
         let style = TextStyle::new(16.0, widgets::CONTROL);
-        let w = (20.0 + 18.0 + 7.0 + ui.measure("Write tag", &style) + 20.0).max(160.0);
+        let w = (20.0 + 18.0 + 7.0 + ui.measure(ui.tr("Write tag"), &style) + 20.0).max(160.0);
         let rect = Rect::new(bottom.right() - w, bottom.y, w, 52.0);
         let on = enabled && b.can_write_tag && e.picked.filament.is_some() && e.picked.color.is_some();
         widgets::button(
             ui,
             rect,
             ButtonKind::Primary,
-            Label::new("Write tag", 16.0).icon(Icon::WriteTag, 18.0),
+            Label::new(ui.tr("Write tag"), 16.0).icon(Icon::WriteTag, 18.0),
             BoxAction::WriteTag.into(),
             on,
         );
@@ -227,25 +234,25 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit) {
     } else {
         if slot.index != EXTERNAL_SLOT {
             let style = TextStyle::new(15.0, widgets::CONTROL);
-            let w = 20.0 + 18.0 + 7.0 + ui.measure("Read tag", &style) + 20.0;
+            let w = 20.0 + 18.0 + 7.0 + ui.measure(ui.tr("Read tag"), &style) + 20.0;
             widgets::button(
                 ui,
                 Rect::new(bottom.x, bottom.y, w, 52.0),
                 ButtonKind::Plain,
-                Label::new("Read tag", 15.0).icon(Icon::Nfc, 18.0),
+                Label::new(ui.tr("Read tag"), 15.0).icon(Icon::Nfc, 18.0),
                 BoxAction::ReadTag(slot.index).into(),
                 a.rfid,
             );
             left += w + 12.0;
             // Write tag writes the picked filament and color to the spool's tag, after saving them to the slot.
             if b.can_write_tag {
-                let w = 20.0 + 18.0 + 7.0 + ui.measure("Write tag", &style) + 20.0;
+                let w = 20.0 + 18.0 + 7.0 + ui.measure(ui.tr("Write tag"), &style) + 20.0;
                 let on = enabled && e.picked.filament.is_some() && e.picked.color.is_some();
                 widgets::button(
                     ui,
                     Rect::new(left, bottom.y, w, 52.0),
                     ButtonKind::Plain,
-                    Label::new("Write tag", 15.0).icon(Icon::WriteTag, 18.0),
+                    Label::new(ui.tr("Write tag"), 15.0).icon(Icon::WriteTag, 18.0),
                     BoxAction::WriteTag.into(),
                     on,
                 );
@@ -257,13 +264,13 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit) {
             ui,
             save,
             ButtonKind::Primary,
-            Label::new("Save", 16.0),
+            Label::new(ui.tr("Save"), 16.0),
             BoxAction::Save.into(),
             enabled && e.picked.filament.is_some(),
         );
         save
     };
-    let name = picked_name(s, b, e);
+    let name = picked_label(s.language(), picked_data_name(s, b, e));
     let name_style = TextStyle::new(15.0, SEMIBOLD);
     let max_w = primary.x - 12.0 - left - 34.0 - 8.0;
     let fitted = ui.fit(&name, &name_style, max_w.max(0.0));
@@ -276,7 +283,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit) {
     // A row opened in full.
     if let Some(row) = e.more {
         if let Some((_, label, options, value, _)) = rows.iter().find(|r| r.0 == row) {
-            widgets::section_label(ui, top.x, top.y, label);
+            widgets::section_label(ui, top.x, top.y, ui.tr(label));
             let grid = Rect::new(top.x, top.y + lh(11.0) + 10.0, top.w, top.h - lh(11.0) - 10.0);
             let make = |v: String| -> Action { pick(row, v).into() };
             parts::chip_grid(
@@ -299,7 +306,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit) {
         if i > 0 {
             y += 4.0;
         }
-        widgets::section_label(ui, top.x, y, label);
+        widgets::section_label(ui, top.x, y, ui.tr(label));
         y += lh(11.0) + 10.0;
         let r = Rect::new(top.x, y, top.w, 48.0);
         let make = |v: String| -> Action { pick(*row, v).into() };
@@ -312,7 +319,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit) {
         y += 48.0 + 10.0;
     }
     y += 4.0;
-    widgets::section_label(ui, top.x, y, "Color");
+    widgets::section_label(ui, top.x, y, ui.tr("Color"));
     y += lh(11.0) + 10.0;
     let grid = Rect::new(top.x, y, top.w, top.bottom() - y);
     swatches(ui, grid, &palette(s, b, slot.color), e, enabled);
@@ -367,9 +374,20 @@ fn swatches(ui: &mut Ui<Action>, r: Rect, colors: &[Color], e: &Edit, enabled: b
             ui,
             more,
             ButtonKind::Plain,
-            Label::new("", 15.0).icon(Icon::ChevronRight, 22.0),
+            Label::new(ui.tr(""), 15.0).icon(Icon::ChevronRight, 22.0),
             BoxAction::ColorPage.into(),
             true,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_owned_fallback_is_translated() {
+        assert_eq!(picked_label(crate::data::i18n::Language::Russian, Some("Settings".into())), "Settings");
+        assert_eq!(picked_label(crate::data::i18n::Language::Russian, None), "Выберите филамент");
     }
 }

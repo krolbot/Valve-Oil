@@ -155,7 +155,7 @@ fn logo<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look) {
     let t = ui.theme;
     let name = s.identity.title();
     let name_style = TextStyle::new(38.0, BOLD);
-    let sub = format!("{} · {}", format::clock(s.now, s.twelve_hour), status_line(s));
+    let sub = format!("{} · {}", format::clock(s.now, s.twelve_hour, s.language()), status_line(s));
     let sub_style = TextStyle::new(19.0, SEMIBOLD);
     let tw = ui.measure(name, &name_style).max(ui.measure(&sub, &sub_style)).min(560.0);
     let (bw, bh) = (92.0 + 16.0 + tw, 92.0);
@@ -252,7 +252,12 @@ fn gallery<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     let name_lines = widgets::wrap(ui, &name, &name_style, text_w, 2);
     let block = lh(11.0) + 6.0 + name_lines.len() as f32 * lh(30.0) + 16.0 + lh(17.0) + 6.0 + lh(17.0);
     let mut y = ((480.0 - block) / 2.0 + oy).round();
-    let when = format!("Printed {}", format::ago(item.end_time, s.now));
+    let when = match s.language() {
+        crate::data::i18n::Language::English => format!("Printed {}", format::ago(item.end_time, s.now, s.language())),
+        crate::data::i18n::Language::Russian => {
+            format!("Напечатано {}", format::ago(item.end_time, s.now, s.language()))
+        }
+    };
     widgets::section_label(ui, tx, y, &when);
     y += lh(11.0) + 6.0;
     for line in &name_lines {
@@ -276,13 +281,16 @@ fn gallery<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
         widgets::text_fit(ui, fx, y, lh(17.0), f, body, t.ink_2, text_w - (fx - tx));
     }
     y += lh(17.0) + 6.0;
-    let mut facts = vec![format::duration(item.print_duration)];
+    let mut facts = vec![format::duration(item.print_duration, s.language())];
     if let Some(g) = item.weight {
-        facts.push(format::weight(g));
+        facts.push(format::weight(g, s.language()));
     }
     widgets::text(ui, tx, y, lh(17.0), &facts.join(" · "), body, t.ink_2);
 
-    let count = format!("{} of {}", (slide % items.len() as u64) + 1, items.len());
+    let count = match s.language() {
+        crate::data::i18n::Language::English => format!("{} of {}", (slide % items.len() as u64) + 1, items.len()),
+        crate::data::i18n::Language::Russian => format!("{} из {}", (slide % items.len() as u64) + 1, items.len()),
+    };
     let cs = TextStyle::new(14.0, SEMIBOLD);
     let cw = ui.measure(&count, &cs);
     let line_y = (480.0 - 28.0 + oy.min(0.0)).round();
@@ -405,7 +413,8 @@ fn spools<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
             let loaded = b.base.loaded == Some(index);
             shelf_spool(ui, cx, cy, r, slot, loaded, (turn + index as f32 * 37.0) % 360.0);
             // "1B PLA QIDI", centred under it.
-            let kind = if slot.present { slot.kind.clone().unwrap_or_else(|| "—".into()) } else { "Empty".into() };
+            let kind =
+                if slot.present { slot.kind.clone().unwrap_or_else(|| "—".into()) } else { ui.tr("Empty").into() };
             let brand = if slot.present { slot.vendor.clone().unwrap_or_default() } else { String::new() };
             let (ls, ks, bs) = (TextStyle::new(13.0, BOLD), TextStyle::new(16.0, BOLD), TextStyle::new(14.0, REGULAR));
             let (lw2, kw) = (ui.measure(&slot.label, &ls), ui.measure(&kind, &ks));
@@ -456,10 +465,15 @@ fn stats<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     // Numbers above the week, then the week above them, each time with the numbers in the next order.
     let numbers_first = swap.is_multiple_of(2);
     let (km, unit) = length(totals.filament);
+    let language = s.language();
     let mut big = [
-        (grouped((totals.print_time / 3600.0).round() as u64), "h", "printed"),
-        (km, unit, "of filament"),
-        (grouped(totals.jobs), "", "prints"),
+        (
+            grouped((totals.print_time / 3600.0).round() as u64),
+            language.select("h", "ч"),
+            language.select("printed", "печати"),
+        ),
+        (km, language.select(unit, if unit == "km" { "км" } else { "м" }), language.select("of filament", "филамента")),
+        (grouped(totals.jobs), "", language.select("prints", "заданий")),
     ];
     big.rotate_left((swap % 3) as usize);
 
@@ -472,7 +486,10 @@ fn stats<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
 
     let mut head = s.identity.title().to_string();
     if let Some(since) = s.saver.since {
-        head = format!("{head} · since {}", saver::month_year(since));
+        head = match language {
+            crate::data::i18n::Language::English => format!("{head} · since {}", saver::month_year(since, language)),
+            crate::data::i18n::Language::Russian => format!("{head} · с {}", saver::month_year(since, language)),
+        };
     }
     let hw = ui.measure(&head.to_uppercase(), &widgets::SECTION_LABEL);
     widgets::section_label(ui, 400.0 - hw / 2.0 + dx, top, &head);
@@ -511,7 +528,7 @@ fn stats<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
         let fill = if is_today { t.accent } else { Color::WHITE.with_alpha(0.16).over(Color::BLACK) };
         let bar_bottom = week_top + 62.0;
         ui.push(Step::Box { r: Rect::new(x, bar_bottom - h, bw, h), radius: 5.0, fill, ring: None });
-        let letter = saver::weekday_letter(today - (6 - i as i64));
+        let letter = saver::weekday_letter(today - (6 - i as i64), language);
         let ls = TextStyle::new(12.0, SEMIBOLD);
         let lw = ui.measure(letter, &ls);
         let lc = if is_today { t.accent_ink } else { t.ink_3 };
@@ -519,9 +536,18 @@ fn stats<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     }
     let hours = week.iter().sum::<f64>() / 3600.0;
     let sx = left + bars_w + 16.0;
-    let hs = if hours >= 10.0 { format!("{hours:.0} h") } else { format!("{hours:.1} h") };
+    let hour_unit = language.select("h", "ч");
+    let hs = if hours >= 10.0 { format!("{hours:.0} {hour_unit}") } else { format!("{hours:.1} {hour_unit}") };
     widgets::text(ui, sx, week_top + 18.0, lh(26.0), &hs, TextStyle::new(26.0, BOLD), t.ink);
-    widgets::text(ui, sx, week_top + 18.0 + lh(26.0), lh(14.0), "this week", TextStyle::new(14.0, REGULAR), t.ink_3);
+    widgets::text(
+        ui,
+        sx,
+        week_top + 18.0 + lh(26.0),
+        lh(14.0),
+        ui.tr("this week"),
+        TextStyle::new(14.0, REGULAR),
+        t.ink_3,
+    );
 }
 
 // ---- Rain: lines of the last print's G-code written down columns by a falling head, then fading -----------------
@@ -579,7 +605,7 @@ fn rain<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     // The file and the time, on a dark backing, in a corner that changes every few minutes.
     let name = format::display_name(&rain.file);
     let (ns, cs) = (TextStyle::new(13.0, REGULAR), TextStyle::new(15.0, SEMIBOLD));
-    let clock = format::clock(s.now, s.twelve_hour);
+    let clock = format::clock(s.now, s.twelve_hour, s.language());
     let name = ui.fit(&name, &ns, 260.0);
     let w = 8.0 + ui.measure(&name, &ns) + 12.0 + ui.measure(&clock, &cs) + 8.0;
     let h = lh(15.0) + 8.0;

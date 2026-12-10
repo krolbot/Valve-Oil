@@ -22,15 +22,18 @@ pub fn title(ui: &mut Ui<Action>, r: Rect, edit: &Edit) {
         ui,
         back,
         ButtonKind::Plain,
-        Label::new("", 15.0).icon(Icon::ArrowLeft, 20.0),
+        Label::new(ui.tr(""), 15.0).icon(Icon::ArrowLeft, 20.0),
         Action::Settings(Act::Back),
         true,
     );
     let x = back.right() + 8.0;
     let w = r.right() - x;
     let heading = match &edit.what {
-        Editing::Name => "Printer name".to_string(),
-        Editing::Password { ssid } => format!("Join {ssid}"),
+        Editing::Name => ui.tr("Printer name").to_string(),
+        Editing::Password { ssid } => match ui.locale() {
+            crate::data::i18n::Language::English => format!("Join {ssid}"),
+            crate::data::i18n::Language::Russian => format!("Подключение к {ssid}"),
+        },
     };
     if edit.message.is_empty() {
         widgets::text_fit(ui, x, r.center_y() - lh(18.0) / 2.0, lh(18.0), &heading, TextStyle::new(18.0, BOLD), ink, w);
@@ -55,8 +58,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, edit: &Edit) {
     let t = ui.theme;
     let (inset, accent, accent_ink, ink, ink_3) = (t.inset, t.accent, t.accent_ink, t.ink, t.ink_3);
     let secret = matches!(edit.what, Editing::Password { .. });
+    let label = ui.tr(if secret { "Join" } else { "Save" });
+    let done_w = (ui.measure(label, &TextStyle::new(16.0, widgets::CONTROL)) + 32.0).max(110.0);
     let field_row = Rect::new(c.x, c.y, c.w, 52.0);
-    let done = Rect::new(field_row.right() - 110.0, field_row.y, 110.0, 52.0);
+    let done = Rect::new(field_row.right() - done_w, field_row.y, done_w, 52.0);
     let mut field_right = done.x - 8.0;
     if secret {
         let eye = Rect::new(field_right - 56.0, field_row.y, 56.0, 52.0);
@@ -65,7 +70,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, edit: &Edit) {
             ui,
             eye,
             ButtonKind::Plain,
-            Label::new("", 15.0).icon(icon, 20.0),
+            Label::new(ui.tr(""), 15.0).icon(icon, 20.0),
             Action::Settings(Act::Eye),
             true,
         );
@@ -92,7 +97,6 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, edit: &Edit) {
         fill: accent_ink,
         ring: None,
     });
-    let label = if secret { "Join" } else { "Save" };
     let pending = s.system.network.join_pending && secret;
     widgets::button(ui, done, ButtonKind::Primary, Label::new(label, 16.0), Action::Settings(Act::Done), !pending);
 

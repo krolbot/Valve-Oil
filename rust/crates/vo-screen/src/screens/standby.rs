@@ -24,7 +24,11 @@ pub fn temperatures(s: &State) -> String {
     s.printer
         .heaters(false)
         .iter()
-        .filter_map(|h| s.printer.num(&h.object, "temperature").map(|t| format!("{} {:.0}°", h.name, t)))
+        .filter_map(|h| {
+            s.printer
+                .num(&h.object, "temperature")
+                .map(|t| format!("{} {t:.0}°", crate::data::printer::heater_label(&h.object, s.language())))
+        })
         .collect::<Vec<_>>()
         .join(" · ")
 }
@@ -32,7 +36,7 @@ pub fn temperatures(s: &State) -> String {
 /// A hash of everything standby draws: when it changes, so does the screen.
 pub fn key(s: &State, look: &Look) -> u64 {
     let mut h = FxHasher::default();
-    format::clock(s.now, s.twelve_hour).hash(&mut h);
+    format::clock(s.now, s.twelve_hour, s.language()).hash(&mut h);
     temperatures(s).hash(&mut h);
     s.identity.title().hash(&mut h);
     look.mark.as_ref().map(|m| m.id).hash(&mut h);
@@ -94,7 +98,7 @@ pub fn draw_at<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look, dx:
     widgets::text_fit(ui, x, top + (NAME_ROW - lh(20.0)) / 2.0, lh(20.0), name, name_style, ink_2, 600.0);
 
     // On a 12-hour printer, AM or PM goes beside the digits, smaller, on their baseline.
-    let clock = format::clock(s.now, s.twelve_hour);
+    let clock = format::clock(s.now, s.twelve_hour, s.language());
     let (digits, half) = clock.split_once(' ').unwrap_or((&clock, ""));
     let runs = [
         (digits, TextStyle::new(CLOCK, BOLD), ink, 0.0),
@@ -109,7 +113,7 @@ pub fn draw_at<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look, dx:
     let temps_top = top + NAME_ROW + 12.0 + CLOCK + 12.0;
     widgets::text(ui, cx - w / 2.0, temps_top, temps_h, &temps, style, ink_3);
 
-    let wake = "Tap to wake";
+    let wake = ui.tr("Tap to wake");
     let style = TextStyle::new(14.0, 400);
     let w = ui.measure(wake, &style);
     widgets::text(ui, cx - w / 2.0, temps_top + temps_h + WAKE_GAP, lh(14.0), wake, style, ink_3);
@@ -129,6 +133,9 @@ mod tests {
         let look = Look::new(&Identity::default());
         let a = key(&s, &look);
         assert_eq!(temperatures(&s), "Nozzle 26° · Bed 25°");
+        s.system.prefs.language = crate::data::i18n::Language::Russian;
+        assert_eq!(temperatures(&s), "Сопло 26° · Стол 25°");
+        s.system.prefs.language = crate::data::i18n::Language::English;
         s.printer.merge(&json!({"extruder": {"temperature": 26.4}}));
         s.now += 20.0;
         assert_eq!(key(&s, &look), a, "a tenth of a degree and 20 seconds show nothing new");

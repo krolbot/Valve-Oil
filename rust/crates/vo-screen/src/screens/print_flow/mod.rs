@@ -301,16 +301,29 @@ pub fn overlay(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
 pub fn bar(s: &State, view: &PrintView, job: &Job) -> Option<Bar> {
     let name = format::display_name(&job.filename);
     let progress = Some(job.progress());
-    let back = |title: &str| Some((format!("{title} · {name}"), Action::Print(PrintAction::Back)));
+    let back = |title: &'static str| {
+        Some((format!("{} · {name}", crate::data::i18n::text(s.language(), title)), Action::Print(PrintAction::Back)))
+    };
     match screen(s, view, job)? {
         Screen::Tune => Some(Bar { back: back("Tune"), progress, ..Bar::default() }),
         Screen::Objects => Some(Bar { back: back("Objects"), progress, ..Bar::default() }),
         Screen::Runout(r) => {
-            let slot = if r.external() { "external spool".to_string() } else { crate::data::qbox::slot_label(r.slot) };
-            Some(Bar { status: format!("Paused · {slot} ran out"), warn: true, progress, ..Bar::default() })
+            let slot = if r.external() {
+                crate::data::i18n::text(s.language(), "external spool").to_string()
+            } else {
+                crate::data::qbox::slot_label(r.slot)
+            };
+            let status = match s.language() {
+                crate::data::i18n::Language::English => format!("Paused · {slot} ran out"),
+                crate::data::i18n::Language::Russian => format!("Пауза · закончился филамент: {slot}"),
+            };
+            Some(Bar { status, warn: true, progress, ..Bar::default() })
         }
         Screen::SpoolChoice => Some(Bar {
-            status: "Paused · external spool at the toolhead".into(),
+            status: match s.language() {
+                crate::data::i18n::Language::English => "Paused · external spool at the toolhead".into(),
+                crate::data::i18n::Language::Russian => "Пауза · внешняя катушка у печатающей головки".into(),
+            },
             warn: true,
             progress,
             ..Bar::default()
@@ -321,12 +334,22 @@ pub fn bar(s: &State, view: &PrintView, job: &Job) -> Option<Bar> {
                 .as_ref()
                 .filter(|j| j.filename == job.filename)
                 .and_then(|j| j.end_time)
-                .map(|t| format!(" at {}", format::clock(t, s.twelve_hour)))
+                .map(|t| match s.language() {
+                    crate::data::i18n::Language::English => {
+                        format!(" at {}", format::clock(t, s.twelve_hour, s.language()))
+                    }
+                    crate::data::i18n::Language::Russian => {
+                        format!(" в {}", format::clock(t, s.twelve_hour, s.language()))
+                    }
+                })
                 .unwrap_or_default();
-            let (status, progress) = match job.state {
-                JobState::Complete => (format!("Finished{at}"), Some(1.0)),
-                JobState::Cancelled => (format!("Cancelled{at}"), progress),
-                _ => ("Stopped with an error".to_string(), progress),
+            let (status, progress) = match (s.language(), job.state) {
+                (crate::data::i18n::Language::English, JobState::Complete) => (format!("Finished{at}"), Some(1.0)),
+                (crate::data::i18n::Language::English, JobState::Cancelled) => (format!("Cancelled{at}"), progress),
+                (crate::data::i18n::Language::English, _) => ("Stopped with an error".to_string(), progress),
+                (crate::data::i18n::Language::Russian, JobState::Complete) => (format!("Завершено{at}"), Some(1.0)),
+                (crate::data::i18n::Language::Russian, JobState::Cancelled) => (format!("Отменено{at}"), progress),
+                (crate::data::i18n::Language::Russian, _) => ("Остановлено из-за ошибки".to_string(), progress),
             };
             Some(Bar { status, progress, ..Bar::default() })
         }

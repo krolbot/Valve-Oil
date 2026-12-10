@@ -62,7 +62,7 @@ fn heaters(ui: &mut Ui<Action>, r: Rect, s: &State) {
         (ButtonKind::Primary, "Preheat", Icon::Flame, Action::Preheat(preheat::Act::Open))
     };
     let ready = s.printer.klippy == Klippy::Ready;
-    widgets::button(ui, tile, kind, Label::new("", 15.0), action, ready);
+    widgets::button(ui, tile, kind, Label::new(ui.tr(""), 15.0), action, ready);
     // The icon over the label, as the mockup's tile stacks them.
     let ink = match (kind, ready) {
         (_, false) => ui.theme.ink_3,
@@ -73,6 +73,7 @@ fn heaters(ui: &mut Ui<Action>, r: Rect, s: &State) {
     let block = 26.0 + 6.0 + lh(15.0);
     let top = tile.center_y() - block / 2.0;
     ui.push(Step::Icon { icon, x: tile.center_x() - 13.0, y: top, size: 26.0, color: ink });
+    let label = ui.tr(label);
     let w = ui.measure(label, &style);
     widgets::text(ui, tile.center_x() - w / 2.0, top + 32.0, lh(15.0), label, style, ink);
     let n = list.len() as f32;
@@ -94,9 +95,17 @@ fn idle_tile(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     // The name row, 18 tall: swatch, name, and the target or Off at the right.
     // The name row is as tall as the 14 px name's line, 21; the swatch is centred in it.
     widgets::swatch(ui, inner.x, inner.y + 1.5, color);
-    widgets::text(ui, inner.x + 12.0, inner.y, lh(14.0), &h.name, TextStyle::new(14.0, SEMIBOLD), ink_2);
+    widgets::text(
+        ui,
+        inner.x + 12.0,
+        inner.y,
+        lh(14.0),
+        &crate::data::printer::heater_label(&h.object, s.language()),
+        TextStyle::new(14.0, SEMIBOLD),
+        ink_2,
+    );
     let (right, right_color) =
-        if target > 0.0 { (format!("→ {target:.0}°"), accent_ink) } else { ("Off".to_string(), ink_3) };
+        if target > 0.0 { (format!("→ {target:.0}°"), accent_ink) } else { (ui.tr("Off").to_string(), ink_3) };
     widgets::text_right(
         ui,
         inner.right(),
@@ -111,11 +120,14 @@ fn idle_tile(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     let reading = temp.map_or("—".to_string(), |v| format!("{v:.0}°"));
     let log = s.printer.logs.get(&h.object);
     let doing = match log.and_then(|l| trend(&l.temps, target)) {
-        Some(Trend::Holding) => "Holding".to_string(),
-        Some(Trend::Eta(secs)) => format!("Heating · {}", format::duration(secs)),
-        Some(Trend::Rate(r)) if r < 0.0 => format!("Cooling {}", rate_text(r)),
-        Some(Trend::Rate(r)) => format!("Warming {}", rate_text(r)),
-        Some(Trend::Steady) => "Steady".to_string(),
+        Some(Trend::Holding) => ui.tr("Holding").to_string(),
+        Some(Trend::Eta(secs)) => match s.language() {
+            crate::data::i18n::Language::English => format!("Heating · {}", format::duration(secs, s.language())),
+            crate::data::i18n::Language::Russian => format!("Нагрев · {}", format::duration(secs, s.language())),
+        },
+        Some(Trend::Rate(r)) if r < 0.0 => format!("{} {}", ui.tr("Cooling"), rate_text(r)),
+        Some(Trend::Rate(r)) => format!("{} {}", ui.tr("Warming"), rate_text(r)),
+        Some(Trend::Steady) => ui.tr("Steady").to_string(),
         None => String::new(),
     };
     let num = TextStyle::new(30.0, BOLD);
@@ -126,7 +138,7 @@ fn idle_tile(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
         doing
     } else {
         match log.and_then(|l| trend(&l.temps, target)) {
-            Some(Trend::Eta(secs)) => format::duration(secs),
+            Some(Trend::Eta(secs)) => format::duration(secs, s.language()),
             Some(Trend::Rate(r)) => rate_text(r),
             _ => doing,
         }
@@ -152,8 +164,8 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
         ui.push(Step::Image { image: img.clone(), x, y, clip: pic, radii: [12.0; 4], opacity: 1.0 });
     }
     // The label row is as tall as the pill.
-    let (_, pill_h) = widgets::pill_size(ui, "Completed");
-    widgets::section_label(ui, info.x, info.y + (pill_h - lh(11.0)) / 2.0, "Last print");
+    let (_, pill_h) = widgets::pill_size(ui, ui.tr("Completed"));
+    widgets::section_label(ui, info.x, info.y + (pill_h - lh(11.0)) / 2.0, ui.tr("Last print"));
     let buttons = Rect::new(info.x, info.bottom() - 52.0, info.w, 52.0);
     let Some(job) = job else {
         widgets::text(
@@ -161,7 +173,7 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
             info.x,
             info.y + pill_h + 4.0,
             lh(16.0),
-            "No prints yet",
+            ui.tr("No prints yet"),
             TextStyle::new(16.0, SEMIBOLD),
             ink_2,
         );
@@ -169,7 +181,7 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
             ui,
             buttons,
             ButtonKind::Plain,
-            Label::new("Files", 16.0).icon(Icon::Folder, 18.0),
+            Label::new(ui.tr("Files"), 16.0).icon(Icon::Folder, 18.0),
             Action::Tab(Tab::Files),
             true,
         );
@@ -182,6 +194,7 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
         "in_progress" => ("Printing", Tone::Accent),
         _ => ("Ended", Tone::Muted),
     };
+    let status = ui.tr(status);
     let (pw, _) = widgets::pill_size(ui, status);
     widgets::pill(ui, info.right() - pw, info.y, status, tone);
     let mut y = info.y + pill_h + 4.0;
@@ -197,8 +210,8 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
         info.w,
     );
     y += title_h;
-    let mut facts = vec![format::duration(job.print_duration)];
-    let weight = job.meta.filament_weight_total.map(|g| format!("{g:.0} g"));
+    let mut facts = vec![format::duration(job.print_duration, s.language())];
+    let weight = job.meta.filament_weight_total.map(|g| format::weight(g, s.language()));
     let kind = job.meta.filament_type.clone();
     match (weight, kind) {
         (Some(w), Some(k)) => facts.push(format!("{w} {k}")),
@@ -207,13 +220,25 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
         (None, None) => {}
     }
     if let Some(lh) = job.meta.layer_height {
-        facts.push(format!("{lh:.2} mm"));
+        facts.push(match s.language() {
+            crate::data::i18n::Language::English => format!("{lh:.2} mm"),
+            crate::data::i18n::Language::Russian => format!("{lh:.2} мм"),
+        });
     }
     let lh14 = lh(14.0);
     widgets::text_fit(ui, info.x, y, lh14, &facts.join(" · "), TextStyle::new(14.0, 400), ink_2, info.w);
     y += lh14;
     if let Some(end) = job.end_time {
-        widgets::text_fit(ui, info.x, y, lh14, &format::ago(end, s.now), TextStyle::new(14.0, 400), ink_3, info.w);
+        widgets::text_fit(
+            ui,
+            info.x,
+            y,
+            lh14,
+            &format::ago(end, s.now, s.language()),
+            TextStyle::new(14.0, 400),
+            ink_3,
+            info.w,
+        );
     }
     let ready = s.printer.klippy == Klippy::Ready && !s.printer.job_active();
     let first = (buttons.w - 8.0) * 1.4 / 2.4;
@@ -222,7 +247,7 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
         ui,
         again,
         ButtonKind::Primary,
-        Label::new("Print again", 16.0).icon(Icon::RotateCcw, 18.0),
+        Label::new(ui.tr("Print again"), 16.0).icon(Icon::RotateCcw, 18.0),
         Action::PrintAgain(job.filename.clone()),
         ready,
     );
@@ -230,7 +255,7 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
         ui,
         files,
         ButtonKind::Plain,
-        Label::new("Files", 16.0).icon(Icon::Folder, 18.0),
+        Label::new(ui.tr("Files"), 16.0).icon(Icon::Folder, 18.0),
         Action::Tab(Tab::Files),
         true,
     );
@@ -243,7 +268,7 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState) {
     let (ink, ink_2, ink_3) = (t.ink, t.ink_2, t.ink_3);
     widgets::card(ui, r);
     let inner = r.inset(16.0);
-    widgets::section_label(ui, inner.x, inner.y, "Loaded");
+    widgets::section_label(ui, inner.x, inner.y, ui.tr("Loaded"));
     let row_y = inner.y + lh(11.0) + 6.0;
     let slot = b.loaded.and_then(|i| b.slot(i));
     let (color, present) = slot.map_or((None, false), |sl| (sl.color, sl.present));
@@ -251,15 +276,15 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState) {
     let text_x = inner.x + 54.0 + 12.0;
     let text_w = inner.right() - text_x;
     let name = match slot {
-        Some(sl) => sl.name.clone().or_else(|| sl.kind.clone()).unwrap_or_else(|| "Unknown filament".into()),
-        None => "Nothing loaded".into(),
+        Some(sl) => sl.name.clone().or_else(|| sl.kind.clone()).unwrap_or_else(|| ui.tr("Unknown filament").into()),
+        None => ui.tr("Nothing loaded").into(),
     };
     let name_style = TextStyle::new(16.0, BOLD);
     let lines = widgets::wrap(ui, &name, &name_style, text_w, 2);
     let sub = slot.map(|sl| {
         let mut parts = Vec::new();
         if sl.index == EXTERNAL_SLOT {
-            parts.push("External spool".to_string());
+            parts.push(ui.tr("External spool").to_string());
         } else {
             parts.push(format!("Box {}", sl.index / 4 + 1));
             parts.push(sl.label.clone());
@@ -288,7 +313,10 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState) {
                 inner.x,
                 y,
                 lh,
-                &format!("{} left", format::weight(left)),
+                &match s.language() {
+                    crate::data::i18n::Language::English => format!("{} left", format::weight(left, s.language())),
+                    crate::data::i18n::Language::Russian => format!("Осталось {}", format::weight(left, s.language())),
+                },
                 TextStyle::new(13.0, BOLD),
                 ink,
             );
@@ -298,7 +326,10 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState) {
                     inner.right(),
                     y,
                     lh,
-                    &format!("of {}", format::weight(total)),
+                    &match s.language() {
+                        crate::data::i18n::Language::English => format!("of {}", format::weight(total, s.language())),
+                        crate::data::i18n::Language::Russian => format!("из {}", format::weight(total, s.language())),
+                    },
                     TextStyle::new(13.0, 400),
                     ink_3,
                 );
@@ -329,16 +360,28 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState) {
     }
     if buttons.is_empty() {
         if b.box_count > 0 {
-            let label = Label::new("Box", 15.0).icon(Icon::Box, 17.0);
+            let label = Label::new(ui.tr("Box"), 15.0).icon(Icon::Box, 17.0);
             widgets::button(ui, row, ButtonKind::Plain, label, Action::Box(BoxAction::Open(None)), true);
         }
         return;
     }
     let n = buttons.len() as f32;
-    let w = (row.w - 8.0 * (n - 1.0)) / n;
-    for (k, (label, icon, action, on)) in buttons.into_iter().enumerate() {
-        let r = Rect::new(row.x + k as f32 * (w + 8.0), row.y, w, row.h);
-        widgets::button(ui, r, ButtonKind::Plain, Label::new(label, 15.0).icon(icon, 17.0), Action::Slot(action), on);
+    let compact = s.language() == crate::data::i18n::Language::Russian && buttons.len() > 1;
+    let available = row.w - 8.0 * (n - 1.0);
+    let style = TextStyle::new(15.0, widgets::CONTROL);
+    let widths: Vec<f32> = buttons
+        .iter()
+        .map(|(label, _, _, _)| if compact { 0.0 } else { 17.0 + 7.0 } + ui.measure(ui.tr(label), &style))
+        .collect();
+    let total: f32 = widths.iter().sum();
+    let mut x = row.x;
+    for ((label, icon, action, on), needed) in buttons.into_iter().zip(widths) {
+        let w = available * needed / total;
+        let r = Rect::new(x, row.y, w, row.h);
+        let label =
+            if compact { Label::new(ui.tr(label), 15.0) } else { Label::new(ui.tr(label), 15.0).icon(icon, 17.0) };
+        widgets::button(ui, r, ButtonKind::Plain, label, Action::Slot(action), on);
+        x = r.right() + 8.0;
     }
 }
 
@@ -370,7 +413,10 @@ fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[cra
             |c: &crate::data::qbox::Climate| crate::data::box_model::heat_left(Some(c), s.now).filter(|l| *l > 0.0);
         let (what, left, second) = if heating.len() == 1 {
             let target = first.target.unwrap_or(0.0);
-            let what = format!("Heating {target:.0}°");
+            let what = match s.language() {
+                crate::data::i18n::Language::English => format!("Heating {target:.0}°"),
+                crate::data::i18n::Language::Russian => format!("Нагрев до {target:.0}°"),
+            };
             let climate = [first.humidity.map(|v| format!("{v:.0}%")), first.temperature.map(|v| format!("{v:.0} °C"))]
                 .into_iter()
                 .flatten();
@@ -383,9 +429,13 @@ fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[cra
                 .filter_map(|c| left_of(c))
                 .fold(None, |m: Option<f64>, l| Some(m.map_or(l, |m| m.min(l))));
             let names = heating.iter().map(|c| format!("Box {}", c.number)).collect::<Vec<_>>().join(", ");
-            (format!("{} Boxes heating", heating.len()), soonest, names)
+            let what = match s.language() {
+                crate::data::i18n::Language::English => format!("{} Boxes heating", heating.len()),
+                crate::data::i18n::Language::Russian => format!("Box с нагревом: {}", heating.len()),
+            };
+            (what, soonest, names)
         };
-        let left = left.map_or(String::new(), |l| format!(" · {}", format::duration(l)));
+        let left = left.map_or(String::new(), |l| format!(" · {}", format::duration(l, s.language())));
         let runs = [
             (what.as_str(), TextStyle::new(14.0, SEMIBOLD), accent_ink, 0.0),
             (left.as_str(), TextStyle::new(14.0, SEMIBOLD), ink, 0.0),
@@ -417,11 +467,11 @@ fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[cra
         return;
     }
     ui.hit(Rect::new(r.x, r.y, right + 16.0 - r.x, r.h), Action::ControlTab(Sub::Fans));
-    let mut x = inner.x + widgets::section_label(ui, inner.x, mid - lh(11.0) / 2.0, "Fans") + 16.0;
+    let mut x = inner.x + widgets::section_label(ui, inner.x, mid - lh(11.0) / 2.0, ui.tr("Fans")) + 16.0;
     for fan in fans {
         let pct = crate::data::control::fan_percent(&s.printer, &fan.object);
-        let name = fan_label(&fan.object);
-        let value = if pct > 0.0 { format!("{pct:.0}%") } else { "Off".to_string() };
+        let name = ui.tr(fan_label(&fan.object));
+        let value = if pct > 0.0 { format!("{pct:.0}%") } else { ui.tr("Off").to_string() };
         let (name_style, value_style) = (TextStyle::new(14.0, 400), TextStyle::new(15.0, BOLD));
         let w = 17.0 + 8.0 + ui.measure(name, &name_style) + 8.0 + ui.measure(&value, &value_style);
         if x + w > right {

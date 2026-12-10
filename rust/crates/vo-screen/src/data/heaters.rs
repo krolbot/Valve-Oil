@@ -59,28 +59,41 @@ pub fn target_steps(target: f64, range: TargetRange, step: f64, start: f64) -> (
 }
 
 /// `targetError`: why a target can't be set, or None when it can.
-pub fn target_error(value: f64, range: TargetRange) -> Option<String> {
+pub fn target_error(value: f64, range: TargetRange, language: super::i18n::Language) -> Option<String> {
     if !value.is_finite() {
-        return Some("Enter a number.".into());
+        return Some(language.select("Enter a number.", "Введите число.").into());
     }
     if value == 0.0 {
         return None;
     }
     if range.locked || range.max <= 0.0 {
-        return Some("This heater can’t be turned on with the filament loaded.".into());
+        return Some(
+            language
+                .select(
+                    "This heater can’t be turned on with the filament loaded.",
+                    "Этот нагреватель нельзя включить с загруженным филаментом.",
+                )
+                .into(),
+        );
     }
     if value < range.min {
-        return Some(format!("Enter 0 or at least {} °C.", gcode::number(range.min)));
+        return Some(match language {
+            super::i18n::Language::English => format!("Enter 0 or at least {} °C.", gcode::number(range.min)),
+            super::i18n::Language::Russian => format!("Введите 0 или не менее {} °C.", gcode::number(range.min)),
+        });
     }
     if value > range.max {
-        return Some(format!("Enter 0 or at most {} °C.", gcode::number(range.max)));
+        return Some(match language {
+            super::i18n::Language::English => format!("Enter 0 or at most {} °C.", gcode::number(range.max)),
+            super::i18n::Language::Russian => format!("Введите 0 или не более {} °C.", gcode::number(range.max)),
+        });
     }
     None
 }
 
 /// Whether `value` can be set as the target: `targetError` finds nothing.
 pub fn target_ok(value: f64, range: TargetRange) -> bool {
-    target_error(value, range).is_none()
+    target_error(value, range, super::i18n::Language::English).is_none()
 }
 
 /// The step − and + take until one is chosen (`TargetStepper`'s default).
@@ -151,14 +164,19 @@ mod tests {
     fn target_error_cases() {
         let range = r(40.0, 65.0, false);
         // Always allows 0 to turn the heater off.
-        assert_eq!(target_error(0.0, range), None);
-        assert_eq!(target_error(0.0, TargetRange { locked: true, ..range }), None);
+        assert_eq!(target_error(0.0, range, crate::data::i18n::Language::English), None);
+        assert_eq!(
+            target_error(0.0, TargetRange { locked: true, ..range }, crate::data::i18n::Language::English),
+            None
+        );
         // Refuses targets outside the range.
-        assert!(target_error(30.0, range).is_some());
-        assert!(target_error(70.0, range).is_some());
-        assert_eq!(target_error(50.0, range), None);
+        assert!(target_error(30.0, range, crate::data::i18n::Language::English).is_some());
+        assert!(target_error(70.0, range, crate::data::i18n::Language::English).is_some());
+        assert_eq!(target_error(50.0, range, crate::data::i18n::Language::English), None);
         // Refuses any target while locked.
-        assert!(target_error(50.0, TargetRange { locked: true, ..range }).is_some());
+        assert!(
+            target_error(50.0, TargetRange { locked: true, ..range }, crate::data::i18n::Language::English).is_some()
+        );
         assert!(target_ok(50.0, range) && !target_ok(30.0, range));
     }
 

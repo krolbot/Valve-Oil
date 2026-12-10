@@ -2,6 +2,7 @@
 //! VO UI's `components/settings/wifi.ts` reads it: a body it doesn't understand is no answer, and a network without a
 //! name is left out.
 
+use super::i18n::Language;
 use super::vo_status::{blockers, Blocker};
 use serde_json::Value;
 
@@ -141,54 +142,99 @@ pub fn joinable(n: &Network) -> bool {
 }
 
 /// Why a WPA password can't be one (VO UI's `wifiPasswordProblem`), in VO UI's words.
-pub fn password_problem(password: &str) -> Option<&'static str> {
+pub fn password_problem(password: &str, language: Language) -> Option<&'static str> {
     if password.len() == 64 && password.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let n = password.chars().count();
     if !(8..=63).contains(&n) {
-        return Some("A Wi-Fi password has 8 to 63 characters.");
+        return Some(match language {
+            Language::English => "A Wi-Fi password has 8 to 63 characters.",
+            Language::Russian => "Пароль Wi-Fi должен содержать от 8 до 63 символов.",
+        });
     }
     if !password.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
-        return Some("A Wi-Fi password has only letters without accents, digits, spaces, and symbols.");
+        return Some(match language {
+            Language::English => "A Wi-Fi password has only letters without accents, digits, spaces, and symbols.",
+            Language::Russian => "Пароль Wi-Fi может содержать только латинские буквы, цифры, пробелы и символы.",
+        });
     }
     None
 }
 
 /// Why scanning and joining aren't available, in VO UI's words.
-pub fn blocked_text(blocked_by: &[Blocker]) -> String {
+pub fn blocked_text(blocked_by: &[Blocker], language: Language) -> String {
     blocked_by
         .iter()
-        .map(|b| match b.code.as_str() {
-            "scan_running" => "A scan is running.".to_string(),
-            "join_running" => "A network is being joined.".to_string(),
-            "no_wifi_adapter" => "This printer has no Wi-Fi adapter.".to_string(),
-            "printing" => "A print is running or paused. Wi-Fi isn't scanned or joined until it finishes.".to_string(),
-            "printer_state_unknown" => {
+        .map(|b| match (language, b.code.as_str()) {
+            (Language::English, "scan_running") => "A scan is running.".to_string(),
+            (Language::Russian, "scan_running") => "Идёт поиск сетей.".to_string(),
+            (Language::English, "join_running") => "A network is being joined.".to_string(),
+            (Language::Russian, "join_running") => "Выполняется подключение к сети.".to_string(),
+            (Language::English, "no_wifi_adapter") => "This printer has no Wi-Fi adapter.".to_string(),
+            (Language::Russian, "no_wifi_adapter") => "В принтере нет адаптера Wi-Fi.".to_string(),
+            (Language::English, "printing") => {
+                "A print is running or paused. Wi-Fi isn't scanned or joined until it finishes.".to_string()
+            }
+            (Language::Russian, "printing") => {
+                "Идёт или приостановлена печать. Поиск сетей и подключение к Wi-Fi будут доступны после её завершения."
+                    .to_string()
+            }
+            (Language::English, "printer_state_unknown") => {
                 "Klipper hasn't said whether a print is running. Scanning and joining are available once it does."
                     .to_string()
             }
-            _ => format!("Scanning and joining aren't available now: {}.", b.message),
+            (Language::Russian, "printer_state_unknown") => {
+                "Klipper ещё не сообщил, идёт ли печать. Поиск сетей и подключение станут доступны после получения состояния."
+                    .to_string()
+            }
+            (Language::English, _) => format!("Scanning and joining aren't available now: {}.", b.message),
+            (Language::Russian, _) => format!("Поиск сетей и подключение сейчас недоступны: {}.", b.message),
         })
         .collect::<Vec<_>>()
         .join(" ")
 }
 
 /// A finished join's outcome, in VO UI's words, and whether it worked.
-pub fn join_outcome(j: &Join) -> (String, bool) {
+pub fn join_outcome(j: &Join, language: Language) -> (String, bool) {
     let ssid = j.ssid.as_deref().unwrap_or("");
     if j.state == "joined" {
-        return match &j.address {
-            Some(a) => (format!("Joined {ssid}. The printer's address there is {a}."), true),
-            None => (format!("Joined {ssid}."), true),
+        return match (language, &j.address) {
+            (Language::English, Some(a)) => (format!("Joined {ssid}. The printer's address there is {a}."), true),
+            (Language::Russian, Some(a)) => (format!("Подключено к {ssid}. Адрес принтера в этой сети: {a}."), true),
+            (Language::English, None) => (format!("Joined {ssid}."), true),
+            (Language::Russian, None) => (format!("Подключено к {ssid}."), true),
         };
     }
-    let text = match j.outcome.as_deref() {
-        Some("wrong_password") => format!("{ssid} didn't accept the password. The printer stayed on its network."),
-        Some("not_found") => format!("The printer couldn't find {ssid}. It stayed on its network."),
-        Some("timed_out") => format!("The printer didn't connect to {ssid} in time. It stayed on its network."),
-        Some("no_address") => format!("{ssid} didn't give the printer an address. It stayed on its network."),
-        _ => format!("{ssid} wasn't joined. {}", j.error.as_deref().unwrap_or("")).trim_end().to_string(),
+    let text = match (language, j.outcome.as_deref()) {
+        (Language::English, Some("wrong_password")) => {
+            format!("{ssid} didn't accept the password. The printer stayed on its network.")
+        }
+        (Language::Russian, Some("wrong_password")) => {
+            format!("Сеть {ssid} не приняла пароль. Принтер остался в прежней сети.")
+        }
+        (Language::English, Some("not_found")) => {
+            format!("The printer couldn't find {ssid}. It stayed on its network.")
+        }
+        (Language::Russian, Some("not_found")) => format!("Принтер не нашёл сеть {ssid} и остался в прежней сети."),
+        (Language::English, Some("timed_out")) => {
+            format!("The printer didn't connect to {ssid} in time. It stayed on its network.")
+        }
+        (Language::Russian, Some("timed_out")) => {
+            format!("Принтер не успел подключиться к {ssid} и остался в прежней сети.")
+        }
+        (Language::English, Some("no_address")) => {
+            format!("{ssid} didn't give the printer an address. It stayed on its network.")
+        }
+        (Language::Russian, Some("no_address")) => {
+            format!("Сеть {ssid} не выдала принтеру адрес. Принтер остался в прежней сети.")
+        }
+        (Language::English, _) => {
+            format!("{ssid} wasn't joined. {}", j.error.as_deref().unwrap_or("")).trim_end().to_string()
+        }
+        (Language::Russian, _) => {
+            format!("Не удалось подключиться к {ssid}. {}", j.error.as_deref().unwrap_or("")).trim_end().to_string()
+        }
     };
     (text, false)
 }
@@ -221,10 +267,10 @@ mod tests {
 
     #[test]
     fn passwords() {
-        assert!(password_problem("short").is_some());
-        assert!(password_problem("long enough").is_none());
-        assert!(password_problem(&"a".repeat(64)).is_none());
-        assert!(password_problem(&"z".repeat(64)).is_some());
-        assert!(password_problem("pässword1").is_some());
+        assert!(password_problem("short", Language::English).is_some());
+        assert!(password_problem("long enough", Language::English).is_none());
+        assert!(password_problem(&"a".repeat(64), Language::English).is_none());
+        assert!(password_problem(&"z".repeat(64), Language::English).is_some());
+        assert!(password_problem("pässword1", Language::Russian).is_some());
     }
 }

@@ -18,12 +18,11 @@ pub fn rows(s: &State) -> Vec<(&'static str, Option<String>, Option<String>)> {
     let u = &s.system.updates;
     let st = u.status.as_ref();
     let v = &s.system.versions;
-    let dev = st.and_then(|st| st.dev_build()).map(|d| {
-        if d.is_empty() {
-            "Dev build".to_string()
-        } else {
-            format!("Dev build {d}")
-        }
+    let dev = st.and_then(|st| st.dev_build()).map(|d| match (s.language(), d.is_empty()) {
+        (crate::data::i18n::Language::English, true) => "Dev build".to_string(),
+        (crate::data::i18n::Language::English, false) => format!("Dev build {d}"),
+        (crate::data::i18n::Language::Russian, true) => "Версия для разработки".to_string(),
+        (crate::data::i18n::Language::Russian, false) => format!("Версия для разработки {d}"),
     });
     vec![
         ("Valve Oil", st.and_then(|st| st.release.clone()), dev),
@@ -58,11 +57,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
         }
         let inner = row.inset_xy(16.0, 0.0);
         let style = TextStyle::new(15.0, 400);
-        widgets::text(ui, inner.x, inner.center_y() - lh(15.0) / 2.0, lh(15.0), name, style, ink_2);
+        widgets::text(ui, inner.x, inner.center_y() - lh(15.0) / 2.0, lh(15.0), ui.tr(name), style, ink_2);
         let (text, color, weight) = match value {
             Some(v) => (v.clone(), ink, SEMIBOLD),
             None if waiting && i < 2 => ("…".to_string(), ink_3, 400),
-            None => ("Unknown".to_string(), ink_3, 400),
+            None => (ui.tr("Unknown").to_string(), ink_3, 400),
         };
         let h = lh(15.0) + note.as_ref().map_or(0.0, |_| lh(12.0));
         let top = inner.center_y() - h / 2.0;

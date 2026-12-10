@@ -34,7 +34,28 @@ If your firmware is in the table but QIDI's modules in `~/klipper/klippy` aren't
 
 ## Modules you added to Klipper
 
-Modules that you or another project's installer put in QIDI's `~/klipper/klippy/extras`, such as TMC autotune or LED effects, load in Valve Oil's Klipper too, whether linked or copied there. Valve Oil's Klipper uses its own module when it has one of the same name. Updates keep them working, so there's nothing to link again after an update. A module written for an older Klipper may not work with v0.14. Its error shows in Fluidd when Klipper starts.
+Add Klipper modules, such as TMC autotune, LED effects, or an NFC spool reader, to QIDI's Klipper in `~/klipper/klippy/extras`. Valve Oil's Klipper loads them from there too. They work with either Klipper, after switching between them, and after Valve Oil updates and QIDI firmware updates, with nothing to link again.
+
+- **Put the module in `~/klipper/klippy/extras`,** as a `.py` file or a folder with an `__init__.py`, linked or copied there. Most projects' installers already put it there.
+- **Never put anything in `~/vo-klipper`.** Every Valve Oil update replaces that folder, so a module added there is gone after the next update, and Klipper stops with an error such as `Section 'led_effect' is not a valid config section`. Move the module to `~/klipper/klippy/extras` and restart Klipper.
+- **Put its settings in the config folder,** in `printer.cfg` or in a file of their own with an `[include]` line in `printer.cfg`. A [QIDI firmware update](install.md#qidi-firmware-updates) puts back your files and the sections you added.
+- **Install the Python packages it needs in `~/klippy-env`,** which both Klippers run from.
+- **Restart Klipper** after adding or changing a module.
+
+Some modules only work with QIDI's Klipper:
+
+- **A compiled module,** a `.so` file, keeps Valve Oil's Klipper from starting. QIDI's Klipper runs instead, and the printer warning says `QIDI's Klipper modules changed since Valve Oil's Klipper was installed.` Remove the file and restart Klipper to go back to Valve Oil's.
+- **A module with the name of one of Valve Oil's Klipper's own modules** isn't loaded. Valve Oil's Klipper uses its own module of that name.
+- **A project that changes Klipper's own files,** rather than adding a module, changes only QIDI's Klipper.
+- **A module written for an older Klipper** may not work with v0.14. Its error shows in Fluidd when Klipper starts.
+
+To use one of these, [switch to QIDI's Klipper](#turning-it-on-and-off).
+
+QIDI firmware updates and uninstalling Valve Oil leave the modules you added in `~/klipper/klippy/extras`.
+
+### Writing an installer for a Klipper module
+
+An installer for a module doesn't need anything specific to Valve Oil. It should install the module into `~/klipper/klippy/extras` and restart Klipper, as on any other Klipper printer, whichever Klipper is chosen. It shouldn't write into `~/vo-klipper`, and it shouldn't read Valve Oil's files to find out which Klipper runs.
 
 ## Turning it on and off
 
