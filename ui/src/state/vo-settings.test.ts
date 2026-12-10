@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HOTEND_FAN_PINS, LOAD_ALERT_TUNES, VO_SETTINGS, voSettingCommand, voSettingValue, type VoSettingContext } from './vo-settings'
+import { HOTEND_FAN_PINS, LOAD_ALERT_TUNES, VO_SETTINGS, voSettingCommand, voSettingInUse, voSettingValue, type VoSettingContext } from './vo-settings'
 
 const setting = (name: string) => {
   const s = VO_SETTINGS.find((x) => x.name === name)
@@ -51,6 +51,21 @@ describe('Valve Oil settings', () => {
     // The module keeps QIDI's 60% for a value below it, which reads as 60 here too.
     expect(voSettingValue(speed, { vo_board_fan_speed: 40 })).toBe(60)
     expect(speed.kind === 'number' && [speed.min, speed.max]).toEqual([60, 100])
+  })
+
+  it("shows the hotend fan pin printer.cfg sets while none is saved, and offers to keep it", () => {
+    const pin = setting('vo_hotend_fan_pin')
+    const pb10 = { vo_max4_fans: { hotend_fan_pin: 'THR:PB10' } }
+    expect(voSettingValue(pin, {}, pb10)).toBe('thr:pb10')
+    expect(voSettingInUse(pin, {}, pb10)).toBe('thr:pb10')
+    // Saved wins; the module reports the saved pin once Klipper restarts.
+    expect(voSettingValue(pin, { vo_hotend_fan_pin: 'thr:pa15' }, pb10)).toBe('thr:pa15')
+    expect(voSettingInUse(pin, { vo_hotend_fan_pin: 'thr:pa15' }, pb10)).toBeUndefined()
+    // QIDI's pin needs no keeping, and a pin it can't set reads as QIDI's.
+    expect(voSettingInUse(pin, {}, { vo_max4_fans: { hotend_fan_pin: 'THR:PA15' } })).toBeUndefined()
+    expect(voSettingValue(pin, {}, { vo_max4_fans: { hotend_fan_pin: 'THR:PA0' } })).toBe('thr:pa15')
+    expect(voSettingInUse(pin, {}, { vo_max4_fans: { hotend_fan_pin: 'THR:PA0' } })).toBeUndefined()
+    expect(voSettingInUse(pin, {}, {})).toBeUndefined()
   })
 
   it("offers vo_max4_fans' pins", async () => {

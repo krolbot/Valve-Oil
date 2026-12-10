@@ -207,7 +207,7 @@ Homing and probing moves are never corrected, and nothing changes below about 2 
 
 On the Max 4, the **Fans** card in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings) has two settings that QIDI firmware updates and Valve Oil updates keep.
 
-**Hotend fan pin.** Some Max 4s have the hotend fan wired to the toolhead board's `PB10` instead of `PA15`, the pin in QIDI's `printer.cfg`. With the fan on the other pin it never spins, and once the nozzle passes 50 °C Klipper shuts down with `Code:QDE_002_002` for the hotend fan's speed check. Each QIDI firmware update puts `printer.cfg` back to `PA15`. Choose **THR:PB10** if your fan is wired there, then restart Klipper. The fan's speed is still checked as before. With the setting left alone, the pin in `printer.cfg` is used, including one you edited by hand.
+**Hotend fan pin.** Some Max 4s have the hotend fan wired to the toolhead board's `PB10` instead of `PA15`, the pin in QIDI's `printer.cfg`. With the fan on the other pin it never spins, and once the nozzle passes 50 °C Klipper shuts down with `Code:QDE_002_002` for the hotend fan's speed check. Each QIDI firmware update puts `printer.cfg` back to `PA15`. Choose **THR:PB10** if your fan is wired there, then restart Klipper. The fan's speed is still checked as before. With the setting left alone, the pin in `printer.cfg` is used, including one you edited by hand. The card shows that pin, and for `PB10` offers **Keep THR:PB10**, which saves it so the next QIDI update doesn't undo it.
 
 **Mainboard fan speed.** The mainboard fan runs while the Z motors are on or the nozzle is heating, and for 30 seconds after, at 60% in QIDI's configuration. Set it from 60 to 100%. A change applies within a second, with no restart.
 

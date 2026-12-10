@@ -702,6 +702,8 @@
     "more": "What this does",
     "reset": "Reset to {{value}}",
     "restart": "Takes effect when Klipper next restarts.",
+    "in_config": "Set in printer.cfg, which a QIDI update puts back to stock.",
+    "keep": "Keep {{value}}",
     "on": "on",
     "off": "off",
     "mesh_fresh": "Measure a fresh mesh",

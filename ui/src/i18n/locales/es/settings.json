@@ -703,6 +703,8 @@
     "more_named": "Qué hace {{name}}",
     "reset": "Restablecer a {{value}}",
     "restart": "Se aplica la próxima vez que Klipper se reinicie.",
+    "in_config": "Lo fija printer.cfg, y una actualización de QIDI lo devuelve al valor de fábrica.",
+    "keep": "Mantener {{value}}",
     "on": "encendido",
     "off": "apagado",
     "unit_s": "s",

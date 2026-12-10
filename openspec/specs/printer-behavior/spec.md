@@ -2449,6 +2449,10 @@ On the Max 4, Valve Oil's configuration SHALL let the saved variable `vo_hotend_
 - **WHEN** `vo_hotend_fan_pin` is any other value
 - **THEN** the hotend fan uses `printer.cfg`'s pin and `klippy.log` says the value was ignored
 
+#### Scenario: Hand-edited pin in Valve Oil UI
+- **WHEN** `vo_hotend_fan_pin` is unset and `printer.cfg` has `THR:PB10`
+- **THEN** Valve Oil UI shows **THR:PB10** with **Keep THR:PB10**, which saves `thr:pb10`
+
 #### Scenario: Survives updates
 - **WHEN** Valve Oil updates, or a QIDI firmware update resets `printer.cfg` and `saved_variables.cfg`
 - **THEN** the saved choice is still in effect after the next Klipper start
