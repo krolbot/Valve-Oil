@@ -2,8 +2,7 @@
 // web server serves uncached; check it every 5 minutes while the tab is shown, and whenever it is shown again.
 const INTERVAL = 5 * 60 * 1000
 
-async function check() {
-  if (document.hidden) return
+export async function check() {
   try {
     const r = await fetch('./version.json', { cache: 'no-store' })
     if (!r.ok) return
@@ -19,6 +18,6 @@ async function check() {
 
 export function startUpdateCheck() {
   if (import.meta.env.DEV) return
-  setInterval(check, INTERVAL)
+  setInterval(() => document.hidden || check(), INTERVAL)
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && check())
 }
