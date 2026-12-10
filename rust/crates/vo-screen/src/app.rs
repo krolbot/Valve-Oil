@@ -1017,6 +1017,11 @@ impl App {
                 self.screen_prefs(Some(&v["value"]));
                 return;
             }
+            // A frame only for a file on the screen, or a new order (`files::meta_answered`).
+            Req::Files(r @ files::FilesReq::Meta(..)) => {
+                self.files_reply(r, v);
+                return;
+            }
             _ => {}
         }
         self.dirty = true;
