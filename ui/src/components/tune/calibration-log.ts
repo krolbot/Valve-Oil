@@ -25,8 +25,12 @@ function keep(text: string) {
 export const calibrationLog = createStore<{ text: string; time: number }[]>([])
 
 let lastId = 0
+// Every store update calls this; only a new console list (new lines) is worth reading.
+let lastConsole: unknown = null
 printer.subscribe(() => {
   const c = printer.get().console
+  if (c === lastConsole) return
+  lastConsole = c
   const last = c[c.length - 1]
   if (!last || last.id <= lastId) return
   const fresh = c.filter((l) => l.id > lastId && l.kind === 'response')

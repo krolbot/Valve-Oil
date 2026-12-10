@@ -4,7 +4,7 @@ import { RotateCcw } from 'lucide-react'
 import { Segmented } from '../ui'
 import { useWidth } from './common'
 import { AFTER, BEFORE, Caption, DASH, fmtPct, fmtSpeed, fmtUm } from './PhaseCharts'
-import { prefersReducedMotion, useTween } from './phase-anim'
+import { afterDelay, prefersReducedMotion, useTween } from './phase-anim'
 import { countUp, niceDown, ringPoints, toolheadTrace, type Headline, type Ring } from './phase-math'
 import { t } from '../../i18n'
 
@@ -33,14 +33,22 @@ function useMorph(target: number, ms: number, delay: number, run: number): numbe
     let frame = 0
     const step = (now: number) => {
       if (!start) start = now
-      const u = Math.min(1, Math.max(0, (now - start - wait) / ms))
+      const u = Math.min(1, Math.max(0, (now - start) / ms))
       const e = u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2
       cur.current = from + (target - from) * e
       setV(cur.current)
       if (u < 1) frame = requestAnimationFrame(step)
     }
-    frame = requestAnimationFrame(step)
-    return () => cancelAnimationFrame(frame)
+    // A restart shows the start at once; nothing moves during the delay, so no frame is asked for until it ends.
+    if (restart) {
+      cur.current = from
+      setV(from)
+    }
+    const cancel = afterDelay(wait, () => (frame = requestAnimationFrame(step)))
+    return () => {
+      cancel()
+      cancelAnimationFrame(frame)
+    }
   }, [target, ms, delay, run])
   return v
 }

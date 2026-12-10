@@ -2,31 +2,47 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Flame, Square } from 'lucide-react'
 import { Card, Segmented, Spinner, confirm } from '../ui'
 import { attempt } from '../toast'
-import { client, useFilesRev, useObject, usePrinter } from '../../state/printer'
-import { BED_SOAK_FOLDER, BED_SOAK_PATH, BED_SOAK_ROOT, parseBedSoakFilename, parseBedSoakRun, type BedSoakRun, type BedSoakTemp, type VoBedSoakState } from '../../qidi/vo-bed-soak'
+import { client, printer, useObject } from '../../state/printer'
+import { BED_SOAK_FOLDER, BED_SOAK_ROOT, parseBedSoakFilename, parseBedSoakRun, type BedSoakRun, type BedSoakTemp, type VoBedSoakState } from '../../qidi/vo-bed-soak'
 import { BedSoakSetup } from './BedSoakSetup'
-import { BedSoakRunView, useChamberTemp } from './BedSoakRun'
+import { BedSoakRunView, chamberTemp } from './BedSoakRun'
 import { BedSoakPastRuns, type BedSoakRunEntry } from './BedSoakPastRuns'
 import { t } from '../../i18n'
 import { HelpTip } from './HelpTip'
+import { folders, useFolder } from './tune-dirs'
 
-type CachedRun = { modified: number; run: BedSoakRun | null }
+export type CachedRun = { modified: number; run: BedSoakRun | null }
+export type ListedRun = { filename: string; modified: number }
 
-/** Run files in config/vo_bed_soak, from Moonraker's GET /server/files/directory. Empty until the folder exists. */
-async function listRuns(): Promise<{ filename: string; modified: number }[]> {
-  try {
-    const r = await fetch(`${client.httpBase}/server/files/directory?path=${encodeURIComponent(BED_SOAK_PATH)}`, { cache: 'no-store' })
-    // Moonraker answers 400 while the folder doesn't exist yet
-    if (!r.ok) return []
-    const body = await r.json()
-    return ((body.result?.files ?? []) as { filename: string; modified: number }[]).filter((f) => f.filename.endsWith('.jsonl')).map((f) => ({ filename: f.filename, modified: f.modified }))
-  } catch {
-    return []
-  }
+/**
+ * Parsed runs by path, with the listed modification time of the copy read. They're kept for the page's life, so going
+ * back to the Bed tab reads only runs that are new or changed since.
+ */
+export const soakRuns = new Map<string, CachedRun>()
+
+/**
+ * The listed runs to read: those with no kept copy or an older one. The run being written is left to the live
+ * effect, which reads it as each mesh is reported.
+ */
+export function runsToRead(files: ListedRun[], kept: ReadonlyMap<string, CachedRun>, liveFile: string | null): ListedRun[] {
+  return files.filter((f) => {
+    const path = `${BED_SOAK_FOLDER}/${f.filename}`
+    return path !== liveFile && kept.get(path)?.modified !== f.modified
+  })
 }
 
-async function readRun(path: string): Promise<BedSoakRun | null> {
-  const r = await fetch(client.fileUrl(BED_SOAK_ROOT, path), { cache: 'no-store' })
+/** Forgets kept runs that are no longer listed, except the run being written, which may not be listed yet. */
+export function pruneRuns(kept: Map<string, CachedRun>, files: ListedRun[], liveFile: string | null) {
+  const listed = new Set(files.map((f) => `${BED_SOAK_FOLDER}/${f.filename}`))
+  for (const path of [...kept.keys()]) if (path !== liveFile && !listed.has(path)) kept.delete(path)
+}
+
+/**
+ * A run file. The run being written changes with every mesh, so it's never taken from the browser's cache; a saved
+ * run is checked with Moonraker first, which answers unchanged without sending it again.
+ */
+async function readRun(path: string, live: boolean): Promise<BedSoakRun | null> {
+  const r = await fetch(client.fileUrl(BED_SOAK_ROOT, path), { cache: live ? 'no-store' : 'no-cache' })
   if (!r.ok) throw new Error(`${r.status}`)
   return parseBedSoakRun(await r.text())
 }
@@ -34,16 +50,16 @@ async function readRun(path: string): Promise<BedSoakRun | null> {
 /** The fork's Bed soak card: setup or the run in progress, and past runs. */
 export function BedSoakCard() {
   const status = useObject('vo_bed_soak') as unknown as VoBedSoakState
-  const filesRev = useFilesRev(BED_SOAK_ROOT)
-  const bedNow = usePrinter((s) => s.status.heater_bed?.temperature as number | undefined)
-  const chamberNow = useChamberTemp()
+  const listed = useFolder(BED_SOAK_ROOT, BED_SOAK_FOLDER).files
   const [tab, setTab] = useState<'run' | 'past'>('run')
   // The ended run whose results were put away with New test
   const [dismissed, setDismissed] = useState<string | null>(null)
   // The past run open in the Past runs tab
   const [opened, setOpened] = useState<string | null>(null)
-  const [files, setFiles] = useState<{ filename: string; modified: number }[]>([])
-  const [runs, setRuns] = useState<Record<string, CachedRun | undefined>>({})
+  const files = useMemo<ListedRun[]>(() => (listed ?? []).filter((f) => f.name.endsWith('.jsonl')).map((f) => ({ filename: f.name, modified: f.modified })), [listed])
+  const filesRef = useRef(files)
+  filesRef.current = files
+  const [runs, setRuns] = useState<Record<string, CachedRun | undefined>>(() => Object.fromEntries(soakRuns))
   const [liveTemps, setLiveTemps] = useState<BedSoakTemp[]>([])
   const [stopping, setStopping] = useState(false)
   const runsRef = useRef(runs)
@@ -54,37 +70,42 @@ export function BedSoakCard() {
   const running = status.state === 'running'
   const showSetup = !running && (status.state === 'idle' || !status.file || dismissed === status.file)
 
-  const refreshList = useCallback(() => {
-    listRuns().then(setFiles)
-  }, [])
+  const refreshList = useCallback(() => folders.refresh(BED_SOAK_ROOT, BED_SOAK_FOLDER), [])
 
-  const loadRun = useCallback(async (path: string, modified: number): Promise<void> => {
+  const loadRun = useCallback(async (path: string, modified: number, live: boolean): Promise<void> => {
     if (loading.current.has(path)) {
       reload.current.add(path)
       return
     }
     loading.current.add(path)
     try {
-      const run = await readRun(path)
-      setRuns((r) => ({ ...r, [path]: { modified, run } }))
+      const run = await readRun(path, live)
+      const kept = { modified, run }
+      soakRuns.set(path, kept)
+      setRuns((r) => ({ ...r, [path]: kept }))
     } catch {
       // Not readable yet; the next change tries again
     } finally {
       loading.current.delete(path)
     }
-    if (reload.current.delete(path)) await loadRun(path, modified)
+    if (reload.current.delete(path)) await loadRun(path, modified, live)
   }, [])
 
-  // The folder changes as runs are written and deleted.
-  useEffect(refreshList, [refreshList, filesRev, status.file])
+  // The folder is listed again as runs are written and deleted, and when a run starts or ends.
+  const shownFile = useRef(status.file)
+  useEffect(() => {
+    if (shownFile.current === status.file) return
+    shownFile.current = status.file
+    refreshList()
+  }, [refreshList, status.file])
 
   // Read new and changed run files
+  const liveFile = running ? status.file || null : null
   useEffect(() => {
-    for (const f of files) {
-      const path = `${BED_SOAK_FOLDER}/${f.filename}`
-      if (runsRef.current[path]?.modified !== f.modified) loadRun(path, f.modified)
-    }
-  }, [files, loadRun])
+    if (listed == null) return
+    pruneRuns(soakRuns, files, liveFile)
+    for (const f of runsToRead(files, soakRuns, liveFile)) loadRun(`${BED_SOAK_FOLDER}/${f.filename}`, f.modified, false)
+  }, [listed, files, liveFile, loadRun])
 
   const entries: BedSoakRunEntry[] = useMemo(
     () =>
@@ -110,7 +131,9 @@ export function BedSoakCard() {
     let tries = 0
     let timer: ReturnType<typeof setTimeout>
     const attemptLoad = async () => {
-      await loadRun(file, Date.now())
+      // Kept as of the listing before the read, so a later listing showing a newer write reads it again.
+      const listedAt = filesRef.current.find((f) => `${BED_SOAK_FOLDER}/${f.filename}` === file)?.modified ?? NaN
+      await loadRun(file, listedAt, true)
       const run = runsRef.current[file]?.run
       if ((run == null || run.meshes.length < status.meshes) && tries++ < 5) timer = setTimeout(attemptLoad, 2000)
     }
@@ -132,11 +155,15 @@ export function BedSoakCard() {
     if (!running || elapsed == null) return
     const temps = liveRun?.temps ?? []
     const last = temps.length ? temps[temps.length - 1][0] : -Infinity
+    // Read from the store here, so the card doesn't render again on every temperature update.
+    const st = printer.get()
+    const bedNow = st.status.heater_bed?.temperature as number | undefined
+    const chamberNow = chamberTemp(st)
     setLiveTemps((t) => [...t.filter((s) => s[0] > last && s[0] < elapsed), [elapsed, bedNow ?? null, chamberNow ?? null]])
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status.elapsed])
 
-  const setupRuns = entries.filter((e): e is BedSoakRunEntry & { run: BedSoakRun } => e.run != null).map((e) => ({ started: e.run.settings.started || e.started, run: e.run }))
+  const setupRuns = useMemo(() => entries.filter((e): e is BedSoakRunEntry & { run: BedSoakRun } => e.run != null).map((e) => ({ started: e.run.settings.started || e.started, run: e.run })), [entries])
   const openedEntry = opened ? entries.find((e) => e.path === opened) : undefined
 
   const stop = async () => {

@@ -195,3 +195,8 @@ export const resumeMessage = () => JSON.stringify({ resume: true })
 /** Sets the hold's target; the viewer that sends it owns the hold. Frequencies go to 0.1 Hz. */
 export const holdMessage = (axis: 'x' | 'y', freq: number) => JSON.stringify({ hold: { axis, freq: Math.round(freq * 10) / 10 } })
 export const stopHoldMessage = () => JSON.stringify({ hold: null })
+
+/** Whether two peak lists say the same, so a repeat of the same peaks doesn't render Motion again. */
+export function samePeaks(a: LivePeak[], b: LivePeak[]) {
+  return a.length === b.length && a.every((p, i) => p.axis === b[i].axis && p.freq === b[i].freq && p.zeta === b[i].zeta && p.power === b[i].power)
+}

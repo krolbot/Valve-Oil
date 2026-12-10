@@ -1,11 +1,13 @@
 // The live accelerometer for Motion: one WebSocket to vo-status at /vo-status/live, opened while the component that
-// calls this is mounted and the page is visible, with the frames kept in a LiveData for the scope to draw.
+// calls this is mounted, the page is visible and no print runs, with the frames kept in a LiveData for the scope to
+// draw.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { client } from '../../../state/printer'
 import { LiveConnection, type ConnectionState, type LiveEnv } from './live-connection'
 import { LiveData } from './live-data'
 import { liveSocketUrl } from './live-url'
-import { holdMessage, resumeMessage, stopHoldMessage, tapMessage, type LivePeak, type TapState } from './live-protocol'
+import { holdMessage, samePeaks, stopHoldMessage, tapMessage, type LivePeak, type TapState } from './live-protocol'
+import { t } from '../../../i18n'
 
 export function browserLiveEnv(): LiveEnv {
   return {
@@ -35,7 +37,11 @@ export type LiveAccel = {
   clearTap(): void
 }
 
-export function useLiveAccel(env?: () => LiveEnv): LiveAccel {
+/**
+ * `printing`: a print is printing or paused, which the live view waits out with its socket closed. `holding`: a hold
+ * runs, which ends with its viewer, so hiding the page closes the socket at once.
+ */
+export function useLiveAccel({ printing = false, holding = false }: { printing?: boolean; holding?: boolean } = {}, env?: () => LiveEnv): LiveAccel {
   const data = useMemo(() => new LiveData(), [])
   const [state, setState] = useState<ConnectionState>('connecting')
   const [reason, setReason] = useState<string | null>(null)
@@ -43,30 +49,42 @@ export function useLiveAccel(env?: () => LiveEnv): LiveAccel {
   const [tap, setTap] = useState<TapResult | null>(null)
   const conn = useRef<LiveConnection | null>(null)
   const makeEnv = useRef(env ?? browserLiveEnv)
+  const printingNow = useRef(printing)
+  printingNow.current = printing
+  const printBlock = () => (printingNow.current ? { state: 'printing' as const, reason: t('motion.veil.printing_reason') } : null)
 
   useEffect(() => {
     const c = new LiveConnection(makeEnv.current(), {
       frame: (f) => (f.type === 'spectrum' ? data.pushSpectrum(f) : data.pushTraces(f, performance.now())),
       text: (f) => {
-        if (f.type === 'peaks') setPeaks(f.peaks)
+        if (f.type === 'peaks') setPeaks((p) => (samePeaks(p, f.peaks) ? p : f.peaks))
         else if (f.type === 'tap') setTap({ state: f.state, peaks: f.peaks, at: Date.now() })
       },
       state: (s, r) => {
         setState(s)
         setReason(r)
         if (s !== 'streaming') {
-          setPeaks([])
+          setPeaks((p) => (p.length ? [] : p))
           data.quiet()
         }
       },
     })
     conn.current = c
+    c.block(printBlock())
     c.start()
     return () => {
       c.stop()
       conn.current = null
     }
   }, [data])
+
+  useEffect(() => {
+    conn.current?.block(printBlock())
+  }, [printing])
+
+  useEffect(() => {
+    if (conn.current) conn.current.hideAtOnce = holding
+  }, [holding])
 
   return {
     data,
@@ -80,7 +98,7 @@ export function useLiveAccel(env?: () => LiveEnv): LiveAccel {
       if (ok) setTap({ state: 'armed', peaks: [], at: Date.now() })
       return ok
     },
-    resume: () => !!conn.current?.send(resumeMessage()),
+    resume: () => !!conn.current?.resume(),
     hold: (axis, freq) => !!conn.current?.send(holdMessage(axis, freq)),
     stopHold: () => !!conn.current?.send(stopHoldMessage()),
     clearTap: () => setTap(null),

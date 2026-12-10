@@ -44,6 +44,9 @@ export type LineSeries = {
 
 export type ChartMark = { x: number; y: number; label: string; color?: string; right?: boolean }
 
+// One empty list for every option left out, so a chart's drawing isn't rebuilt for a new one each render.
+const NONE: never[] = []
+
 /** A titled chart with a legend line above it. */
 export function ChartFrame({ title, legend, unit, children, aside }: { title: string; legend?: { name: string; color: string; dash?: boolean }[]; unit?: string; children: ReactNode; aside?: ReactNode }) {
   return (
@@ -76,10 +79,10 @@ export function ChartFrame({ title, legend, unit, children, aside }: { title: st
 export function LineChart({
   x,
   series,
-  marks = [],
-  bands = [],
-  vlines = [],
-  hlines = [],
+  marks = NONE,
+  bands = NONE,
+  vlines = NONE,
+  hlines = NONE,
   xLabel,
   xMax,
   height = 220,
@@ -102,66 +105,47 @@ export function LineChart({
   const n = x.length
   const xHi = xMax ?? (n ? x[n - 1] : 1)
   const xLo = n ? Math.min(x[0], 0) : 0
-  const inRange = (i: number) => x[i] <= xHi
-  const left = series.filter((s) => !s.right)
-  let hi = 0
-  for (const s of left) for (let i = 0; i < s.y.length; i++) if (inRange(i) && Number.isFinite(s.y[i]) && s.y[i] > hi) hi = s.y[i]
-  for (const m of marks) if (!m.right && Number.isFinite(m.y) && m.y > hi) hi = m.y
-  for (const h of hlines) if (h.y > hi) hi = h.y
-  if (!(hi > 0)) hi = 1
-  const yStep = niceStep(hi / 4)
-  hi = Math.ceil((hi * 1.05) / yStep) * yStep
   const sx = (v: number) => LEFT + ((v - xLo) / (xHi - xLo || 1)) * plotW
-  const sy = (v: number) => TOP + plotH - (Math.max(0, v) / hi) * plotH
-  let rhi = 0
-  for (const s of series) if (s.right) for (let i = 0; i < s.y.length; i++) if (inRange(i) && Number.isFinite(s.y[i]) && s.y[i] > rhi) rhi = s.y[i]
-  rhi = rhi <= 1.0001 ? 1 : rhi * 1.07
-  const sr = (v: number) => TOP + plotH - Math.min(1, Math.max(0, v / rhi)) * plotH
-  const xStep = niceStep((xHi - xLo) / Math.max(2, Math.floor(plotW / 60)))
-  const xTicks: number[] = []
-  for (let v = Math.ceil(xLo / xStep) * xStep; v <= xHi + 1e-9; v += xStep) xTicks.push(Math.round(v * 1000) / 1000)
-  const yTicks: number[] = []
-  for (let v = 0; v <= hi + 1e-9; v += yStep) yTicks.push(v)
 
-  const path = (s: LineSeries) => {
-    const scale = s.right ? sr : sy
-    let d = ''
-    let pen = false
-    for (let i = 0; i < Math.min(n, s.y.length); i++) {
-      if (!inRange(i) || !Number.isFinite(s.y[i])) {
-        pen = false
-        continue
+  // Everything but the crosshair and its readout, built again only when the data or size change, so moving the
+  // pointer over the chart redraws only those.
+  const body = useMemo(() => {
+    const inRange = (i: number) => x[i] <= xHi
+    const left = series.filter((s) => !s.right)
+    let hi = 0
+    for (const s of left) for (let i = 0; i < s.y.length; i++) if (inRange(i) && Number.isFinite(s.y[i]) && s.y[i] > hi) hi = s.y[i]
+    for (const m of marks) if (!m.right && Number.isFinite(m.y) && m.y > hi) hi = m.y
+    for (const h of hlines) if (h.y > hi) hi = h.y
+    if (!(hi > 0)) hi = 1
+    const yStep = niceStep(hi / 4)
+    hi = Math.ceil((hi * 1.05) / yStep) * yStep
+    const sy = (v: number) => TOP + plotH - (Math.max(0, v) / hi) * plotH
+    let rhi = 0
+    for (const s of series) if (s.right) for (let i = 0; i < s.y.length; i++) if (inRange(i) && Number.isFinite(s.y[i]) && s.y[i] > rhi) rhi = s.y[i]
+    rhi = rhi <= 1.0001 ? 1 : rhi * 1.07
+    const sr = (v: number) => TOP + plotH - Math.min(1, Math.max(0, v / rhi)) * plotH
+    const xStep = niceStep((xHi - xLo) / Math.max(2, Math.floor(plotW / 60)))
+    const xTicks: number[] = []
+    for (let v = Math.ceil(xLo / xStep) * xStep; v <= xHi + 1e-9; v += xStep) xTicks.push(Math.round(v * 1000) / 1000)
+    const yTicks: number[] = []
+    for (let v = 0; v <= hi + 1e-9; v += yStep) yTicks.push(v)
+
+    const path = (s: LineSeries) => {
+      const scale = s.right ? sr : sy
+      let d = ''
+      let pen = false
+      for (let i = 0; i < Math.min(n, s.y.length); i++) {
+        if (!inRange(i) || !Number.isFinite(s.y[i])) {
+          pen = false
+          continue
+        }
+        d += `${pen ? 'L' : 'M'}${sx(x[i]).toFixed(1)},${scale(s.y[i]).toFixed(1)}`
+        pen = true
       }
-      d += `${pen ? 'L' : 'M'}${sx(x[i]).toFixed(1)},${scale(s.y[i]).toFixed(1)}`
-      pen = true
+      return d
     }
-    return d
-  }
-  const nearestIndex = (v: number) => {
-    let lo = 0
-    let hiI = n - 1
-    while (hiI - lo > 1) {
-      const mid = (lo + hiI) >> 1
-      if (x[mid] <= v) lo = mid
-      else hiI = mid
-    }
-    return Math.abs(x[lo] - v) <= Math.abs(x[hiI] - v) ? lo : hiI
-  }
-  const hi_ = hover != null && n ? nearestIndex(hover) : null
-
-  return (
-    <div ref={wrap} className="relative" style={{ height }}>
-      <svg
-        width={width}
-        height={height}
-        className="block"
-        onPointerMove={(e) => {
-          const r = (e.currentTarget as SVGElement).getBoundingClientRect()
-          const px = e.clientX - r.left
-          setHover(px >= LEFT && px <= LEFT + plotW ? xLo + ((px - LEFT) / plotW) * (xHi - xLo) : null)
-        }}
-        onPointerLeave={() => setHover(null)}
-      >
+    return (
+      <>
         {bands.map((b, i) => (
           <rect key={`b${i}`} x={sx(Math.max(xLo, b.from))} width={Math.max(0, sx(Math.min(xHi, b.to)) - sx(Math.max(xLo, b.from)))} y={TOP} height={plotH} fill={b.color} />
         ))}
@@ -227,6 +211,38 @@ export function LineChart({
             </g>
           ) : null,
         )}
+      </>
+    )
+    // sx follows xLo, xHi and plotW, which are listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [x, series, marks, bands, vlines, hlines, xLabel, xHi, xLo, plotW, plotH, hasRight, n])
+
+  const nearestIndex = (v: number) => {
+    let lo = 0
+    let hiI = n - 1
+    while (hiI - lo > 1) {
+      const mid = (lo + hiI) >> 1
+      if (x[mid] <= v) lo = mid
+      else hiI = mid
+    }
+    return Math.abs(x[lo] - v) <= Math.abs(x[hiI] - v) ? lo : hiI
+  }
+  const hi_ = hover != null && n ? nearestIndex(hover) : null
+
+  return (
+    <div ref={wrap} className="relative" style={{ height }}>
+      <svg
+        width={width}
+        height={height}
+        className="block"
+        onPointerMove={(e) => {
+          const r = (e.currentTarget as SVGElement).getBoundingClientRect()
+          const px = e.clientX - r.left
+          setHover(px >= LEFT && px <= LEFT + plotW ? xLo + ((px - LEFT) / plotW) * (xHi - xLo) : null)
+        }}
+        onPointerLeave={() => setHover(null)}
+      >
+        {body}
         {hi_ != null && <line x1={sx(x[hi_])} x2={sx(x[hi_])} y1={TOP} y2={TOP + plotH} stroke="var(--ink-2)" strokeOpacity={0.6} />}
       </svg>
       {hi_ != null && (
@@ -265,12 +281,21 @@ const STOPS: [number, number, number][] = [
 ]
 
 export function heatColor(f: number): [number, number, number] {
+  const out: [number, number, number] = [0, 0, 0]
+  heatInto(out, 0, f)
+  return out
+}
+
+/** heatColor's red, green and blue written into `out` at `o`, for filling an image without an array a pixel. */
+export function heatInto(out: { [i: number]: number }, o: number, f: number) {
   const v = Math.min(1, Math.max(0, Number.isFinite(f) ? f : 0)) * (STOPS.length - 1)
   const i = Math.min(STOPS.length - 2, Math.floor(v))
   const k = v - i
   const a = STOPS[i]
   const b = STOPS[i + 1]
-  return [Math.round(a[0] + (b[0] - a[0]) * k), Math.round(a[1] + (b[1] - a[1]) * k), Math.round(a[2] + (b[2] - a[2]) * k)]
+  out[o] = Math.round(a[0] + (b[0] - a[0]) * k)
+  out[o + 1] = Math.round(a[1] + (b[1] - a[1]) * k)
+  out[o + 2] = Math.round(a[2] + (b[2] - a[2]) * k)
 }
 
 /** Each value's place from 0 to 1 on a log scale over the matrix's positive values, as matplotlib's LogNorm. */
@@ -328,12 +353,9 @@ export function Heatmap({
     const img = ctx.createImageData(colCount, rowCount)
     for (let r = 0; r < rowCount; r++) {
       for (let col = 0; col < colCount; col++) {
-        const [R, G, B] = heatColor(scale(matrix[r]?.[col] ?? NaN))
         // Row 0 at the bottom
         const o = ((rowCount - 1 - r) * colCount + col) * 4
-        img.data[o] = R
-        img.data[o + 1] = G
-        img.data[o + 2] = B
+        heatInto(img.data, o, scale(matrix[r]?.[col] ?? NaN))
         img.data[o + 3] = 255
       }
     }
@@ -426,19 +448,67 @@ export function PolarEnergy({ angles, energy, good = [], mainAngles = [], size =
   )
 }
 
+/**
+ * The points of a line worth drawing at `columns` pixel columns: in each column the lowest and highest point, in
+ * their order, and the line's first and last. A line drawn through them covers the same pixels as one through every
+ * point, since within a column it only runs between those two. `px` gives a point's column; points that aren't finite
+ * are left out, as the chart leaves them out.
+ */
+export function minMaxPoints(n: number, px: (i: number) => number, y: (i: number) => number): number[] {
+  const out: number[] = []
+  let col = NaN
+  let lo = -1
+  let hi = -1
+  let last = -1
+  const flush = () => {
+    if (lo < 0) return
+    if (lo === hi) out.push(lo)
+    else out.push(Math.min(lo, hi), Math.max(lo, hi))
+  }
+  for (let i = 0; i < n; i++) {
+    const v = y(i)
+    if (!Number.isFinite(v)) continue
+    if (out.length === 0 && lo < 0) out.push(i)
+    last = i
+    const c = Math.floor(px(i))
+    if (c !== col) {
+      flush()
+      col = c
+      lo = hi = i
+    } else {
+      if (v < y(lo)) lo = i
+      if (v > y(hi)) hi = i
+    }
+  }
+  flush()
+  if (last >= 0) out.push(last)
+  // The first and last may also be a column's lowest or highest.
+  return out.filter((v, k) => k === 0 || v > out[k - 1])
+}
+
 /** Small time series, such as an axes map move's acceleration on each accelerometer axis. */
 export function TraceChart({ t: time, lines, height = 120 }: { t: number[]; lines: { name: string; color: string; y: number[] }[]; height?: number }) {
   const x = useMemo(() => (time.length ? time.map((v) => v - time[0]) : []), [time])
   const [wrap, width] = useWidth<HTMLDivElement>()
   const plotW = Math.max(100, width - LEFT - RIGHT)
   const plotH = height - TOP - BOTTOM
-  let lo = 0
-  let hi = 0
-  for (const l of lines) for (const v of l.y) if (Number.isFinite(v)) (lo = Math.min(lo, v)), (hi = Math.max(hi, v))
-  if (hi - lo < 1e-9) (lo -= 1), (hi += 1)
-  const xHi = x[x.length - 1] || 1
-  const sx = (v: number) => LEFT + (v / xHi) * plotW
-  const sy = (v: number) => TOP + plotH - ((v - lo) / (hi - lo)) * plotH
+  const drawn = useMemo(() => {
+    let lo = 0
+    let hi = 0
+    for (const l of lines) for (const v of l.y) if (Number.isFinite(v)) (lo = Math.min(lo, v)), (hi = Math.max(hi, v))
+    if (hi - lo < 1e-9) (lo -= 1), (hi += 1)
+    const xHi = x[x.length - 1] || 1
+    const sx = (v: number) => LEFT + (v / xHi) * plotW
+    const sy = (v: number) => TOP + plotH - ((v - lo) / (hi - lo)) * plotH
+    // A move's thousand samples sit in a chart a few hundred pixels wide; each column needs only its lowest and highest.
+    const points = lines.map((l) =>
+      minMaxPoints(x.length, (i) => sx(x[i]), (i) => l.y[i])
+        .map((i) => `${sx(x[i]).toFixed(1)},${sy(l.y[i]).toFixed(1)}`)
+        .join(' '),
+    )
+    return { lo, hi, xHi, sy, points }
+  }, [x, lines, plotW, plotH])
+  const { lo, hi, xHi, sy } = drawn
   return (
     <div ref={wrap} style={{ height }}>
       <svg width={width} height={height} className="block">
@@ -451,8 +521,8 @@ export function TraceChart({ t: time, lines, height = 120 }: { t: number[]; line
         <text x={LEFT + plotW} y={TOP + plotH + 15} textAnchor="end" fontSize={11} fill="var(--ink-3)">
           {t('tune.shaketune.seconds', { value: xHi.toFixed(1) })}
         </text>
-        {lines.map((l) => (
-          <polyline key={l.name} points={x.map((v, i) => (Number.isFinite(l.y[i]) ? `${sx(v).toFixed(1)},${sy(l.y[i]).toFixed(1)}` : '')).filter(Boolean).join(' ')} fill="none" stroke={l.color} strokeWidth={1.3} />
+        {lines.map((l, k) => (
+          <polyline key={l.name} points={drawn.points[k]} fill="none" stroke={l.color} strokeWidth={1.3} />
         ))}
       </svg>
     </div>
