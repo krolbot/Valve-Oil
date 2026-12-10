@@ -22,6 +22,11 @@
 # and SAVE_CONFIG_QD here flush printer.cfg and its folder after QIDI's handler
 # has written them, before Klipper restarts.
 #
+# SAVE_CONFIG RESTART=0, from Kalico (KalicoCrew/kalico#191), saves as
+# SAVE_CONFIG_QD does and doesn't restart Klipper. Values Klipper reads only
+# when it starts, such as PID values and the probe's z_offset, take effect at
+# the next restart, and the console says so.
+#
 # QIDI's own SAVE_CONFIG_QD, which QIDI's calibration macros and the
 # touchscreen's mesh run, still parses the include tree twice and runs `sync`.
 # Here it runs in a thread with its checks, file, errors, and `sync` as they
@@ -64,16 +69,40 @@ class BackgroundSaveConfig:
             setattr(self.pending_owner, name,
                     self._track_changes(getattr(self.pending_owner, name)))
         self._refresh_pending()
-        for name in ("SAVE_CONFIG", "SAVE_CONFIG_QD"):
+        handlers = {}
+        for name in ("SAVE_CONFIG_QD", "SAVE_CONFIG"):
             original = self.gcode.register_command(name, None)
             if original is not None:
+                handlers[name] = handler = self._waiting(
+                    name, original, self._stock_save_qd(name, original))
+                if name == "SAVE_CONFIG":
+                    handler = self._restart_choice(
+                        handler, handlers.get("SAVE_CONFIG_QD"))
                 self.gcode.register_command(
-                    name, self._waiting(name, original,
-                                        self._stock_save_qd(name, original)),
+                    name, handler,
                     desc="Overwrite config file (waits for a background save)")
         self.gcode.register_command(
             "VO_SAVE_CONFIG_QD", self.cmd_VO_SAVE_CONFIG_QD,
             desc="Save pending SAVE_CONFIG values without blocking Klipper")
+
+    def _restart_choice(self, save, save_without_restart):
+        """SAVE_CONFIG, which with RESTART=0 saves as SAVE_CONFIG_QD does."""
+        def handler(gcmd):
+            if gcmd.get_int("RESTART", 1, minval=0, maxval=1):
+                return save(gcmd)
+            if save_without_restart is None:
+                raise gcmd.error("SAVE_CONFIG RESTART=0 needs SAVE_CONFIG_QD,"
+                                 " which this Klipper doesn't have")
+            if not self.pending_owner.save_config_pending:
+                gcmd.respond_info("Nothing to save.")
+                return None
+            result = save_without_restart(gcmd)
+            gcmd.respond_info(
+                "Saved without restarting. Values Klipper reads only when it"
+                " starts, such as PID values and the probe's z_offset, take"
+                " effect at the next restart.")
+            return result
+        return handler
 
     def _track_changes(self, original):
         def change(*args, **kwargs):

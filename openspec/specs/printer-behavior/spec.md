@@ -1352,6 +1352,11 @@ QIDI's `SAVE_CONFIG_QD`, which QIDI's calibration macros and touchscreen use, SH
 - **WHEN** `SAVE_CONFIG_QD` runs with a pending value that an included file also sets
 - **THEN** it stops with QIDI's error and `printer.cfg` is unchanged
 
+#### Scenario: SAVE_CONFIG without a restart
+- **WHEN** `SAVE_CONFIG RESTART=0` runs, in either Klipper
+- **THEN** it saves as `SAVE_CONFIG_QD` does, Klipper doesn't restart, and the console says that values Klipper reads only at start take effect at the next restart
+- **AND** with nothing pending it writes nothing and says so, and `RESTART=1` or no `RESTART` saves and restarts as `SAVE_CONFIG` does
+
 ### Requirement: QIDI RS-485 code stays off Klipper MCU ports
 Valve Oil's configuration SHALL keep QIDI's RS-485 code from opening a serial port that belongs to a Klipper MCU, and SHALL say in the console how to fix `[box485] serial_port`.
 
