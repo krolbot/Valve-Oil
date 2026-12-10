@@ -247,3 +247,17 @@ export function parseMessage(text: string): ServerMessage | null {
     return null
   }
 }
+
+/** How long a shell outlives its page, so one this page had may still be there to reattach to. */
+export const SHELL_LIFE_MS = 10 * 60_000
+
+/**
+ * Whether to connect again after a dropped or refused connection. A shell this page had in the last 10 minutes is
+ * always sought, so it isn't left to end. Otherwise retries wait while the page is hidden, and once the service is
+ * unavailable they go on only while the console shows.
+ */
+export function shouldRetry(s: { phase: ConsoleState['phase']; shown: boolean; hidden: boolean; key: string | null; sinceAnswer: number }): boolean {
+  if (s.key && s.sinceAnswer < SHELL_LIFE_MS) return true
+  if (s.hidden) return false
+  return s.phase !== 'unavailable' || s.shown
+}

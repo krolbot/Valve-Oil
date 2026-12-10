@@ -56,11 +56,15 @@ function ScreenWindow() {
     if (!d) return
     const dx = e.clientX - d.x
     const dy = e.clientY - d.y
-    if (d.kind === 'move') setScreenGeometry({ x: d.start.x + dx, y: d.start.y + dy })
+    if (d.kind === 'move') setScreenGeometry({ x: d.start.x + dx, y: d.start.y + dy }, false)
     // The corner follows whichever of the pointer's moves makes the window bigger, so the shape stays the screen's.
-    else setScreenGeometry({ w: Math.max(MIN_W, d.start.w + Math.max(dx, dy * SCREEN_RATIO)) })
+    else setScreenGeometry({ w: Math.max(MIN_W, d.start.w + Math.max(dx, dy * SCREEN_RATIO)) }, false)
   }
-  const end = () => (drag.current = null)
+  // The place is stored once, where the drag ends.
+  const end = () => {
+    if (drag.current) setScreenGeometry({})
+    drag.current = null
+  }
   const handlers = (kind: 'move' | 'size') => ({ onPointerDown: begin(kind), onPointerMove: move, onPointerUp: end, onPointerCancel: end })
 
   const iconButton = (label: string, icon: React.ReactNode, onClick: () => void, opts: { on?: boolean; disabled?: boolean } = {}) => (

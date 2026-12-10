@@ -40,6 +40,8 @@ export type PrinterState = {
   console: ConsoleLine[]
   /** G-code commands Klipper knows, for feature detection. */
   commands: string[]
+  /** Each command's help, from the same query, for the console. */
+  commandHelp?: Record<string, string>
   /** configfile.settings for heaters, for target limits. */
   heaterSettings: Record<string, { min_temp?: number; max_temp?: number; target_max_temp?: number; target_min_temp?: number }>
   /** All of configfile.settings (lower-case section names), queried once per Klipper start. */
@@ -91,6 +93,7 @@ export const printer = createStore<PrinterState>({
   temps: {},
   console: [],
   commands: [],
+  commandHelp: {},
   heaterSettings: {},
   settings: {},
   server: null,
@@ -341,12 +344,35 @@ function loadTempStore(stale: () => boolean) {
 // ---- console ----
 let lineId = 0
 const CONSOLE_MAX = 300
+// Klipper's replies come one message each; they're added together a frame's time later, so a burst updates the
+// screens once rather than once a line.
+let consoleQueue: ConsoleLine[] = []
+let consoleTimer: ReturnType<typeof setTimeout> | undefined
+function flushConsole() {
+  clearTimeout(consoleTimer)
+  consoleTimer = undefined
+  const lines = consoleQueue
+  if (!lines.length) return
+  consoleQueue = []
+  printer.set((s) => ({ ...s, console: [...s.console, ...lines].slice(-CONSOLE_MAX) }))
+}
+/** Records a console line now, after any queued replies. */
 export function pushConsole(text: string, kind: ConsoleLine['kind']) {
-  printer.set((s) => ({ ...s, console: [...s.console.slice(-(CONSOLE_MAX - 1)), { id: ++lineId, time: Date.now(), text, kind, origin: 'live' }] }))
+  consoleQueue.push({ id: ++lineId, time: Date.now(), text, kind, origin: 'live' })
+  flushConsole()
+}
+/** Records a reply from Klipper with the others that arrive within the same frame. */
+export function queueConsole(text: string, kind: ConsoleLine['kind']) {
+  consoleQueue.push({ id: ++lineId, time: Date.now(), text, kind, origin: 'live' })
+  consoleTimer ??= setTimeout(flushConsole, 16)
 }
 
 /** Replaces the bounded diagnostic projection from the canonical console store. */
 export function replaceConsoleHistory(entries: readonly { message: string; time: number; type: 'command' | 'response' }[]) {
+  // Queued replies are in the history already.
+  clearTimeout(consoleTimer)
+  consoleTimer = undefined
+  consoleQueue = []
   const console = entries.slice(-CONSOLE_MAX).map((entry) => ({
     id: ++lineId,
     time: entry.time * 1000,
@@ -434,7 +460,7 @@ async function initKlippy() {
         return [o, { temperatures: [], ...(typeof st?.target === 'number' ? { targets: [] } : {}), ...(typeof st?.power === 'number' ? { powers: [] } : {}) }]
       }),
     )
-    printer.set((s) => ({ ...s, klippy: 'ready', klippyMessage: '', temps, ...(q ? settingsFrom(q) : { commands: [], heaterSettings: {}, settings: {} }) }))
+    printer.set((s) => ({ ...s, klippy: 'ready', klippyMessage: '', temps, ...(q ? settingsFrom(q) : { commands: [], commandHelp: {}, heaterSettings: {}, settings: {} }) }))
     if (!q) retrySettings(stale)
     saveSnapshot()
     markAnswered()
@@ -459,12 +485,15 @@ async function initKlippy() {
 // Large, rarely-changing fields are queried once per Klipper start rather than subscribed.
 const querySettings = () => client.call<{ status: Status }>('printer.objects.query', { objects: { gcode: ['commands'], configfile: ['settings'] } })
 
-function settingsFrom(q: { status: Status }): Pick<PrinterState, 'commands' | 'heaterSettings' | 'settings'> {
+function settingsFrom(q: { status: Status }): Pick<PrinterState, 'commands' | 'commandHelp' | 'heaterSettings' | 'settings'> {
   const settings = q.status.configfile?.settings ?? {}
-  const commands = Object.keys(q.status.gcode?.commands ?? {}).map((c) => c.toUpperCase())
+  const known = (q.status.gcode?.commands ?? {}) as Record<string, { help?: string }>
+  const commands = Object.keys(known).map((c) => c.toUpperCase())
+  const commandHelp: Record<string, string> = {}
+  for (const [c, v] of Object.entries(known)) if (typeof v?.help === 'string') commandHelp[c.toUpperCase()] = v.help
   const heaterSettings: PrinterState['heaterSettings'] = {}
   for (const [k, v] of Object.entries(settings)) if (k === 'extruder' || k === 'heater_bed' || k.startsWith('heater_generic ')) heaterSettings[k] = v as PrinterState['heaterSettings'][string]
-  return { commands, heaterSettings, settings }
+  return { commands, commandHelp, heaterSettings, settings }
 }
 
 /** Retries Klipper's settings every 2 s until they arrive or this Klipper session ends. */

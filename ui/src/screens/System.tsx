@@ -16,7 +16,8 @@ type Tab = (typeof TABS)[number]
 export function SystemScreen() {
   const [sub] = useSubPath()
   const tab: Tab = TABS.some((v) => v === sub) ? (sub as Tab) : 'overview'
-  useLoadSystemInfo()
+  // Overview and Services show it; Logs and Diagnostics don't.
+  useLoadSystemInfo(tab === 'overview' || tab === 'services')
   // The Printer screen and the SSH console were tabs here; a link to one opens its window.
   useEffect(() => {
     if (sub === 'screen') setScreenPopped(true)

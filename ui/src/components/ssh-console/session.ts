@@ -18,6 +18,7 @@ import {
   autoSignIn,
   parseMessage,
   pasteLines,
+  shouldRetry,
   startedCommand,
   suggest,
   trimCopy,
@@ -27,12 +28,13 @@ import {
 } from './model'
 import type { Xterm } from './xterm'
 import { launcher } from './launcher'
+import { onPageShown, pageHidden } from '../system/visibility'
 
 const KEY = 'vo-ssh-console-session'
 const FONT_KEY = 'vo-ssh-console-font'
 const WINDOW_KEY = 'vo-ssh-console-window'
 const RETRY_DELAYS = [500, 1000, 2000, 5000, 10000]
-/** Failed connections before the console says the service is unavailable; it keeps trying meanwhile. */
+/** Failed connections before the console says the service is unavailable; it keeps trying while it shows. */
 const UNAVAILABLE_AFTER = 2
 export const FONT_MIN = 9
 export const FONT_MAX = 22
@@ -139,8 +141,25 @@ let host: HTMLDivElement | null = null
 let opened = false
 /** Where the prompt ended, from the shell's `B` mark. */
 let promptEnd: { marker: IMarker; x: number } | null = null
-/** Commands run from this page, for suggestions. */
+/** Commands run from this page, for suggestions: each once, newest last. */
 const ran: string[] = []
+/** mergeHistory keeps the newest 1000 commands, so more run here can't be suggested. */
+const RAN_MAX = 1000
+function addRan(commands: string[]) {
+  for (const c of commands) {
+    const i = ran.indexOf(c)
+    if (i >= 0) ran.splice(i, 1)
+    ran.push(c)
+  }
+  if (ran.length > RAN_MAX) ran.splice(0, ran.length - RAN_MAX)
+  merged = null
+}
+/** The shell's history and this page's commands together, kept until either changes. */
+let merged: { history: string[]; list: string[] } | null = null
+function suggestionHistory(history: string[]) {
+  if (merged?.history !== history) merged = { history, list: mergeHistory(history, ran) }
+  return merged.list
+}
 /** The line ignored by Esc, until it changes. */
 let dismissed: string | null = null
 /** The last suggestion accepted, which asks before Enter runs it during a print if it stops one. */
@@ -184,7 +203,8 @@ function wireTerminal({ term }: Xterm) {
   })
   term.onResize(({ cols, rows }) => {
     patch({ cols, rows })
-    if (!quietResize) sendSize()
+    // A window being dragged to a new size resizes the terminal many times; the shell hears the size it ends at.
+    if (!quietResize) sendSizeSoon()
   })
   term.onSelectionChange(() => patch({ hasSelection: term.hasSelection() }))
   term.onWriteParsed(scheduleLine)
@@ -206,7 +226,7 @@ function wireTerminal({ term }: Xterm) {
           { y: promptEnd.marker.line, x: promptEnd.x },
           buffer.baseY + buffer.cursorY,
         )
-        if (command) ran.push(...command.split('\n').filter((l) => l.trim()))
+        if (command) addRan(command.split('\n').map((l) => l.trim()).filter(Boolean))
       }
       patch({ atPrompt: false, line: null, suggestions: [] })
     }
@@ -216,6 +236,9 @@ function wireTerminal({ term }: Xterm) {
 }
 
 let lineFrame = 0
+/** The shell history the shown suggestions came from. */
+let suggestedFor: string[] | null = null
+const sameSuggestions = (a: Suggestion[], b: Suggestion[]) => a.length === b.length && a.every((x, i) => x.command === b[i].command && x.prefix === b[i].prefix && x.entry === b[i].entry && x.stopsPrint === b[i].stopsPrint)
 function scheduleLine() {
   if (lineFrame) return
   lineFrame = requestAnimationFrame(() => {
@@ -243,9 +266,14 @@ function updateLine() {
     { y: buffer.baseY + buffer.cursorY, x: buffer.cursorX },
   )
   if (line !== dismissed) dismissed = null
-  const list = line && line !== dismissed ? suggest(line, mergeHistory(s.console.history, ran)) : []
+  // The cursor moves and output parses far more often than the line changes.
+  if (line === s.line && line !== null && suggestedFor === s.console.history && !(line === dismissed && s.suggestions.length)) return
+  const list = line && line !== dismissed ? suggest(line, suggestionHistory(s.console.history)) : []
+  suggestedFor = s.console.history
   const same = line === s.line
-  patch({ line, suggestions: list, selected: same ? Math.min(s.selected, Math.max(0, list.length - 1)) : 0 })
+  const selected = same ? Math.min(s.selected, Math.max(0, list.length - 1)) : 0
+  if (same && selected === s.selected && sameSuggestions(list, s.suggestions)) return
+  patch({ line, suggestions: list, selected })
 }
 
 const printing = () => ['printing', 'paused'].includes(String(printer.get().status.print_stats?.state ?? ''))
@@ -470,6 +498,7 @@ export function detachSlot(slot: Slot, el: HTMLElement) {
 function placeTerminal() {
   const want: Slot | null = slots.has('window') ? 'window' : slots.has('tab') ? 'tab' : null
   if (session.get().slot !== want) patch({ slot: want })
+  if (want) unpark()
   if (!x || !host) return
   const el = want ? slots.get(want)! : null
   if (el && host.parentElement !== el) el.appendChild(host)
@@ -539,9 +568,10 @@ export function setPopped(open: boolean) {
   launcher.set((l) => ({ ...l, loaded: true, popped: open }))
 }
 
-export function setGeometry(g: Partial<WindowGeometry>) {
+/** Moves or sizes the window; `save` false skips storing it, for the moves of a drag that stores where it ends. */
+export function setGeometry(g: Partial<WindowGeometry>, save = true) {
   const next = { ...session.get().geometry, ...g }
-  write(WINDOW_KEY, JSON.stringify({ ...next, minimized: false }))
+  if (save) write(WINDOW_KEY, JSON.stringify({ ...next, minimized: false }))
   patch({ geometry: next })
 }
 
@@ -551,6 +581,28 @@ let socket: WebSocket | null = null
 let started = false
 let retry = 0
 let timer: ReturnType<typeof setTimeout> | undefined
+/** When the service last sent anything. */
+let lastAnswer = 0
+/** Retrying waits for the console to show, or the page to, before connecting again. */
+let parked = false
+const retryNow = () => {
+  const s = session.get()
+  return shouldRetry({ phase: s.console.phase, shown: !!s.slot, hidden: pageHidden(), key: s.console.key, sinceAnswer: Date.now() - lastAnswer })
+}
+
+/** Tries again after a dropped or refused connection, or waits for the console or the page to show. */
+function retryLater() {
+  if (!retryNow()) return void (parked = true)
+  timer = setTimeout(connect, RETRY_DELAYS[Math.min(retry, RETRY_DELAYS.length - 1)])
+}
+
+/** The console or the page shows again: connect if retrying was waiting for it. */
+function unpark() {
+  if (!parked || socket || !retryNow()) return
+  parked = false
+  void connect()
+}
+onPageShown(unpark)
 
 /** The console is shown: load the terminal and connect, once. */
 export function start() {
@@ -570,7 +622,13 @@ function socketUrl(token: string) {
 /** A resize the shell doesn't hear about, while the terminal moves between slots. */
 let quietResize = false
 let sentSize = ''
+let sizeTimer: ReturnType<typeof setTimeout> | undefined
+function sendSizeSoon() {
+  clearTimeout(sizeTimer)
+  sizeTimer = setTimeout(sendSize, 120)
+}
 function sendSize() {
+  clearTimeout(sizeTimer)
   if (!x) return
   const size = `${x.term.cols}x${x.term.rows}`
   if (size === sentSize || session.get().console.phase !== 'attached') return
@@ -584,6 +642,7 @@ function sendJson(m: ClientMessage) {
 
 async function connect() {
   clearTimeout(timer)
+  parked = false
   if (socket) return
   const { term } = await loadTerminal()
   let token = ''
@@ -607,6 +666,7 @@ async function connect() {
   ws.onmessage = (ev) => {
     if (ws !== socket) return
     answered = true
+    lastAnswer = Date.now()
     retry = 0
     if (typeof ev.data !== 'string') {
       x?.term.write(new Uint8Array(ev.data as ArrayBuffer))
@@ -640,7 +700,7 @@ async function connect() {
     retry++
     if (!answered && retry >= UNAVAILABLE_AFTER) setConsole({ ...session.get().console, phase: 'unavailable' })
     else if (phase !== 'unavailable') setConsole({ ...session.get().console, phase: 'connecting' })
-    timer = setTimeout(connect, RETRY_DELAYS[Math.min(retry, RETRY_DELAYS.length - 1)])
+    retryLater()
   }
 }
 
