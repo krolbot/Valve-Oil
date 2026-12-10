@@ -524,7 +524,8 @@ impl App {
             // every screen's pages at once (panel::memory).
             self.trim();
         }
-        let mut ui = crate::ui::frame::Ui::new(&self.renderer.fonts, &self.look.theme, None);
+        let mut ui =
+            crate::ui::frame::Ui::new(&self.renderer.fonts, &self.look.theme, None).language(self.state.language());
         screens::print_flow::warm(&mut ui, &self.state);
         let frame = ui.finish();
         self.renderer.warm(&frame.items, self.look.theme.page);

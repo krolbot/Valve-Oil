@@ -89,16 +89,17 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     // Two rows of chips, 48 tall and 8 apart, their chips starting after the longer label, as VO UI's Tune puts
     // Temp step beside Z step.
     let style = widgets::SECTION_LABEL;
-    let label_w = ui.measure(ui.tr("Temp step"), &style).max(ui.measure(ui.tr("Z step"), &style));
-    let x0 = right.x + label_w + 16.0;
+    let label_w =
+        ["Temp step", "Z step"].iter().map(|l| ui.measure(&ui.tr(l).to_uppercase(), &style)).fold(0.0, f32::max);
+    let x0 = right.x + label_w + 8.0;
     let chips = |ui: &mut Ui<Action>,
                  y: f32,
-                 label: &str,
+                 label: &'static str,
                  texts: &[String],
                  chosen: usize,
                  act: &dyn Fn(usize) -> PrintAction| {
         let row = Rect::new(right.x, y, right.w, 48.0);
-        widgets::section_label(ui, row.x, row.center_y() - lh(11.0) / 2.0, crate::data::i18n::text(ui.locale(), label));
+        widgets::section_label(ui, row.x, row.center_y() - lh(11.0) / 2.0, ui.tr(label));
         let w = (row.right() - x0 - 8.0 * (Z_STEPS.len() as f32 - 1.0)) / Z_STEPS.len() as f32;
         for (i, text) in texts.iter().enumerate() {
             let kind = if i == chosen { ButtonKind::On } else { ButtonKind::Plain };

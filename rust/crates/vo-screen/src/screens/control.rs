@@ -1044,7 +1044,7 @@ fn draw_extruder(ui: &mut Ui<Action>, s: &State, view: &ControlView, r: Rect) {
         let sw = ui.measure(&speed, &bold);
         widgets::text(ui, field.center_x() - sw / 2.0, foot.center_y() - lh(16.0) / 2.0, lh(16.0), &speed, bold, ink);
         ui.hit(field, ui_act(Act::SpeedKeypad));
-        let at_w = ui.measure("at", &small);
+        let at_w = ui.measure(ui.tr("at"), &small);
         widgets::text(ui, field.x - 6.0 - at_w, text_y, lh(14.0), ui.tr("at"), small, ink_3);
     } else {
         let text = match s.language() {

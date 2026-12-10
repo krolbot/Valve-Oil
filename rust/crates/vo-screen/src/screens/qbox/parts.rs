@@ -148,6 +148,6 @@ pub fn chip_grid(
     let fr = cell(k);
     widgets::button(ui, fr, ButtonKind::Plain, Label::new(ui.tr(""), 16.0), fewer, true);
     let lh16 = lh(16.0);
-    let tw = ui.measure("Fewer", &style);
+    let tw = ui.measure(ui.tr("Fewer"), &style);
     widgets::text(ui, fr.center_x() - tw / 2.0, fr.center_y() - lh16 / 2.0, lh16, ui.tr("Fewer"), style, ink_3);
 }

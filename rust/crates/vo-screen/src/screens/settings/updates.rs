@@ -708,7 +708,8 @@ fn uninstall_card(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
             let text = ui.tr("Don't turn the printer off. Klipper and Moonraker restart during the uninstall, and QIDI's touchscreen app takes this screen back when it's done.");
             y += para(ui, inner.x, y, inner.w, text, TextStyle::new(15.0, 600), warn, 3) + 8.0;
             if !job.message.is_empty() {
-                para(ui, inner.x, y, inner.w, &job.message, TextStyle::new(13.0, 400), ink_2, 3);
+                let message = vo_status::job_message(&job.message, s.language());
+                para(ui, inner.x, y, inner.w, message, TextStyle::new(13.0, 400), ink_2, 3);
             }
         }
     }

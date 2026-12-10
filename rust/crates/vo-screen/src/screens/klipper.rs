@@ -137,12 +137,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
             .as_ref()
             .and_then(|st| st.progress.as_ref())
             .filter(|p| p.state == "running" && p.index > 0)
-            .map(|p| match s.language() {
-                crate::data::i18n::Language::English => {
-                    format!("Step {} of {}: {}", p.index, p.steps.len(), p.steps[p.index - 1])
-                }
-                crate::data::i18n::Language::Russian => {
-                    format!("Шаг {} из {}: {}", p.index, p.steps.len(), p.steps[p.index - 1])
+            .map(|p| {
+                let name = crate::data::vo_status::progress_step(&p.steps[p.index - 1], s.language());
+                match s.language() {
+                    crate::data::i18n::Language::English => format!("Step {} of {}: {name}", p.index, p.steps.len()),
+                    crate::data::i18n::Language::Russian => format!("Шаг {} из {}: {name}", p.index, p.steps.len()),
                 }
             });
         let text = match step {

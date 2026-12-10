@@ -256,7 +256,7 @@ pub fn text(language: Language, source: &str) -> &str {
         }
         "Box busy" => "Бокс занят",
         "RGB effect" => "Эффект RGB",
-        "Holding" => "Поддержание",
+        "Holding" => "Держит",
         "Steady" => "Стабильно",
         "Completed" => "Завершено",
         "Nothing loaded" => "Филамент не загружен",

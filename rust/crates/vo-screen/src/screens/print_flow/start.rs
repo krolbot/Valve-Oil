@@ -20,7 +20,7 @@ use std::rc::Rc;
 
 const GAP: f32 = 12.0;
 const COLUMN: f32 = 232.0;
-const THUMB: f32 = 120.0;
+const THUMB: f32 = 150.0;
 const ROW: f32 = 26.0;
 const NOW_ROW: f32 = 34.0;
 const ROW_GAP: f32 = 5.0;

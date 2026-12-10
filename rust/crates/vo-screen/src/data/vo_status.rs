@@ -739,7 +739,8 @@ pub fn usb_reason(st: &Status, d: &UsbDrive, language: Language) -> Option<Strin
 /// Update now's and Check now's reasons in VO UI's words (`updates.blocked`).
 pub fn update_blocked_text(blocked_by: &[Blocker], language: Language) -> String {
     let none = language.select("Not available right now.", "Сейчас недоступно.");
-    reasons(blocked_by, none, language, |b| match (language, b.code.as_str()) {
+    let unknown = language.select("Not available now", "Сейчас недоступно");
+    reasons(blocked_by, none, unknown, |b| match (language, b.code.as_str()) {
         (Language::English, "run_in_progress") => Some("Available once the running update finishes."),
         (Language::Russian, "run_in_progress") => Some("Станет доступно после завершения текущего обновления."),
         (Language::English, "installer_busy") => {
@@ -811,7 +812,7 @@ pub fn screen_blocked_text(blocked_by: &[Blocker], language: Language) -> String
     reasons(
         blocked_by,
         language.select("Can't switch right now.", "Сейчас переключить экран нельзя."),
-        language,
+        language.select("Can't switch now", "Сейчас переключить нельзя"),
         |b| match (language, b.code.as_str()) {
             (Language::English, "printing") => {
                 Some("A print is running, paused, or starting. Switch once it finishes.")
@@ -857,7 +858,7 @@ pub fn screen_blocked_text(blocked_by: &[Blocker], language: Language) -> String
 fn reasons(
     blocked_by: &[Blocker],
     none: &str,
-    language: Language,
+    unknown: &str,
     worded: impl Fn(&Blocker) -> Option<&'static str>,
 ) -> String {
     if blocked_by.is_empty() {
@@ -868,10 +869,7 @@ fn reasons(
         .map(|b| match worded(b) {
             Some(t) => t.to_string(),
             None if b.code == "recovery_required" => sentence(&b.message),
-            None => match language {
-                Language::English => format!("Not available now: {}.", b.message),
-                Language::Russian => format!("Сейчас недоступно: {}.", b.message),
-            },
+            None => format!("{unknown}: {}.", b.message),
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -1131,6 +1129,13 @@ mod tests {
             s.waiting_lines(Language::English),
             vec!["Valve Oil 26.12.07.1 (this printer has 26.12.06.1)".to_string()]
         );
+    }
+
+    #[test]
+    fn an_unknown_screen_blocker_says_the_switch_cant_happen_now() {
+        let blocked = vec![Blocker { code: "odd".into(), message: "something".into() }];
+        assert_eq!(screen_blocked_text(&blocked, Language::English), "Can't switch now: something.");
+        assert_eq!(screen_blocked_text(&blocked, Language::Russian), "Сейчас переключить нельзя: something.");
     }
 
     #[test]

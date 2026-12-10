@@ -78,7 +78,8 @@ fn record_as_the_app_does(
     hits: &mut Vec<(crate::gfx::geom::Rect, screens::Action)>,
 ) -> Frame<screens::Action> {
     let spare = Frame { items: renderer.spare(), hits: std::mem::take(hits) };
-    let mut frame = screens::build_in(Ui::reusing(&renderer.fonts, &look.theme, None, spare), state, look, view);
+    let ui = Ui::reusing(&renderer.fonts, &look.theme, None, spare).language(state.language());
+    let mut frame = screens::build_in(ui, state, look, view);
     *hits = std::mem::take(&mut frame.hits);
     frame
 }

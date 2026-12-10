@@ -56,7 +56,7 @@ fn show_stop(s: &State) -> bool {
 /// Where the clock's right edge goes, left of Stop when Stop shows.
 fn clock_right(ui: &Ui<Action>, s: &State) -> f32 {
     if show_stop(s) {
-        800.0 - 16.0 - widgets::estop_width(ui, "Stop", 15.0) - 12.0
+        800.0 - 16.0 - widgets::estop_width(ui, ui.tr("Stop"), 15.0) - 12.0
     } else {
         800.0 - 16.0
     }
@@ -93,7 +93,7 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
     ui.push(Step::Box { r: Rect::new(RAIL, BAR - 1.0, 800.0 - RAIL, 1.0), radius: 0.0, fill: line, ring: None });
     let mid = (BAR - 1.0) / 2.0;
     if show_stop(s) {
-        let stop_w = widgets::estop_width(ui, "Stop", 15.0);
+        let stop_w = widgets::estop_width(ui, ui.tr("Stop"), 15.0);
         let stop = Rect::new(800.0 - 16.0 - stop_w, mid - 20.0, stop_w, 40.0);
         widgets::estop(ui, stop, ui.tr("Stop"), 15.0, Action::Stop);
     }

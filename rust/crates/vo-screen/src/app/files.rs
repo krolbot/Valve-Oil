@@ -439,7 +439,8 @@ impl App {
         let target = match self.view.setup.as_mut() {
             Some(setup) if !setup.choosing_mesh => {
                 let snapshot = setup.clone();
-                let mut ui: Ui<crate::screens::Action> = Ui::new(fonts, &self.look.theme, None);
+                let mut ui: Ui<crate::screens::Action> =
+                    Ui::new(fonts, &self.look.theme, None).language(self.state.language());
                 let max = print_setup::max_scroll(&mut ui, &self.state, &snapshot);
                 Some((&mut setup.scroll, max))
             }
