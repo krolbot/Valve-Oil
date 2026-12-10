@@ -1,5 +1,5 @@
 // One Shake&Tune result drawn as charts and tables, per tool.
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { Check, ChevronDown, TriangleAlert } from 'lucide-react'
 import { confirm } from '../ui'
 import { send } from '../control/common'
@@ -27,7 +27,11 @@ const deg = (v: number) => `${Math.round(v)}°`
 const secs = (v: number) => `${Math.round(v)}`
 const GOOD_BAND = 'rgb(27 175 122 / 0.13)'
 
-export function ShakeTuneResultView({ result, busy }: { result: ShakeTuneResult; busy: boolean }) {
+/**
+ * A result's charts depend only on the result and whether the printer is busy, so a page that re-renders for anything
+ * else (the live accelerometer's peaks, a print's progress) leaves them as they are.
+ */
+export const ShakeTuneResultView = memo(function ShakeTuneResultView({ result, busy }: { result: ShakeTuneResult; busy: boolean }) {
   return (
     <div className="grid gap-4">
       {result.warnings.length > 0 && (
@@ -48,7 +52,7 @@ export function ShakeTuneResultView({ result, busy }: { result: ShakeTuneResult;
       {result.summary.length > 0 && <ConsoleSummary lines={result.summary} />}
     </div>
   )
-}
+})
 
 function ConsoleSummary({ lines }: { lines: string[] }) {
   const [open, setOpen] = useState(false)

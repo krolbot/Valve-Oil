@@ -1,12 +1,11 @@
 // Tune → Motion (mockup C): a dark instrument panel with the accelerometer live, the tool rail and the inspector, and
 // a Shake&Tune result opened under it. Tune's Motion tab renders it.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Download, Trash2, X } from 'lucide-react'
 import { confirm, Spinner } from '../../ui'
 import { attempt } from '../../toast'
 import { send } from '../../control/common'
 import { useObject, usePrinter } from '../../../state/printer'
-import { useJob } from '../../../state/job'
 import { fmtDateTime } from '../bed-soak-format'
 import { Banner, usePrinterFlags } from '../common'
 import { ShakeTuneResultView } from '../ShakeTuneResults'
@@ -24,16 +23,19 @@ import './motion.css'
 import { t, type MessageKey } from '../../../i18n'
 
 export function MotionPanel() {
-  const live = useLiveAccel()
+  const status = shakeTuneStatus(useObject('vo_shaketune'))
+  const flags = usePrinterFlags()
+  // Only the state: the rest of the job (its progress, its time) changes all print long.
+  const jobState = usePrinter((s) => s.status.print_stats?.state as string | undefined)
+  const [starting, setStarting] = useState(false)
+  const holding = !!status.hold || starting
+  const live = useLiveAccel({ printing: flags.printing, holding })
   const loop = useMemo(() => new FrameLoop(), [])
   useEffect(() => {
     loop.start()
     return () => loop.stop()
   }, [loop])
 
-  const status = shakeTuneStatus(useObject('vo_shaketune'))
-  const flags = usePrinterFlags()
-  const job = useJob()
   const settings = usePrinter((s) => s.settings)
   const rt = settings.resonance_tester as Record<string, unknown> | undefined
   const chip = typeof rt?.accel_chip === 'string' ? rt.accel_chip : null
@@ -48,9 +50,7 @@ export function MotionPanel() {
   const range = holdRange(rt?.max_freq)
   const [holdAxis, setHoldAxis] = useState<'x' | 'y'>('x')
   const [holdFreq, setHoldFreq] = useState(42)
-  const [starting, setStarting] = useState(false)
-  const holding = !!status.hold || starting
-  const paused = job.state === 'paused'
+  const paused = jobState === 'paused'
   const block = holdBlock({ printing: flags.printing && !paused, paused, busy: flags.busy && !holding, running: !!running, homed: flags.homed, streaming: live.state === 'streaming' })
   const lastSent = useRef(0)
   const pendingSend = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -121,7 +121,13 @@ export function MotionPanel() {
   useEffect(() => {
     if (running && isMotionTool(running)) setTool(running)
   }, [running])
+  // A run started while the live view was paused streams it again, as vo-status does for a viewer still connected.
+  const resumeLive = live.resume
+  useEffect(() => {
+    if (running && live.state === 'idle') resumeLive()
+  }, [running, live.state, resumeLive])
   const seen = useRef<string | null | undefined>(undefined)
+  const scrollTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => {
     const last = status.lastResult
     if (seen.current === undefined) {
@@ -132,10 +138,12 @@ export function MotionPanel() {
       const tl = resultTool(last)
       if (tl && isMotionTool(tl)) setTool(tl)
       setOpened(last)
-      setTimeout(() => document.getElementById('motion-result')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300)
+      clearTimeout(scrollTimer.current)
+      scrollTimer.current = setTimeout(() => document.getElementById('motion-result')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300)
     }
     seen.current = last
   }, [status.lastResult, status.active])
+  useEffect(() => () => clearTimeout(scrollTimer.current), [])
 
   // A tool shows its newest result the first time it's picked.
   const autoOpened = useRef(new Set<string>())
@@ -144,6 +152,8 @@ export function MotionPanel() {
     autoOpened.current.add(id)
     setOpened((o) => o ?? path)
   }, [])
+
+  const closeResult = useCallback(() => setOpened(null), [])
 
   const select = (id: MotionTool) => {
     setTool(id)
@@ -202,7 +212,7 @@ export function MotionPanel() {
           )}
         </div>
       </div>
-      {opened && <OpenedResult path={opened} busy={flags.busy || status.active} onClose={() => setOpened(null)} />}
+      {opened && <OpenedResult path={opened} busy={flags.busy || status.active} onClose={closeResult} />}
     </div>
   )
 }
@@ -239,7 +249,8 @@ function Veil({ state, reason, onResume }: { state: string; reason: string | nul
   )
 }
 
-function OpenedResult({ path, busy, onClose }: { path: string; busy: boolean; onClose: () => void }) {
+/** The opened result, which renders again only when its own props change, not with every live update above it. */
+const OpenedResult = memo(function OpenedResult({ path, busy, onClose }: { path: string; busy: boolean; onClose: () => void }) {
   const state = useResult(path)
   const tool = (state?.result?.tool ?? resultTool(path)) as ShakeTuneTool | null
   const filename = path.split('/').pop() ?? path
@@ -272,4 +283,4 @@ function OpenedResult({ path, busy, onClose }: { path: string; busy: boolean; on
       {!state ? <Spinner /> : state.error ? <Banner>{state.error}</Banner> : state.result ? <ShakeTuneResultView result={state.result} busy={busy} /> : null}
     </section>
   )
-}
+})

@@ -100,6 +100,7 @@
     "paused": "Live view paused",
     "resume": "Resume",
     "printing": "The live view waits for the print to end",
+    "printing_reason": "A print is running or paused.",
     "unavailable": "Live view unavailable"
   },
   "result": {

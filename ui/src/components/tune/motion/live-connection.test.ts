@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LiveConnection, RETRY_DELAYS, type ConnectionState, type LiveEnv, type SocketLike } from './live-connection'
+import { HIDE_GRACE_MS, LiveConnection, RETRY_DELAYS, type ConnectionState, type LiveEnv, type SocketLike } from './live-connection'
 import { liveSocketUrl } from './live-url'
 
 class FakeSocket implements SocketLike {
@@ -104,12 +104,15 @@ describe('live connection', () => {
     expect(t.sockets).toHaveLength(1)
   })
 
-  it('closes the socket while the page is hidden and opens it again when shown', async () => {
+  it('closes the socket a few seconds after the page is hidden and opens it again when shown', async () => {
     const t = setup()
     t.conn.start()
     await flush()
     t.sockets[0].open()
     t.setHidden(true)
+    expect(t.sockets[0].closed).toBe(false)
+    expect(t.timers.map((x) => x.ms)).toEqual([HIDE_GRACE_MS])
+    t.timers.shift()!.fn()
     expect(t.sockets[0].closed).toBe(true)
     expect(t.states.at(-1)).toBe('hidden')
     expect(t.timers).toHaveLength(0)
@@ -117,6 +120,80 @@ describe('live connection', () => {
     await flush()
     expect(t.sockets).toHaveLength(2)
     expect(t.sockets[1].closed).toBe(false)
+  })
+
+  it('keeps the socket through a quick look at another tab', async () => {
+    const t = setup()
+    t.conn.start()
+    await flush()
+    t.sockets[0].open()
+    t.setHidden(true)
+    t.setHidden(false)
+    await flush()
+    expect(t.timers).toHaveLength(0)
+    expect(t.sockets).toHaveLength(1)
+    expect(t.sockets[0].closed).toBe(false)
+  })
+
+  it('closes at once when hidden during a hold', async () => {
+    const t = setup()
+    t.conn.start()
+    await flush()
+    t.sockets[0].open()
+    t.conn.hideAtOnce = true
+    t.setHidden(true)
+    expect(t.sockets[0].closed).toBe(true)
+    expect(t.states.at(-1)).toBe('hidden')
+  })
+
+  it('stays closed while a print runs, and opens when it ends', async () => {
+    const t = setup()
+    t.conn.block({ state: 'printing', reason: 'A print is running or paused.' })
+    t.conn.start()
+    await flush()
+    expect(t.sockets).toHaveLength(0)
+    expect(t.states).toEqual(['printing', 'printing'])
+    t.conn.block(null)
+    await flush()
+    expect(t.sockets).toHaveLength(1)
+    t.sockets[0].open()
+    // A print that starts closes it at once.
+    t.conn.block({ state: 'printing', reason: null })
+    expect(t.sockets[0].closed).toBe(true)
+    expect(t.states.at(-1)).toBe('printing')
+    expect(t.timers).toHaveLength(0)
+    // Hidden and shown again meanwhile, it still waits for the print.
+    t.setHidden(true)
+    t.timers.shift()?.fn()
+    t.setHidden(false)
+    await flush()
+    expect(t.sockets).toHaveLength(1)
+  })
+
+  it('closes once vo-status pauses the stream, and Resume opens it and resumes', async () => {
+    const t = setup()
+    t.conn.start()
+    await flush()
+    t.sockets[0].open()
+    t.sockets[0].receive('{"type":"state","state":"idle","reason":"Paused after 10 minutes without a test."}')
+    expect(t.states.at(-1)).toBe('idle')
+    expect(t.sockets[0].closed).toBe(true)
+    expect(t.timers).toHaveLength(0)
+    // Hidden and shown again, it stays paused.
+    t.setHidden(true)
+    t.timers.shift()?.fn()
+    t.setHidden(false)
+    await flush()
+    expect(t.sockets).toHaveLength(1)
+    expect(t.conn.resume()).toBe(true)
+    await flush()
+    expect(t.sockets).toHaveLength(2)
+    t.sockets[1].open()
+    expect(t.sockets[1].sent).toEqual(['{"resume":true}'])
+    // Resume on an open socket only sends.
+    expect(t.conn.resume()).toBe(true)
+    expect(t.sockets).toHaveLength(2)
+    expect(t.sockets[1].sent).toHaveLength(2)
   })
 
   it('doesn’t open while the page starts hidden', async () => {
@@ -132,7 +209,7 @@ describe('live connection', () => {
     t.conn.start()
     await flush()
     const delays: number[] = []
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i <= RETRY_DELAYS.length; i++) {
       t.sockets.at(-1)!.drop()
       expect(t.states.at(-1)).toBe('offline')
       const timer = t.timers.shift()!

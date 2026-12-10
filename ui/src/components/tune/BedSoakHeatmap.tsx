@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import { Toggle } from '../ui'
 import { navigate } from '../../lib/router'
@@ -12,7 +12,7 @@ const SIZE = 260
 const PAD = 2
 
 /** The fork's change-from-cold heat map: one mesh at a time, its flagged points, and the run's problems. */
-export function BedSoakHeatmap({ run }: { run: BedSoakRun }) {
+export const BedSoakHeatmap = memo(function BedSoakHeatmap({ run }: { run: BedSoakRun }) {
   const [theme] = useTheme()
   const [withHeight, setWithHeight] = useState(false)
   const [showAll, setShowAll] = useState(false)
@@ -208,4 +208,4 @@ export function BedSoakHeatmap({ run }: { run: BedSoakRun }) {
       )}
     </div>
   )
-}
+})
