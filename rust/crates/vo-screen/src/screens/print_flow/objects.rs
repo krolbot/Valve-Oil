@@ -77,11 +77,22 @@ pub fn parts(p: &Printer) -> Vec<(Part, PartState)> {
         .unwrap_or_default()
 }
 
-/// How many objects the file defines, and how many are left out.
+/// Klipper's named objects, as [`parts`] reads them.
+fn names(p: &Printer) -> impl Iterator<Item = &str> {
+    p.get("exclude_object", "objects").as_array().into_iter().flatten().filter_map(|o| o.get("name")?.as_str())
+}
+
+/// How many objects the file defines, and how many are left out: what [`parts`] gives, counted without building
+/// the parts and their outlines, since Tune and the page's checks ask for it every frame.
 pub fn count(p: &Printer) -> (usize, usize) {
-    let all = parts(p);
-    let out = all.iter().filter(|(_, st)| *st == PartState::LeftOut).count();
-    (all.len(), out)
+    let excluded = p.get("exclude_object", "excluded_objects").as_array();
+    let left_out = |name: &str| excluded.is_some_and(|a| a.iter().any(|v| v.as_str() == Some(name)));
+    names(p).fold((0, 0), |(all, out), name| (all + 1, out + usize::from(left_out(name))))
+}
+
+/// Whether the file defines any objects.
+pub fn any(p: &Printer) -> bool {
+    names(p).next().is_some()
 }
 
 /// `partLabel`: Klipper's object names as people read them.
@@ -315,5 +326,19 @@ mod tests {
         assert_eq!(count(&p), (3, 1));
         assert_eq!(label("clip_1"), "clip 1");
         assert_eq!(count(&Printer::default()), (0, 0));
+        assert!(any(&p) && !any(&Printer::default()));
+    }
+
+    #[test]
+    fn the_count_is_the_parts() {
+        let mut p = Printer::default();
+        p.merge(&json!({"exclude_object": {
+            "objects": [{"name": "a"}, {"center": [1, 2]}, {"name": "b"}, {"name": "c"}],
+            "excluded_objects": ["b", "gone", "c"],
+        }}));
+        let all = parts(&p);
+        let out = all.iter().filter(|(_, st)| *st == PartState::LeftOut).count();
+        assert_eq!(count(&p), (all.len(), out));
+        assert_eq!(count(&p), (3, 2));
     }
 }

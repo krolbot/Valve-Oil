@@ -135,7 +135,7 @@ fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintVi
     let message = s.printer.text("print_stats", "message").trim().to_string();
     let resuming = s.printer.get("vo_pause_timeout", "resuming").as_bool() == Some(true);
     let paused = job.state == JobState::Paused && !resuming;
-    if let Some(reason) = pause_reason(s).filter(|_| paused) {
+    if let Some(reason) = paused.then(|| pause_reason(s)).flatten() {
         pause_card(ui, tiles, &reason);
     } else if paused && !message.is_empty() {
         message_box(ui, tiles, &message, false);

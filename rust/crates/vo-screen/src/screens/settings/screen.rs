@@ -44,37 +44,29 @@ pub fn viewport() -> Rect {
 
 /// How far the separate language row makes Settings → Screen overflow.
 pub fn max_scroll(ui: &Ui<Action>, s: &State) -> f32 {
-    (content_height(ui, s) - viewport().h).max(0.0)
+    overflow(content_height(ui, note(ui, s).as_deref()))
 }
 
-/// Draw Settings → Screen in a clipped child frame so off-screen controls cannot be tapped.
+fn overflow(content: f32) -> f32 {
+    (content - viewport().h).max(0.0)
+}
+
+/// Draw Settings → Screen clipped to its viewport, so off-screen controls cannot be tapped. The note under the app
+/// choice and the overflow are worked out once a frame.
 pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local) {
-    let scroll = local.screen_scroll.clamp(0.0, max_scroll(ui, s));
-    let mut body = Ui::new(ui.fonts, ui.theme, ui.pressed.clone()).language(ui.locale());
-    draw_rows(&mut body, s, look, scroll);
-    let frame = body.finish();
-    for item in frame.items {
-        ui.push_item(item);
-    }
+    let note = note(ui, s);
+    let extra = overflow(content_height(ui, note.as_deref()));
+    let scroll = local.screen_scroll.clamp(0.0, extra);
+    let hits = ui.hit_count();
+    draw_rows(ui, s, look, scroll, note.as_deref());
     crate::screens::files::mask(ui, viewport(), crate::screens::frame::RAIL, 800.0);
-    let extra = max_scroll(ui, s);
     if extra > 0.0 {
         let v = viewport();
         let height = v.h * v.h / (v.h + extra);
         let r = Rect::new(v.right() - 5.0, v.y + scroll / extra * (v.h - height), 3.0, height);
         ui.push(Step::Box { r, radius: 1.5, fill: ui.theme.ink_3, ring: None });
     }
-    for (hit, action) in frame.hits {
-        if let Some(hit) = clip(hit, viewport()) {
-            ui.hit(hit, action);
-        }
-    }
-}
-
-fn clip(r: Rect, to: Rect) -> Option<Rect> {
-    let (x, y) = (r.x.max(to.x), r.y.max(to.y));
-    let (right, bottom) = (r.right().min(to.right()), r.bottom().min(to.bottom()));
-    (right > x && bottom > y).then(|| Rect::new(x, y, right - x, bottom - y))
+    ui.clip_hits(hits, viewport());
 }
 
 fn note(ui: &Ui<Action>, s: &State) -> Option<String> {
@@ -99,17 +91,16 @@ fn note(ui: &Ui<Action>, s: &State) -> Option<String> {
     note
 }
 
-fn content_height(ui: &Ui<Action>, s: &State) -> f32 {
-    let app_h = super::row_height(ui, viewport().w, note(ui, s).as_deref(), 55.0);
+fn content_height(ui: &Ui<Action>, note: Option<&str>) -> f32 {
+    let app_h = super::row_height(ui, viewport().w, note, 55.0);
     52.0 + 52.0 + 52.0 + 52.0 + 54.0 + 1.0 + app_h + 10.0 + 56.0 + 56.0
 }
 
-fn draw_rows(ui: &mut Ui<Action>, s: &State, look: &Look, scroll: f32) {
+fn draw_rows(ui: &mut Ui<Action>, s: &State, look: &Look, scroll: f32, note: Option<&str>) {
     let c = Rect::new(CONTENT.x, CONTENT.y - scroll, CONTENT.w, CONTENT.h);
     let u = &s.system.updates;
     let screen = u.status.as_ref().and_then(|st| st.screen.as_ref());
-    let note = note(ui, s);
-    let app_h = super::row_height(ui, c.w, note.as_deref(), 55.0);
+    let app_h = super::row_height(ui, c.w, note, 55.0);
     let top = Rect::new(c.x, c.y, c.w, 52.0 + 52.0 + 52.0 + 52.0 + 54.0 + 1.0 + app_h);
     widgets::card(ui, top);
 
@@ -171,7 +162,7 @@ fn draw_rows(ui: &mut Ui<Action>, s: &State, look: &Look, scroll: f32) {
     super::saver::row_button(ui, s, r.right(), r.center_y());
 
     // Touchscreen app: the VO screen or QIDI's app, through the status service's switch.
-    let r = row(ui, Rect::new(top.x, top.y + 262.0, top.w, app_h + 1.0), "Touchscreen app", note.as_deref(), false);
+    let r = row(ui, Rect::new(top.x, top.y + 262.0, top.w, app_h + 1.0), "Touchscreen app", note, false);
     let selected = screen.map_or("valve_oil", |sc| sc.selected.as_str());
     let off = u.screen_disabled() || screen.is_none_or(|sc| !sc.switch.allowed);
     let fallback = screen.is_some_and(|sc| sc.fallback);

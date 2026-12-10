@@ -51,7 +51,8 @@ its whole frame whenever the state changes.
 
 The frame (rail and top bar) is drawn after the screen, so it covers anything a screen scrolls under the top bar; a
 scrolling screen covers the rest of what scrolled out with `screens::files::mask`, and a finger's drag reaches it as
-a `Gesture::Drag`. Pickers and other things that open over a screen are drawn after the frame. `ui::toggle` is VO
+a `Gesture::Drag`, at most every 16 ms and only the latest one, since each drag is measured from where the finger
+went down. Pickers and other things that open over a screen are drawn after the frame. `ui::toggle` is VO
 UI's switch and `ui::picker` a list of choices over the screen, for what a `<select>` does in VO UI.
 
 Objects a screen reads must be subscribed: add them to `SUBSCRIBE` in `src/data/printer.rs`, or to `SUBSCRIBE_FIELDS`

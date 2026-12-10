@@ -1,8 +1,9 @@
 //! The event loop. Moonraker's thread, the touchscreen's thread, and short-lived workers (thumbnails, the status
 //! service) send [`Event`]s; the loop applies each to the state, carries out what touches ask, and draws a frame when
 //! something changed. Klipper's status comes once a second and takes the charts' sample with it, so each update makes
-//! one frame ([`pace`]); a touch's shows at once. With nothing changing and nothing animating (the Clock screensaver,
-//! Control → Lights' preview), the loop sleeps until the next second's temperature sample.
+//! one frame ([`pace`]); a touch's shows at once, and a finger's drag at most once a frame of the panel. Only Control →
+//! Lights' effect preview between prints and the Clock screensaver animate, each on a timer of its own; otherwise, with
+//! nothing changing, the loop sleeps until the next second's temperature sample.
 
 mod pace;
 mod print_flow;
@@ -48,8 +49,11 @@ const IDENTITY_EVERY: Duration = Duration::from_secs(60);
 /// How long a subscription that would leave something out waits before it's sent, so leaving Move and coming back,
 /// or a page that shows for a moment, doesn't make Klipper send every client's whole status twice.
 const NARROW_AFTER: Duration = Duration::from_secs(1);
-/// Frame step for the RGB effect previews while Control → Lights is open.
+/// Frame step for the RGB effect previews while Control → Lights is open between prints.
 const LIGHT_PREVIEW_STEP: Duration = Duration::from_millis(75);
+/// The least time between frames a finger's drag draws: the panel shows at most 60 frames a second, and the
+/// touchscreen reports a moving finger more often than that.
+const DRAG_EVERY: Duration = Duration::from_millis(16);
 /// How long a file whose metadata Moonraker refused waits before it's asked for again, unless Moonraker says the file
 /// changed first.
 const META_RETRY: Duration = Duration::from_secs(60);
@@ -215,6 +219,11 @@ pub struct App {
     saver_previews_at: Option<Instant>,
     /// Next animation tick for Control → Lights RGB effect previews.
     light_preview_at: Option<Instant>,
+    /// A drag that came sooner than [`DRAG_EVERY`] after the last one shown: from where the finger went down, to
+    /// where it is now. Only the latest counts, since every drag is measured from where the finger went down.
+    drag: Option<((f32, f32), (f32, f32))>,
+    /// When the next drag may be shown.
+    drag_at: Option<Instant>,
     clock_frame_at: Option<Instant>,
     /// The moment Settings' screensaver drawings show, from when it opened until it's left.
     previews_now: Option<f64>,
@@ -286,6 +295,8 @@ impl App {
             roots: HashMap::new(),
             saver_previews_at: None,
             light_preview_at: None,
+            drag: None,
+            drag_at: None,
             clock_frame_at: None,
             previews_now: None,
             previews_todo: Vec::new(),
@@ -321,10 +332,11 @@ impl App {
         }
     }
 
-    /// Drops the program's pages the screen on show doesn't run (`panel::memory`). Returns the kilobytes dropped.
+    /// Drops the program's pages the screen on show doesn't run (`panel::memory`). Returns the kilobytes dropped, which
+    /// are counted only for the log.
     fn trim(&mut self) -> u64 {
         self.trimmed_at = Some(Instant::now());
-        crate::panel::memory::trim_program()
+        crate::panel::memory::trim_program(self.log.is_some())
     }
 
     pub fn run(&mut self, rx: Receiver<Event>) {
@@ -349,7 +361,7 @@ impl App {
             }
             let now = Instant::now();
             if let Some(g) = self.gestures.poll(now) {
-                self.gesture(g);
+                self.gesture_at(g, now);
             }
             self.print_tick(now);
             self.probe_notice_tick(now);
@@ -376,28 +388,38 @@ impl App {
                     self.request_identity();
                 }
             }
-            if self.light_animating() {
-                if self.light_preview_at.is_none_or(|at| now >= at) {
-                    self.state.now = format::now();
-                    self.dirty = true;
-                    self.light_preview_at = Some(now + LIGHT_PREVIEW_STEP);
-                }
-            } else {
-                self.light_preview_at = None;
-            }
+            self.timers(now);
             self.system_tick(now);
             self.clock_tick(now);
             self.subscription_tick(now);
         }
     }
 
-    /// Whether Control → Lights shows an RGB preview that moves: the effect picker, or an effect other than Solid. Printer
-    /// status moves only between prints; during one it shows the print's progress.
+    /// The loop's own timers: a drag waiting for its frame, and Control → Lights' effect preview.
+    fn timers(&mut self, now: Instant) {
+        if self.drag.is_some() && self.drag_at.is_none_or(|at| now >= at) {
+            self.drag_now(now);
+        }
+        if self.light_animating() {
+            if self.light_preview_at.is_none_or(|at| now >= at) {
+                self.state.now = format::now();
+                self.dirty = true;
+                self.light_preview_at = Some(now + LIGHT_PREVIEW_STEP);
+            }
+        } else {
+            self.light_preview_at = None;
+        }
+    }
+
+    /// Whether Control → Lights shows an RGB preview that moves: the effect picker, or an effect other than Solid,
+    /// between prints. During a print every preview holds still (the strips draw one moment, `control::led_time`), and
+    /// Printer status shows the print's progress; the printer's own lights are untouched.
     fn light_animating(&self) -> bool {
         if self.view.standby
             || self.view.tab != Tab::Control
             || self.view.control.sub != control::Sub::Lights
             || !crate::data::lights::has_rgb(&self.state.printer)
+            || control::print_progress(&self.state).is_some()
         {
             return false;
         }
@@ -405,7 +427,7 @@ impl App {
             return true;
         }
         match crate::data::lights::LightState::read(&self.state.printer).effect {
-            Some(crate::data::lights::Effect::Status) => control::print_progress(&self.state).is_none(),
+            Some(crate::data::lights::Effect::Status) => true,
             Some(e) => e.has_period(),
             None => false,
         }
@@ -428,6 +450,11 @@ impl App {
             self.state.printer.sample();
             self.state.now = format::now();
             self.dirty = true;
+            // The Clock screensaver's frame is drawn with the sample: its next one is a step after, so the second's
+            // update wakes the loop for one of the Clock's frames rather than between them.
+            if self.clock_frame_at.is_some() {
+                self.clock_frame_at = Some(now + Duration::from_secs_f64(1.0 / screens::saver::CLOCK_FPS));
+            }
         }
     }
 
@@ -442,6 +469,7 @@ impl App {
             self.pace.due(),
             self.saver_previews_at,
             self.light_preview_at,
+            self.drag.and(self.drag_at),
             self.clock_frame_at,
             self.probe_notice_due(),
         ]
@@ -597,7 +625,7 @@ impl App {
                 }
                 if let Some(g) = self.gestures.touch(t, at) {
                     self.touch_at = Some(at);
-                    self.gesture(g);
+                    self.gesture_at(g, at);
                     self.tap = tap.map(|tap| probe::Tap { handled: Some(Instant::now()), ..tap });
                 }
             }
@@ -644,7 +672,38 @@ impl App {
         }
     }
 
+    #[cfg(test)]
     fn gesture(&mut self, g: Gesture) {
+        self.gesture_at(g, Instant::now());
+    }
+
+    /// Acts on what a finger did at `now`.
+    fn gesture_at(&mut self, g: Gesture, now: Instant) {
+        if let Gesture::Drag { from, to } = g {
+            // Shown at most every DRAG_EVERY; a drag sooner waits for that, and a later one takes its place.
+            self.drag = Some((from, to));
+            if self.drag_at.is_none_or(|at| now >= at) {
+                self.drag_now(now);
+            }
+            return;
+        }
+        // A drag waiting to be shown comes first, so the finger's last place counts before it lifts or presses.
+        if self.drag.is_some() {
+            self.drag_now(now);
+        }
+        self.drag_at = None;
+        self.gestured(g);
+    }
+
+    /// Shows the drag waiting, if any.
+    fn drag_now(&mut self, now: Instant) {
+        if let Some((from, to)) = self.drag.take() {
+            self.drag_at = Some(now + DRAG_EVERY);
+            self.gestured(Gesture::Drag { from, to });
+        }
+    }
+
+    fn gestured(&mut self, g: Gesture) {
         if self.probe_notice_shown() {
             return self.probe_notice_gesture(g);
         }
@@ -1024,7 +1083,11 @@ impl App {
             }
             _ => {}
         }
-        self.dirty = true;
+        // A command's answer and the case light's background writes change nothing on screen; a refused one says so
+        // with a toast, which draws.
+        if !matches!(why, Req::Action | Req::CaselightBg) {
+            self.dirty = true;
+        }
         match why {
             Req::Info => {
                 let state = v["klippy_state"].as_str().unwrap_or("");

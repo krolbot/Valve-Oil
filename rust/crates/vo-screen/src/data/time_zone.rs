@@ -34,8 +34,15 @@ pub fn region(name: &str) -> &str {
 
 /// The regions to pick from: the named ones that have zones, in order, then UTC.
 pub fn regions(zones: &[String]) -> Vec<&'static str> {
-    let mut out: Vec<&'static str> =
-        tz::REGIONS.iter().copied().filter(|r| zones.iter().any(|z| region(z) == *r)).collect();
+    // One pass over the zones, since the Time zone page asks every frame.
+    let mut present = vec![false; tz::REGIONS.len()];
+    for z in zones {
+        let r = region(z);
+        if let Some(i) = tz::REGIONS.iter().position(|named| *named == r) {
+            present[i] = true;
+        }
+    }
+    let mut out: Vec<&'static str> = tz::REGIONS.iter().zip(&present).filter(|(_, p)| **p).map(|(r, _)| *r).collect();
     out.push(UTC_REGION);
     out
 }

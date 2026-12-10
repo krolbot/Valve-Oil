@@ -10,11 +10,12 @@
 
 use super::frame::{BAR, CONTENT, RAIL};
 use super::Action;
-use crate::data::files::{filament_summary, file_tools, outcome, Entry, Outcome, Sort};
+use crate::data::files::{filament_summary, Entry, Outcome, PastPrint, Sort};
 use crate::data::format;
 use crate::data::state::State;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
+use crate::gfx::hash::FxHashMap;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
 use crate::ui::frame::Ui;
@@ -146,19 +147,16 @@ pub fn usb_present(s: &State, view: &FilesView) -> bool {
 
 /// What the grid or list holds: the root's files on Files, its folders but USB on Folders, and elsewhere the
 /// folder's folders and then its files, the files in the chosen order.
-fn items<'a>(s: &'a State, view: &FilesView) -> Vec<Item<'a>> {
-    let Some(listing) = s.files.listing.as_ref().filter(|l| l.path == view.path) else { return Vec::new() };
+/// Walked without collecting them, since each frame and each scroll counts them and takes the few on screen.
+fn items<'a>(s: &'a State, view: &FilesView) -> impl Iterator<Item = Item<'a>> + Clone {
+    let listing = s.files.listing.as_ref().filter(|l| l.path == view.path);
     let root = view.path.is_empty();
-    let folders = !root || view.tab == FilesTab::Folders;
-    let files = !root || view.tab == FilesTab::Files;
-    let mut out: Vec<Item> = Vec::new();
-    if folders {
-        out.extend(listing.dirs.iter().filter(|d| !(root && d.path == USB)).map(Item::Folder));
-    }
-    if files {
-        out.extend(s.files.order.iter().filter_map(|&i| listing.files.get(i)).map(Item::File));
-    }
-    out
+    let folders = listing.filter(|_| !root || view.tab == FilesTab::Folders);
+    let files = listing.filter(|_| !root || view.tab == FilesTab::Files);
+    let folders = folders.into_iter().flat_map(|l| l.dirs.iter()).filter(move |d| !(root && d.path == USB));
+    let order = files.map_or(&[][..], |_| s.files.order.as_slice());
+    let files = order.iter().filter_map(move |&i| listing.and_then(|l| l.files.get(i)));
+    folders.map(Item::Folder).chain(files.map(Item::File))
 }
 
 /// The area the grid or list scrolls in.
@@ -211,10 +209,13 @@ fn visible_range(layout: Layout, n: usize, scroll: f32) -> std::ops::Range<usize
 /// pictures for.
 pub fn visible_files(s: &State, view: &FilesView) -> (Vec<String>, u32) {
     let all = items(s, view);
-    let scroll = view.scroll.clamp(0.0, max_scroll(view.layout, all.len()));
+    let n = all.clone().count();
+    let scroll = view.scroll.clamp(0.0, max_scroll(view.layout, n));
     let size = if view.layout == Layout::Grid { GRID_THUMB } else { LIST_THUMB };
-    let paths = all[visible_range(view.layout, all.len(), scroll)]
-        .iter()
+    let range = visible_range(view.layout, n, scroll);
+    let paths = all
+        .skip(range.start)
+        .take(range.len())
         .filter_map(|it| match it {
             Item::File(e) => Some(e.path.clone()),
             Item::Folder(_) => None,
@@ -223,9 +224,45 @@ pub fn visible_files(s: &State, view: &FilesView) -> (Vec<String>, u32) {
     (paths, size)
 }
 
+/// Each shown thing's last result (New for folders) from one walk over the history, as `files::outcome` gives
+/// each file.
+fn outcomes(history: &[PastPrint], shown: &[Item]) -> Vec<Outcome> {
+    let index: FxHashMap<&str, usize> = shown
+        .iter()
+        .enumerate()
+        .filter_map(|(i, it)| match it {
+            Item::File(e) => Some((e.path.as_str(), i)),
+            Item::Folder(_) => None,
+        })
+        .collect();
+    let mut last: Vec<Option<&str>> = vec![None; shown.len()];
+    let mut completed = vec![0usize; shown.len()];
+    if !index.is_empty() {
+        for j in history {
+            let Some(&i) = index.get(j.filename.as_str()) else { continue };
+            let Item::File(e) = shown[i] else { continue };
+            if j.start_time < e.modified {
+                continue;
+            }
+            last[i].get_or_insert(j.status.as_str());
+            completed[i] += (j.status == "completed") as usize;
+        }
+    }
+    last.iter()
+        .zip(completed)
+        .map(|(last, completed)| match *last {
+            None => Outcome::New,
+            Some("completed") => Outcome::Printed(completed),
+            Some("cancelled") => Outcome::Cancelled,
+            Some("in_progress") => Outcome::Printing,
+            Some(_) => Outcome::Failed,
+        })
+        .collect()
+}
+
 /// How many things the grid or list holds, for the scroll limit.
 pub fn item_count(s: &State, view: &FilesView) -> usize {
-    items(s, view).len()
+    items(s, view).count()
 }
 
 fn clip(r: Rect, to: Rect) -> Option<Rect> {
@@ -248,13 +285,14 @@ pub fn mask(ui: &mut Ui<Action>, v: Rect, left: f32, right: f32) {
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
-    let all = items(s, view);
+    let items = items(s, view);
+    let n = items.clone().count();
     let v = viewport();
-    let scroll = view.scroll.clamp(0.0, max_scroll(view.layout, all.len()));
+    let scroll = view.scroll.clamp(0.0, max_scroll(view.layout, n));
     let listing = s.files.listing.as_ref().filter(|l| l.path == view.path);
 
     // The files first, then the page over what scrolled out, then the top row over that.
-    if all.is_empty() {
+    if n == 0 {
         let msg = if let Some(e) = &s.files.error {
             match s.language() {
                 crate::data::i18n::Language::English => format!("Couldn’t open this folder: {e}"),
@@ -281,8 +319,12 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
     } else {
         match view.layout {
             Layout::Grid => {
-                for i in visible_range(Layout::Grid, all.len(), scroll) {
-                    grid_card(ui, s, all[i], item_rect(Layout::Grid, i, scroll), v);
+                let range = visible_range(Layout::Grid, n, scroll);
+                let shown: Vec<Item> = items.skip(range.start).take(range.len()).collect();
+                let results = outcomes(&s.files.history, &shown);
+                for (i, (&item, o)) in shown.iter().zip(results).enumerate() {
+                    let i = range.start + i;
+                    grid_card(ui, s, item, o, item_rect(Layout::Grid, i, scroll), v);
                 }
                 mask(ui, v, RAIL, 800.0);
             }
@@ -290,10 +332,14 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
                 let t = ui.theme;
                 let (surface, line) = (t.surface, t.line);
                 // The card ends under its last row when the rows don't fill the screen.
-                let v = Rect::new(v.x, v.y, v.w, (all.len() as f32 * ROW_H).min(v.h));
+                let v = Rect::new(v.x, v.y, v.w, (n as f32 * ROW_H).min(v.h));
                 ui.push(Step::Box { r: v, radius: 14.0, fill: surface, ring: None });
-                for i in visible_range(Layout::List, all.len(), scroll) {
-                    list_row(ui, s, all[i], item_rect(Layout::List, i, scroll), i > 0, v);
+                let range = visible_range(Layout::List, n, scroll);
+                let shown: Vec<Item> = items.skip(range.start).take(range.len()).collect();
+                let results = outcomes(&s.files.history, &shown);
+                for (i, (&item, o)) in shown.iter().zip(results).enumerate() {
+                    let i = range.start + i;
+                    list_row(ui, s, item, o, item_rect(Layout::List, i, scroll), i > 0, v);
                 }
                 mask(ui, v, RAIL, 800.0);
                 ui.push(Step::Box {
@@ -426,7 +472,10 @@ fn pill_width(ui: &Ui<Action>, size: f32, o: Outcome) -> f32 {
 /// The line under a file's name: the first filament's color, its types, and the slicer's time.
 fn facts(s: &State, e: &Entry) -> (Option<Color>, String) {
     let Some(meta) = s.files.meta(&e.path) else { return (None, String::new()) };
-    let color = file_tools(meta).0.first().and_then(|t| t.color);
+    // The first tool's color, as `file_tools` gives it, without building every tool.
+    let first = meta.tools.first().map_or(0, |&t| t as usize);
+    let color =
+        meta.filament_colors.get(first).and_then(|c| crate::data::qbox::color(&serde_json::Value::String(c.clone())));
     let parts: Vec<String> = [filament_summary(meta), meta.estimated_time.map(|t| format::duration(t, s.language()))]
         .into_iter()
         .flatten()
@@ -501,7 +550,7 @@ fn folder_line(s: &State, e: &Entry) -> String {
 }
 
 /// The mockups' grid card.
-fn grid_card(ui: &mut Ui<Action>, s: &State, item: Item, r: Rect, v: Rect) {
+fn grid_card(ui: &mut Ui<Action>, s: &State, item: Item, o: Outcome, r: Rect, v: Rect) {
     let t = ui.theme;
     let (surface, line, inset, ink, ink_3, accent_ink) = (t.surface, t.line, t.inset, t.ink, t.ink_3, t.accent_ink);
     let action = match item {
@@ -524,7 +573,7 @@ fn grid_card(ui: &mut Ui<Action>, s: &State, item: Item, r: Rect, v: Rect) {
         }
         Item::File(e) => {
             picture(ui, s, pic, Some(&e.path), GRID_THUMB, Icon::Layers, 26.0, ink_3);
-            outcome_pill(ui, pic.x + 6.0, pic.y + 6.0, 12.0, outcome(&s.files.history, &e.path, e.modified));
+            outcome_pill(ui, pic.x + 6.0, pic.y + 6.0, 12.0, o);
             widgets::text_fit(
                 ui,
                 tx,
@@ -558,7 +607,7 @@ fn corner_cut(card: Rect, y: f32) -> f32 {
 }
 
 /// The mockups' list row.
-fn list_row(ui: &mut Ui<Action>, s: &State, item: Item, r: Rect, border: bool, v: Rect) {
+fn list_row(ui: &mut Ui<Action>, s: &State, item: Item, o: Outcome, r: Rect, border: bool, v: Rect) {
     let t = ui.theme;
     let (line, inset, ink, ink_3, hover, accent_ink) = (t.line, t.inset, t.ink, t.ink_3, t.hover_2, t.accent_ink);
     let action = match item {
@@ -586,7 +635,6 @@ fn list_row(ui: &mut Ui<Action>, s: &State, item: Item, r: Rect, border: bool, v
         }
         Item::File(e) => {
             picture(ui, s, pic, Some(&e.path), LIST_THUMB, Icon::Layers, 18.0, ink_3);
-            let o = outcome(&s.files.history, &e.path, e.modified);
             let pw = pill_width(ui, 13.0, o);
             let px = chevron_x - 12.0 - pw;
             outcome_pill(ui, px, cy - (lh(13.0) + 8.0) / 2.0, 13.0, o);
@@ -622,6 +670,50 @@ mod tests {
     }
 
     #[test]
+    fn a_cards_color_is_its_first_tools() {
+        use crate::data::files::file_tools;
+        use crate::data::job::FileMeta;
+        let colors = vec!["#112233".to_string(), "#445566".to_string(), "#778899".to_string()];
+        for (tools, filament_colors) in
+            [(vec![], colors.clone()), (vec![2, 0], colors.clone()), (vec![5], colors.clone()), (vec![], vec![])]
+        {
+            let mut s = state(1);
+            let meta = FileMeta { tools, filament_colors, ..FileMeta::default() };
+            s.files.meta.insert("f0.gcode".into(), Some(meta.clone()));
+            let entry = s.files.listing.as_ref().unwrap().files[0].clone();
+            assert_eq!(facts(&s, &entry).0, file_tools(&meta).0.first().and_then(|t| t.color), "{meta:?}");
+        }
+    }
+
+    #[test]
+    fn the_shown_results_are_each_files_own() {
+        use crate::data::files::outcome;
+        let job = |i: usize, start: f64, status: &str| PastPrint {
+            job_id: String::new(),
+            filename: format!("f{i}.gcode"),
+            start_time: start,
+            status: status.into(),
+        };
+        let statuses = ["completed", "cancelled", "in_progress", "error", "completed", "klippy_shutdown"];
+        let history: Vec<PastPrint> =
+            (0..120).rev().map(|k| job((k * 7) % 13, k as f64 / 10.0, statuses[(k * 5) % statuses.len()])).collect();
+        let s = state(16);
+        let view = FilesView { tab: FilesTab::Folders, ..FilesView::default() };
+        let mut shown: Vec<Item> = items(&s, &view).collect();
+        shown.extend(items(&s, &FilesView::default()));
+        let expect: Vec<Outcome> = shown
+            .iter()
+            .map(|it| match it {
+                Item::File(e) => outcome(&history, &e.path, e.modified),
+                Item::Folder(_) => Outcome::New,
+            })
+            .collect();
+        assert!(expect.iter().any(|o| matches!(o, Outcome::Printed(n) if *n > 1)));
+        assert!(expect.contains(&Outcome::New) && expect.contains(&Outcome::Cancelled));
+        assert_eq!(outcomes(&history, &shown), expect);
+    }
+
+    #[test]
     fn only_files_on_screen_are_visible() {
         let s = state(40);
         let mut view = FilesView::default();
@@ -642,7 +734,6 @@ mod tests {
         let s = state(3);
         let view = FilesView { tab: FilesTab::Folders, ..FilesView::default() };
         let names: Vec<String> = items(&s, &view)
-            .into_iter()
             .map(|it| match it {
                 Item::Folder(e) => format!("dir {}", e.name),
                 Item::File(e) => e.name.clone(),

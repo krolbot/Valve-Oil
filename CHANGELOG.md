@@ -118,6 +118,7 @@
 - Valve Oil UI no longer keeps asking Moonraker for the details of a file it has none for, such as one on a USB drive it hasn't read yet. It asks again after the next file change or 2 minutes later.
 - Valve Oil UI's G-code preview asks before loading a file big enough to strain the device's memory, above 200 MB on a computer with 8 GB or more, 100 MB with 4 GB, and 50 MB on a phone. Loading a big file uses about half the memory it did, and following a print adds only the newly printed moves to the layer.
 - Downloading several files as a zip during a print now stores them without compressing, so Moonraker takes less of the printer's CPU beside the print.
+- The VO screen uses less of the printer's CPU. Control → Lights and its effect picker now show the effects standing still during a print, while the printer's lights keep running the one you chose. Between prints they move as before. Dialogs, scrolling, the Objects page, and the screensavers take less work to draw and look the same. On Settings → Updates, the install progress card no longer draws steps below its bottom edge when the list is long.
 
 ## 26.12.03.2
 - Set up an existing Spoolman server in Valve Oil UI under **Settings → Add-ons** without editing `moonraker.conf`. It accepts HTTP and HTTPS and keeps the spool assignments already saved for your slots. The printer checks the address before saving and restarts Moonraker only while it's idle. If Moonraker doesn't restart, the address you had is put back. See [Spoolman](docs/spoolman.md).

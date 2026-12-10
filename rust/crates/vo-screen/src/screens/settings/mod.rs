@@ -436,7 +436,14 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
     let mut w = 600.0;
     let (title, body, strong, act_label, kind): (String, String, bool, &str, ButtonKind) = match ask {
         Ask::UpdateNow => {
-            let st = u.status.clone().unwrap_or_default();
+            let none;
+            let st = match &u.status {
+                Some(st) => st,
+                None => {
+                    none = crate::data::vo_status::Status::default();
+                    &none
+                }
+            };
             let (text, strong) = st.confirm_text(s.language());
             let label = if st.update_now_view().action == crate::data::vo_status::UpdateAction::Continue {
                 "Continue the update"
