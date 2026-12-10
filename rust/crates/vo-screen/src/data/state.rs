@@ -99,6 +99,10 @@ pub struct State {
 }
 
 impl State {
+    pub fn language(&self) -> crate::data::i18n::Language {
+        self.system.prefs.language
+    }
+
     /// Takes Fluidd's `uiSettings` (`server.database.get_item` namespace `fluidd`, key `uiSettings`); true when what the
     /// screens show from it changed.
     pub fn set_fluidd_settings(&mut self, v: &Value) -> bool {

@@ -134,8 +134,8 @@ pub fn keypad<A: Clone + PartialEq>(ui: &mut Ui<A>, screen: Rect, look: &KeypadL
         let kr = Rect::new(inner.x + col * (kw + KEY_GAP), grid_y + row * (KEY_H + KEY_GAP), kw, KEY_H);
         let label = match key {
             Key::Digit(d) => Label::new(digits[*d as usize], 20.0),
-            Key::Off => Label::new("Off", 20.0),
-            _ => Label::new("", 20.0).icon(Icon::Delete, 22.0),
+            Key::Off => Label::new(ui.tr("Off"), 20.0),
+            _ => Label::new(ui.tr(""), 20.0).icon(Icon::Delete, 22.0),
         };
         widgets::button(ui, kr, ButtonKind::Plain, label, on_key(*key), true);
     }
@@ -145,12 +145,12 @@ pub fn keypad<A: Clone + PartialEq>(ui: &mut Ui<A>, screen: Rect, look: &KeypadL
         ui,
         Rect::new(row.x, row.y, half, KEY_H),
         ButtonKind::Plain,
-        Label::new("Cancel", 16.0),
+        Label::new(ui.tr("Cancel"), 16.0),
         on_key(Key::Cancel),
         true,
     );
     let set = Rect::new(row.x + half + KEY_GAP, row.y, half, KEY_H);
-    widgets::button(ui, set, ButtonKind::Primary, Label::new("Set", 16.0), on_key(Key::Set), look.can_set);
+    widgets::button(ui, set, ButtonKind::Primary, Label::new(ui.tr("Set"), 16.0), on_key(Key::Set), look.can_set);
 }
 
 #[cfg(test)]

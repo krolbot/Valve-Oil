@@ -183,6 +183,7 @@ pub enum Act {
     Pane(Pane),
     /// The brightness slider; the app reads where along it from the touch.
     Brightness,
+    Language(crate::data::i18n::Language),
     Sleep(u32),
     SleepDuringPrint(bool),
     CaselightSleep(bool),
@@ -292,13 +293,15 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local, title: R
     let tabs = PANES
         .iter()
         .map(|(pane, icon, name)| Segment {
-            label: Label::new(name, 15.0).icon(*icon, 17.0),
+            label: Label::new(ui.tr(name), 15.0).icon(*icon, 17.0),
             on: local.pane == *pane,
             action: Action::Settings(Act::Pane(*pane)),
             enabled: true,
         })
-        .collect();
-    segments::segments(ui, title.x, title.center_y() - 22.0, 38.0, 16.0, tabs);
+        .collect::<Vec<_>>();
+    // VO UI's 16 px either side, narrowed only when the names don't fit left of the clock, as Russian's don't.
+    let pad = if segments::width(ui, &tabs, 16.0) <= title.w { 16.0 } else { 8.0 };
+    segments::segments(ui, title.x, title.center_y() - 22.0, 38.0, pad, tabs);
     match local.pane {
         Pane::Screen => screen::draw(ui, s, look),
         Pane::Updates => updates::draw(ui, s),
@@ -316,7 +319,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local, title: R
 
 /// A row in a card (the mockups' `Row`): 16 px across, its name in 16 px semibold and an optional 13 px line under it,
 /// with a line above it unless it's the first. Returns the row's inner box, for its control at the right.
-pub fn row(ui: &mut Ui<Action>, r: Rect, name: &str, sub: Option<&str>, first: bool) -> Rect {
+pub fn row(ui: &mut Ui<Action>, r: Rect, name: &'static str, sub: Option<&str>, first: bool) -> Rect {
     let t = ui.theme;
     let (line, ink, ink_3) = (t.line, t.ink, t.ink_3);
     if !first {
@@ -328,7 +331,7 @@ pub fn row(ui: &mut Ui<Action>, r: Rect, name: &str, sub: Option<&str>, first: b
         sub.map(|s| widgets::wrap(ui, s, &TextStyle::new(13.0, 400), inner.w * 0.62, 2)).unwrap_or_default();
     let h = lh(16.0) + subs.len() as f32 * lh(13.0);
     let mut y = body.center_y() - h / 2.0;
-    widgets::text(ui, inner.x, y, lh(16.0), name, TextStyle::new(16.0, SEMIBOLD), ink);
+    widgets::text(ui, inner.x, y, lh(16.0), ui.tr(name), TextStyle::new(16.0, SEMIBOLD), ink);
     y += lh(16.0);
     for l in &subs {
         widgets::text(ui, inner.x, y, lh(13.0), l, TextStyle::new(13.0, 400), ink_3);
@@ -414,22 +417,29 @@ pub fn para(
 fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
     let u = &s.system.updates;
-    let mut act = Label::new("", 16.0);
+    let mut act = Label::new(ui.tr(""), 16.0);
     let mut cancel_label = "Cancel";
     let mut w = 600.0;
     let (title, body, strong, act_label, kind): (String, String, bool, &str, ButtonKind) = match ask {
         Ask::UpdateNow => {
             let st = u.status.clone().unwrap_or_default();
-            let (text, strong) = st.confirm_text();
+            let (text, strong) = st.confirm_text(s.language());
             let label = if st.update_now_view().action == crate::data::vo_status::UpdateAction::Continue {
                 "Continue the update"
             } else {
                 "Update now"
             };
-            (label.into(), text, strong, label, ButtonKind::Primary)
+            (ui.tr(label).into(), text, strong, label, ButtonKind::Primary)
         }
         Ask::Uninstall => {
-            ("Uninstall Valve Oil".into(), UNINSTALL_CONFIRM.into(), true, "Uninstall", ButtonKind::Danger)
+            w = 680.0;
+            (
+                ui.tr("Uninstall Valve Oil").into(),
+                s.language().select(UNINSTALL_CONFIRM, UNINSTALL_CONFIRM_RU).into(),
+                true,
+                "Uninstall",
+                ButtonKind::Danger,
+            )
         }
         Ask::Screen(app) => {
             let selected = u.status.as_ref().and_then(|st| st.screen.as_ref()).map(|sc| sc.selected.clone());
@@ -446,22 +456,27 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
                     "The touchscreen goes blank for a few seconds while QIDI's app stops and the VO screen starts.",
                 )
             };
-            (title.into(), body.into(), false, "Switch", ButtonKind::Primary)
+            (ui.tr(title).into(), ui.tr(body).into(), false, "Switch", ButtonKind::Primary)
         }
         Ask::UsbInstall(_) => {
             // The approved mockup's sheet (`usb-confirm`): narrower, Back, and the drive's icon on the action.
             let release = u.status.as_ref().and_then(|st| st.usb_drive.as_ref()).map(|d| d.release.clone());
-            let body = format!(
-                "Valve Oil {} from the drive. Nothing changes until you tap Install.",
-                release.unwrap_or_default()
-            );
+            let release = release.unwrap_or_default();
+            let body = match s.language() {
+                crate::data::i18n::Language::English => {
+                    format!("Valve Oil {release} from the drive. Nothing changes until you tap Install.")
+                }
+                crate::data::i18n::Language::Russian => {
+                    format!("На накопителе находится Valve Oil {release}. Ничего не изменится, пока вы не нажмёте «Установить».")
+                }
+            };
             act = act.icon(Icon::HardDrive, 20.0);
             cancel_label = "Back";
-            w = 460.0;
-            ("Open the USB installer?".into(), body, false, "Open installer", ButtonKind::Primary)
+            w = 620.0;
+            (ui.tr("Open the USB installer?").into(), body, false, "Open installer", ButtonKind::Primary)
         }
     };
-    let act = Label { text: act_label, ..act };
+    let act = Label { text: ui.tr(act_label), ..act };
     widgets::dim(ui, screen);
     ui.hit(screen, Action::Settings(Act::Cancel));
     let t = ui.theme;
@@ -472,7 +487,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
     let body_lines = widgets::wrap(ui, &body, &body_style, body_w, 12);
     let body_h = body_lines.len() as f32 * lh(15.0) + if strong { 20.0 } else { 0.0 };
     let undo = matches!(ask, Ask::Uninstall);
-    let undo_sub = "Puts back QIDI's settings for swap, the CPU, storage, package sources, and the services Valve Oil turned off. If that needs a restart, the printer restarts when the uninstall finishes.";
+    let undo_sub = ui.tr("Puts back QIDI's settings for swap, the CPU, storage, package sources, and the services Valve Oil turned off. If that needs a restart, the printer restarts when the uninstall finishes.");
     let undo_lines =
         if undo { widgets::wrap(ui, undo_sub, &TextStyle::new(13.0, 400), inner_w - 34.0, 3) } else { Vec::new() };
     let undo_h = if undo { 12.0 + lh(15.0) + undo_lines.len() as f32 * lh(13.0) } else { 0.0 };
@@ -507,7 +522,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
             inner.x + 34.0,
             y,
             lh(15.0),
-            "Also undo the OS optimizations",
+            ui.tr("Also undo the OS optimizations"),
             TextStyle::new(15.0, SEMIBOLD),
             ink,
         );
@@ -523,7 +538,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
         ui,
         Rect::new(buttons.x, buttons.y, half, buttons.h),
         ButtonKind::Plain,
-        Label::new(cancel_label, 16.0),
+        Label::new(ui.tr(cancel_label), 16.0),
         Action::Settings(Act::Cancel),
         true,
     );
@@ -538,3 +553,4 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
 }
 
 const UNINSTALL_CONFIRM: &str = "Uninstall Valve Oil from this printer? It puts back everything Valve Oil changed in QIDI's files: QIDI's Fluidd, Klipper and Moonraker files, and QIDI's touchscreen app, which offers QIDI's firmware updates again. It removes Valve Oil UI and this screen, and turns automatic updates off. It also puts QIDI's firmware back on the toolhead board (THR), the mainboard, and the USB Boxes that run Valve Oil's. The QIDI firmware version stays as it is. Klipper and Moonraker restart several times while it runs, so the printer can't be used for up to ten minutes. Keep it powered on until it finishes.";
+const UNINSTALL_CONFIRM_RU: &str = "Удалить Valve Oil с этого принтера? Будут восстановлены все изменённые Valve Oil файлы QIDI: Fluidd, файлы Klipper и Moonraker, а также сенсорное приложение QIDI, которое снова предложит обновления прошивки QIDI. Valve Oil UI и этот экран будут удалены, автоматические обновления отключены. На плату печатающей головки (THR), основную плату и USB Box с прошивкой Valve Oil вернётся прошивка QIDI. Версия прошивки QIDI не изменится. Во время удаления Klipper и Moonraker несколько раз перезапустятся, поэтому принтер будет недоступен до десяти минут. Не выключайте принтер до завершения.";

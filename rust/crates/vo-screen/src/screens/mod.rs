@@ -175,15 +175,19 @@ fn hex(c: Color) -> String {
 pub fn status_line(s: &State) -> String {
     let p = &s.printer;
     if !s.connected {
-        return if p.klippy == Klippy::Unknown { "Loading…".into() } else { "Offline".into() };
+        return if p.klippy == Klippy::Unknown {
+            crate::data::i18n::text(s.language(), "Loading…").into()
+        } else {
+            crate::data::i18n::text(s.language(), "Offline").into()
+        };
     }
     match p.klippy {
         Klippy::Ready => {}
-        Klippy::Unknown => return "Loading…".into(),
-        Klippy::Startup => return "Klipper startup".into(),
-        Klippy::Error => return "Klipper error".into(),
-        Klippy::Shutdown => return "Klipper shutdown".into(),
-        Klippy::Disconnected => return "Klipper disconnected".into(),
+        Klippy::Unknown => return crate::data::i18n::text(s.language(), "Loading…").into(),
+        Klippy::Startup => return crate::data::i18n::text(s.language(), "Klipper startup").into(),
+        Klippy::Error => return crate::data::i18n::text(s.language(), "Klipper error").into(),
+        Klippy::Shutdown => return crate::data::i18n::text(s.language(), "Klipper shutdown").into(),
+        Klippy::Disconnected => return crate::data::i18n::text(s.language(), "Klipper disconnected").into(),
     }
     let job = Job::read(p);
     let pct = (job.progress() * 100.0).floor();
@@ -191,8 +195,15 @@ pub fn status_line(s: &State) -> String {
         JobState::Printing if p.status.contains_key("vo_start_stages") => {
             let stages = crate::data::start_stages::read(p).unwrap_or_default();
             match stages.iter().find(|st| st.state == crate::data::start_stages::StageState::Now) {
-                Some(now) => format!("Starting · {}", now.label().to_lowercase()),
-                None if !stages.is_empty() => "Starting".into(),
+                Some(now) => match s.language() {
+                    crate::data::i18n::Language::English => {
+                        format!("Starting · {}", now.label(s.language()).to_lowercase())
+                    }
+                    crate::data::i18n::Language::Russian => {
+                        format!("Запуск · {}", now.label(s.language()).to_lowercase())
+                    }
+                },
+                None if !stages.is_empty() => crate::data::i18n::text(s.language(), "Starting").into(),
                 None => printing_line(s, &job, pct),
             }
         }
@@ -201,20 +212,28 @@ pub fn status_line(s: &State) -> String {
             // VO UI's job card: heating the nozzle back up, then purging and wiping.
             let target = p.num("extruder", "target").unwrap_or(0.0);
             let temp = p.num("extruder", "temperature").unwrap_or(0.0);
-            if target > 0.0 && temp < target - 2.0 {
-                format!("Resuming · heating the nozzle to {target:.0}°")
-            } else {
-                "Resuming · purging and wiping the nozzle".into()
+            match (s.language(), target > 0.0 && temp < target - 2.0) {
+                (crate::data::i18n::Language::English, true) => {
+                    format!("Resuming · heating the nozzle to {target:.0}°")
+                }
+                (crate::data::i18n::Language::English, false) => "Resuming · purging and wiping the nozzle".into(),
+                (crate::data::i18n::Language::Russian, true) => {
+                    format!("Продолжение · нагрев сопла до {target:.0}°")
+                }
+                (crate::data::i18n::Language::Russian, false) => "Продолжение · продувка и очистка сопла".into(),
             }
         }
-        JobState::Paused => format!("Paused · {pct}%"),
+        JobState::Paused => match s.language() {
+            crate::data::i18n::Language::English => format!("Paused · {pct}%"),
+            crate::data::i18n::Language::Russian => format!("Пауза · {pct}%"),
+        },
         _ if !p.get("box_extras", "box_button_state").is_null()
             && p.get("box_extras", "box_button_state").as_bool() != Some(false)
             && p.get("box_extras", "box_button_state").as_u64() != Some(0) =>
         {
-            "Box busy".into()
+            crate::data::i18n::text(s.language(), "Box busy").into()
         }
-        _ => "Ready".into(),
+        _ => crate::data::i18n::text(s.language(), "Ready").into(),
     }
 }
 
@@ -222,16 +241,29 @@ pub fn status_line(s: &State) -> String {
 fn printing_line(s: &State, job: &Job, pct: f64) -> String {
     match job.state {
         JobState::Printing => match job.remaining(s.meta.get(&job.filename)) {
-            Some(left) => format!("Printing · {pct}% · done at {}", format::clock(s.now + left, s.twelve_hour)),
-            None => format!("Printing · {pct}%"),
+            Some(left) => match s.language() {
+                crate::data::i18n::Language::English => {
+                    format!("Printing · {pct}% · done at {}", format::clock(s.now + left, s.twelve_hour, s.language()))
+                }
+                crate::data::i18n::Language::Russian => {
+                    format!("Печать · {pct}% · до {}", format::clock(s.now + left, s.twelve_hour, s.language()))
+                }
+            },
+            None => match s.language() {
+                crate::data::i18n::Language::English => format!("Printing · {pct}%"),
+                crate::data::i18n::Language::Russian => format!("Печать · {pct}%"),
+            },
         },
-        _ => format!("Printing · {pct}%"),
+        _ => match s.language() {
+            crate::data::i18n::Language::English => format!("Printing · {pct}%"),
+            crate::data::i18n::Language::Russian => format!("Печать · {pct}%"),
+        },
     }
 }
 
 /// The frame for the state and view.
 pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option<Action>) -> Frame<Action> {
-    build_in(Ui::new(fonts, &look.theme, pressed), s, look, view)
+    build_in(Ui::new(fonts, &look.theme, pressed).language(s.system.prefs.language), s, look, view)
 }
 
 /// [`build`], recorded into `ui`, such as one reusing the last frame's lists ([`Ui::reusing`]).
@@ -245,13 +277,15 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     let setup = view.setup.as_ref().filter(|_| view.tab == Tab::Files);
     let back = match view.tab {
         Tab::Files => setup.map(|p| (format::display_name(&p.filename), Action::Files(files::FilesAction::Back))),
-        Tab::Box => qbox::title(&view.qbox).map(|t| (t, Action::Box(qbox::BoxAction::Back))),
-        Tab::Home if !printing => {
-            view.preheat.as_ref().map(|_| ("Preheat".into(), Action::Preheat(preheat::Act::Back)))
-        }
-        Tab::Control if view.control.light_picker => {
-            Some(("RGB effect".into(), Action::Control(control::Act::RgbPicker(false))))
-        }
+        Tab::Box => qbox::title(&view.qbox, s.language()).map(|t| (t, Action::Box(qbox::BoxAction::Back))),
+        Tab::Home if !printing => view
+            .preheat
+            .as_ref()
+            .map(|_| (crate::data::i18n::text(s.language(), "Preheat").into(), Action::Preheat(preheat::Act::Back))),
+        Tab::Control if view.control.light_picker => Some((
+            crate::data::i18n::text(s.language(), "RGB effect").into(),
+            Action::Control(control::Act::RgbPicker(false)),
+        )),
         _ => None,
     };
     let home = view.tab == Tab::Home;
@@ -298,22 +332,28 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
         print_flow::start::forget();
     }
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let stop_question = ui.tr("Stop the printer now?");
+    let keep_going = ui.tr("Keep going");
+    let stop = ui.tr("Stop");
+    let cancel_question = ui.tr("Cancel this print?");
+    let keep_printing = ui.tr("Keep printing");
+    let cancel_print = ui.tr("Cancel print");
     match view.dialog {
         Some(Dialog::Estop) => widgets::confirm(
             &mut ui,
             screen,
-            "Stop the printer now?",
-            Label::new("Keep going", 16.0),
-            (Label::new("Stop", 16.0).icon(crate::gfx::icons::Icon::OctagonX, 20.0), ButtonKind::Danger),
+            stop_question,
+            Label::new(keep_going, 16.0),
+            (Label::new(stop, 16.0).icon(crate::gfx::icons::Icon::OctagonX, 20.0), ButtonKind::Danger),
             Action::Dismiss,
             Action::StopNow,
         ),
         Some(Dialog::Cancel) => widgets::confirm(
             &mut ui,
             screen,
-            "Cancel this print?",
-            Label::new("Keep printing", 16.0),
-            (Label::new("Cancel print", 16.0).icon(crate::gfx::icons::Icon::X, 20.0), ButtonKind::Danger),
+            cancel_question,
+            Label::new(keep_printing, 16.0),
+            (Label::new(cancel_print, 16.0).icon(crate::gfx::icons::Icon::X, 20.0), ButtonKind::Danger),
             Action::Dismiss,
             Action::CancelNow,
         ),

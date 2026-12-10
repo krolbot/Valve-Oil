@@ -5,6 +5,7 @@
 
 use super::damage::damage_with;
 use super::step::{Item, Step};
+use crate::data::i18n::Language;
 use crate::gfx::canvas::Canvas;
 use crate::gfx::color::{Color, Theme};
 use crate::gfx::geom::{IRect, Rect};
@@ -37,13 +38,14 @@ pub struct Ui<'a, A> {
     pub theme: &'a Theme,
     /// The target under a finger that is down now, drawn pressed.
     pub pressed: Option<A>,
+    language: Language,
     items: Vec<Item>,
     hits: Vec<(Rect, A)>,
 }
 
 impl<'a, A: Clone + PartialEq> Ui<'a, A> {
     pub fn new(fonts: &'a Fonts, theme: &'a Theme, pressed: Option<A>) -> Ui<'a, A> {
-        Ui { fonts, theme, pressed, items: Vec::with_capacity(256), hits: Vec::new() }
+        Ui { fonts, theme, pressed, language: Language::English, items: Vec::with_capacity(256), hits: Vec::new() }
     }
 
     /// A frame recorded into the lists of `spare`, a frame finished with, so their room is reused.
@@ -51,7 +53,22 @@ impl<'a, A: Clone + PartialEq> Ui<'a, A> {
         let Frame { mut items, mut hits } = spare;
         items.clear();
         hits.clear();
-        Ui { fonts, theme, pressed, items, hits }
+        Ui { fonts, theme, pressed, language: Language::English, items, hits }
+    }
+
+    pub fn language(mut self, language: Language) -> Ui<'a, A> {
+        self.language = language;
+        self
+    }
+
+    /// Localize a Valve Oil-owned literal at the producer. Raw printer and
+    /// operator text must go straight to the drawing primitives.
+    pub fn tr(&self, text: &'static str) -> &'static str {
+        crate::data::i18n::text(self.language, text)
+    }
+
+    pub fn locale(&self) -> Language {
+        self.language
     }
 
     /// Adds a drawing step on top of what's recorded.

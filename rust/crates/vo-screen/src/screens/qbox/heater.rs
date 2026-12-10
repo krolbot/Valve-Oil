@@ -121,10 +121,12 @@ impl HeaterSetup {
     }
 
     /// The Heat button's words.
-    fn label(&self, b: &BoxModel) -> String {
-        match self.hours(b) {
-            Some(h) => format!("Heat to {} °C for {h} h", gnum(self.heat_to)),
-            None => format!("Heat to {} °C", gnum(self.heat_to)),
+    fn label(&self, b: &BoxModel, language: crate::data::i18n::Language) -> String {
+        match (language, self.hours(b)) {
+            (crate::data::i18n::Language::English, Some(h)) => format!("Heat to {} °C for {h} h", gnum(self.heat_to)),
+            (crate::data::i18n::Language::English, None) => format!("Heat to {} °C", gnum(self.heat_to)),
+            (crate::data::i18n::Language::Russian, Some(h)) => format!("Нагреть до {} °C на {h} ч", gnum(self.heat_to)),
+            (crate::data::i18n::Language::Russian, None) => format!("Нагреть до {} °C", gnum(self.heat_to)),
         }
     }
 
@@ -156,11 +158,17 @@ fn off(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Climat
     readings(ui, Rect::new(inner.x, inner.y, inner.w, 44.0), c);
     let mut y = inner.y + 44.0 + 16.0;
     let limiters = model::heat_limiters(b, h.number);
-    let types = model::list_and(&limit_types(&limiters));
-    let where_ = model::list_and(&limiters.iter().map(|sl| sl.label.clone()).collect::<Vec<_>>());
+    let types = model::list_and(&limit_types(&limiters), s.language());
+    let where_ = model::list_and(&limiters.iter().map(|sl| sl.label.clone()).collect::<Vec<_>>(), s.language());
     if max <= 0.0 {
-        let text =
-            format!("QIDI's filament settings give {types} a Box heating limit of 0 °C, so Heat stays off while it's in {where_}.");
+        let text = match s.language() {
+            crate::data::i18n::Language::English => {
+                format!("QIDI's filament settings give {types} a Box heating limit of 0 °C, so Heat stays off while it's in {where_}.")
+            }
+            crate::data::i18n::Language::Russian => {
+                format!("В настройках QIDI для {types} задан предел нагрева Box 0 °C, поэтому нагрев недоступен, пока этот филамент находится в {where_}.")
+            }
+        };
         warn(ui, inner.x, y, inner.w, &text, 4);
         return;
     }
@@ -168,7 +176,14 @@ fn off(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Climat
     temps(ui, inner.x, y, inner.w, h.heat_to, max);
     y += CHIP + 8.0;
     if !limiters.is_empty() && max < cfg {
-        let note = format!("Up to {} °C, QIDI's limit for {types} in {where_}.", gnum(max));
+        let note = match s.language() {
+            crate::data::i18n::Language::English => {
+                format!("Up to {} °C, QIDI's limit for {types} in {where_}.", gnum(max))
+            }
+            crate::data::i18n::Language::Russian => {
+                format!("До {} °C — предел QIDI для {types} в {where_}.", gnum(max))
+            }
+        };
         let st = TextStyle::new(14.0, REGULAR);
         for l in widgets::wrap(ui, &note, &st, inner.w, 2) {
             widgets::text(ui, inner.x, y, lh(14.0), &l, st, ink_3);
@@ -181,7 +196,7 @@ fn off(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Climat
     }
     let start = Rect::new(inner.x, inner.bottom() - 56.0, inner.w, 56.0);
     let ok = h.heat(s, b).is_some();
-    let label = h.label(b);
+    let label = h.label(b, s.language());
     widgets::button(
         ui,
         start,
@@ -211,15 +226,28 @@ fn running(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Cl
     let p = panel.inset_xy(14.0, 12.0);
     let mut y = p.y;
     ui.push(Step::Icon { icon: Icon::Flame, x: p.x, y: y + (lh(20.0) - 20.0) / 2.0, size: 20.0, color: accent_ink });
-    let title = format!("Heating to {} °C", gnum(target));
+    let title = match s.language() {
+        crate::data::i18n::Language::English => format!("Heating to {} °C", gnum(target)),
+        crate::data::i18n::Language::Russian => format!("Нагрев до {} °C", gnum(target)),
+    };
     widgets::text(ui, p.x + 20.0 + 8.0, y, lh(20.0), &title, TextStyle::new(20.0, BOLD), accent_ink);
     now_right(ui, p.right(), y + lh(20.0) / 2.0, c);
     y += lh(20.0) + 4.0;
     let base = baseline(y, lh(15.0), 15.0);
     match left {
         Some(l) if l > 0.0 => {
-            let time = format!("{} left", format::duration(l));
-            let ends = format!(" · ends {}", format::clock(s.now + l, s.twelve_hour));
+            let time = match s.language() {
+                crate::data::i18n::Language::English => format!("{} left", format::duration(l, s.language())),
+                crate::data::i18n::Language::Russian => format!("Осталось {}", format::duration(l, s.language())),
+            };
+            let ends = match s.language() {
+                crate::data::i18n::Language::English => {
+                    format!(" · ends {}", format::clock(s.now + l, s.twelve_hour, s.language()))
+                }
+                crate::data::i18n::Language::Russian => {
+                    format!(" · до {}", format::clock(s.now + l, s.twelve_hour, s.language()))
+                }
+            };
             widgets::text_runs(
                 ui,
                 p.x,
@@ -230,13 +258,19 @@ fn running(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Cl
                 ],
             )
         }
-        Some(_) => widgets::text(ui, p.x, y, lh(15.0), "Ending", TextStyle::new(15.0, SEMIBOLD), ink),
-        None => {
-            widgets::text(ui, p.x, y, lh(15.0), "Holds until you turn it off.", TextStyle::new(15.0, REGULAR), ink_2)
-        }
+        Some(_) => widgets::text(ui, p.x, y, lh(15.0), ui.tr("Ending"), TextStyle::new(15.0, SEMIBOLD), ink),
+        None => widgets::text(
+            ui,
+            p.x,
+            y,
+            lh(15.0),
+            ui.tr("Holds until you turn it off."),
+            TextStyle::new(15.0, REGULAR),
+            ink_2,
+        ),
     };
     y += lh(15.0) + 10.0;
-    let (fraction, caption) = progress(c);
+    let (fraction, caption) = progress(c, s.language());
     let track = Rect::new(p.x, y, p.w, 6.0);
     ui.push(Step::Box { r: track, radius: 3.0, fill: accent.with_alpha(0.18), ring: None });
     let w = (track.w * fraction).round();
@@ -258,9 +292,16 @@ fn running(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Cl
     }
     let (off, change) =
         Rect::new(inner.x, inner.bottom() - 56.0, inner.w, 56.0).split_left((inner.w - 12.0) / 2.0, 12.0);
-    widgets::button(ui, off, ButtonKind::Danger, Label::new("Turn off", 17.0), BoxAction::HeatOff.into(), b.ready);
+    widgets::button(
+        ui,
+        off,
+        ButtonKind::Danger,
+        Label::new(ui.tr("Turn off"), 17.0),
+        BoxAction::HeatOff.into(),
+        b.ready,
+    );
     if max > 0.0 && h.changed(b, target, left) {
-        let label = h.label(b);
+        let label = h.label(b, s.language());
         let ok = h.heat(s, b).is_some();
         widgets::button(
             ui,
@@ -274,8 +315,8 @@ fn running(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Cl
 }
 
 /// A field's small uppercase label; returns where its control goes.
-fn field(ui: &mut Ui<Action>, x: f32, y: f32, label: &str) -> f32 {
-    widgets::section_label(ui, x, y, label);
+fn field(ui: &mut Ui<Action>, x: f32, y: f32, label: &'static str) -> f32 {
+    widgets::section_label(ui, x, y, ui.tr(label));
     y + lh(11.0) + 10.0
 }
 
@@ -312,10 +353,15 @@ fn turn_off_after(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, h: &HeaterSetup, 
     let (inset, ink, ink_3) = (t.inset, t.ink, t.ink_3);
     let cw = 84.0;
     let never = h.turn_off == TurnOff::Never || (h.turn_off == TurnOff::Keep && left.is_none());
-    chip(ui, Rect::new(x, y, cw, CHIP), "Never", never, BoxAction::TurnOff(TurnOff::Never));
+    let never_text = ui.tr("Never").to_string();
+    chip(ui, Rect::new(x, y, cw, CHIP), &never_text, never, BoxAction::TurnOff(TurnOff::Never));
     for (k, hr) in HOURS.iter().enumerate() {
         let r = Rect::new(x + (k + 1) as f32 * (cw + GAP), y, cw, CHIP);
-        chip(ui, r, &format!("{hr} h"), h.turn_off == TurnOff::Hours(*hr), BoxAction::TurnOff(TurnOff::Hours(*hr)));
+        let text = match ui.locale() {
+            crate::data::i18n::Language::English => format!("{hr} h"),
+            crate::data::i18n::Language::Russian => format!("{hr} ч"),
+        };
+        chip(ui, r, &text, h.turn_off == TurnOff::Hours(*hr), BoxAction::TurnOff(TurnOff::Hours(*hr)));
     }
     // The stepper in the rest of the row.
     let shown = h.shown(left);
@@ -327,7 +373,7 @@ fn turn_off_after(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, h: &HeaterSetup, 
         ui,
         minus,
         ButtonKind::Plain,
-        Label::new("", 20.0).icon(Icon::Minus, 20.0),
+        Label::new(ui.tr(""), 20.0).icon(Icon::Minus, 20.0),
         BoxAction::TurnOff(TurnOff::Hours(shown.saturating_sub(1).max(1))).into(),
         shown > 1,
     );
@@ -335,15 +381,19 @@ fn turn_off_after(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, h: &HeaterSetup, 
     let num = TextStyle::new(20.0, BOLD);
     let unit = TextStyle::new(14.0, SEMIBOLD);
     let n = shown.to_string();
-    let (nw, uw) = (ui.measure(&n, &num), ui.measure("h", &unit));
+    let hour = match ui.locale() {
+        crate::data::i18n::Language::English => "h",
+        crate::data::i18n::Language::Russian => "ч",
+    };
+    let (nw, uw) = (ui.measure(&n, &num), ui.measure(hour, &unit));
     let tx = value.center_x() - (nw + 5.0 + uw) / 2.0;
     let base = baseline(value.center_y() - lh(20.0) / 2.0, lh(20.0), 20.0);
-    widgets::text_runs(ui, tx, base, &[(&n, num, ink, 0.0), ("h", unit, ink_3, 5.0)]);
+    widgets::text_runs(ui, tx, base, &[(&n, num, ink, 0.0), (hour, unit, ink_3, 5.0)]);
     widgets::button(
         ui,
         plus,
         ButtonKind::Plain,
-        Label::new("", 20.0).icon(Icon::Plus, 20.0),
+        Label::new(ui.tr(""), 20.0).icon(Icon::Plus, 20.0),
         BoxAction::TurnOff(TurnOff::Hours((shown + 1).min(24))).into(),
         shown < 24,
     );
@@ -361,7 +411,7 @@ fn readings(ui: &mut Ui<Action>, r: Rect, c: &Climate) {
     let hum = c.humidity.map_or("—".to_string(), |v| format!("{v:.0}%"));
     let hc = humidity_color(ui, c.humidity);
     for (icon, color, value, what) in
-        [(Icon::Thermometer, ink_3, temp, "in the Box"), (Icon::Droplets, hc, hum, "humidity")]
+        [(Icon::Thermometer, ink_3, temp, ui.tr("in the Box")), (Icon::Droplets, hc, hum, ui.tr("humidity"))]
     {
         ui.push(Step::Icon { icon, x, y: mid - 8.0, size: 16.0, color });
         x += 16.0 + 7.0;
@@ -392,15 +442,27 @@ fn now_right(ui: &mut Ui<Action>, right: f32, mid: f32, c: &Climate) {
 }
 
 /// How far the Box has come from room temperature to its target, full once it's within a degree, and its caption.
-fn progress(c: &Climate) -> (f32, String) {
+fn progress(c: &Climate, language: crate::data::i18n::Language) -> (f32, String) {
     let target = c.target.unwrap_or(0.0);
     let now = c.temperature.unwrap_or(0.0);
     if target - now <= 1.0 {
-        (1.0, format!("At {} °C", gnum(target)))
+        (
+            1.0,
+            match language {
+                crate::data::i18n::Language::English => format!("At {} °C", gnum(target)),
+                crate::data::i18n::Language::Russian => format!("Достигнуто {} °C", gnum(target)),
+            },
+        )
     } else {
         let p = ((now - 25.0) / (target - 25.0).max(1.0)).clamp(0.0, 1.0) as f32;
         let temp = c.temperature.map_or("—".to_string(), |v| format!("{v:.0}"));
-        (p, format!("{temp} of {} °C", gnum(target)))
+        (
+            p,
+            match language {
+                crate::data::i18n::Language::English => format!("{temp} of {} °C", gnum(target)),
+                crate::data::i18n::Language::Russian => format!("{temp} из {} °C", gnum(target)),
+            },
+        )
     }
 }
 

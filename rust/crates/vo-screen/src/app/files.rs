@@ -233,7 +233,11 @@ impl App {
         if self.files.start.is_empty() {
             // Started: Home shows the print, as VO UI goes home and says what it started.
             let name = crate::data::format::display_name(&self.files.start_file);
-            self.toast(crate::ui::toast::Toast::ok(format!("Printing {name}"), std::time::Instant::now()));
+            let text = match self.state.language() {
+                crate::data::i18n::Language::English => format!("Printing {name}"),
+                crate::data::i18n::Language::Russian => format!("Печать: {name}"),
+            };
+            self.toast(crate::ui::toast::Toast::ok(text, std::time::Instant::now()));
             self.view.setup = None;
             self.view.tab = Tab::Home;
             self.files_drop();
@@ -435,7 +439,8 @@ impl App {
         let target = match self.view.setup.as_mut() {
             Some(setup) if !setup.choosing_mesh => {
                 let snapshot = setup.clone();
-                let mut ui: Ui<crate::screens::Action> = Ui::new(fonts, &self.look.theme, None);
+                let mut ui: Ui<crate::screens::Action> =
+                    Ui::new(fonts, &self.look.theme, None).language(self.state.language());
                 let max = print_setup::max_scroll(&mut ui, &self.state, &snapshot);
                 Some((&mut setup.scroll, max))
             }

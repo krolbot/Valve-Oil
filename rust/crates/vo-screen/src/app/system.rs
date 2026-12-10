@@ -773,6 +773,10 @@ impl App {
                 self.status_call(Call::SetClock, "clock", Some(json!({ "clock": pick })));
             }
             Act::Brightness | Act::Stay => {}
+            Act::Language(language) => {
+                self.state.system.prefs.language = language;
+                self.send(commands::screen_language(language));
+            }
             Act::Sleep(m) => {
                 self.state.system.prefs.sleep_minutes = m;
                 self.send(commands::screen_sleep(m));
@@ -1003,7 +1007,7 @@ impl App {
                 }
             }
             Editing::Password { ssid } => {
-                if let Some(problem) = wifi::password_problem(&edit.keys.text) {
+                if let Some(problem) = wifi::password_problem(&edit.keys.text, self.state.language()) {
                     edit.message = problem.to_string();
                     return;
                 }
@@ -1081,6 +1085,7 @@ impl App {
                 self.poll_status();
             }
             Call::AutoUpdate => {
+                let language = self.state.language();
                 let u = &mut self.state.system.updates;
                 u.auto_request = None;
                 u.experimental_request = None;
@@ -1090,29 +1095,46 @@ impl App {
                     }
                 } else {
                     let (e, _) = refusal(&r.result);
-                    u.error = format!("Automatic updates couldn't be changed: {e}");
+                    u.error = match language {
+                        crate::data::i18n::Language::English => format!("Automatic updates couldn't be changed: {e}"),
+                        crate::data::i18n::Language::Russian => format!("Не удалось изменить автообновления: {e}"),
+                    };
                 }
                 self.poll_status();
             }
             Call::Uninstall => {
+                let language = self.state.language();
                 let u = &mut self.state.system.updates;
                 u.uninstall_pending = false;
                 match r.result.as_ref().ok().filter(|a| ok(a)).and_then(|a| parse_job(&a.body["job"])) {
                     Some(job) => u.uninstall_job = Some(job),
-                    None if answered => u.error = "The uninstall couldn't be started: Invalid response".into(),
+                    None if answered => {
+                        u.error = language
+                            .select(
+                                "The uninstall couldn't be started: Invalid response",
+                                "Не удалось начать удаление: неверный ответ",
+                            )
+                            .into()
+                    }
                     None => {
                         let (e, b) = refusal(&r.result);
                         u.error = if b.is_empty() {
-                            format!("The uninstall couldn't be started: {e}")
+                            match language {
+                                crate::data::i18n::Language::English => {
+                                    format!("The uninstall couldn't be started: {e}")
+                                }
+                                crate::data::i18n::Language::Russian => format!("Не удалось начать удаление: {e}"),
+                            }
                         } else {
                             String::new()
                         };
                         u.blocked_by = b;
                         if !u.blocked_by.is_empty() {
-                            u.error = format!(
-                                "Uninstall couldn't start. {}",
-                                vo_status::uninstall_blocked_text(&u.blocked_by)
-                            );
+                            let reason = vo_status::uninstall_blocked_text(&u.blocked_by, language);
+                            u.error = match language {
+                                crate::data::i18n::Language::English => format!("Uninstall couldn't start. {reason}"),
+                                crate::data::i18n::Language::Russian => format!("Не удалось начать удаление. {reason}"),
+                            };
                             u.blocked_by.clear();
                         }
                     }
@@ -1120,6 +1142,7 @@ impl App {
                 self.poll_status();
             }
             Call::UsbInstall => {
+                let language = self.state.language();
                 let u = &mut self.state.system.updates;
                 u.usb_pending = false;
                 match r.result.as_ref().ok().filter(|a| ok(a)).and_then(|a| parse_job(&a.body["job"])) {
@@ -1133,10 +1156,24 @@ impl App {
                     None => {
                         let (e, b) = refusal(&r.result);
                         u.error = if b.is_empty() {
-                            format!("The USB installer couldn't start: {e}")
+                            match language {
+                                crate::data::i18n::Language::English => {
+                                    format!("The USB installer couldn't start: {e}")
+                                }
+                                crate::data::i18n::Language::Russian => {
+                                    format!("Не удалось запустить установщик с USB-накопителя: {e}")
+                                }
+                            }
                         } else {
                             let reasons: Vec<String> = b.iter().map(|b| vo_status::sentence(&b.message)).collect();
-                            format!("The USB installer couldn't start. {}", reasons.join(" "))
+                            match language {
+                                crate::data::i18n::Language::English => {
+                                    format!("The USB installer couldn't start. {}", reasons.join(" "))
+                                }
+                                crate::data::i18n::Language::Russian => {
+                                    format!("Не удалось запустить установщик с USB-накопителя. {}", reasons.join(" "))
+                                }
+                            }
                         };
                         u.blocked_by.clear();
                     }

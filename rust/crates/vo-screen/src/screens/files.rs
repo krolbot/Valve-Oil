@@ -256,15 +256,18 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
     // The files first, then the page over what scrolled out, then the top row over that.
     if all.is_empty() {
         let msg = if let Some(e) = &s.files.error {
-            format!("Couldn’t open this folder: {e}")
+            match s.language() {
+                crate::data::i18n::Language::English => format!("Couldn’t open this folder: {e}"),
+                crate::data::i18n::Language::Russian => format!("Не удалось открыть папку: {e}"),
+            }
         } else if listing.is_none() {
-            "Loading…".to_string()
+            ui.tr("Loading…").to_string()
         } else if view.path.is_empty() && view.tab == FilesTab::Folders {
-            "No folders yet.".to_string()
+            ui.tr("No folders yet.").to_string()
         } else if view.path.is_empty() {
-            "No files yet. Send one from your slicer.".to_string()
+            ui.tr("No files yet. Send one from your slicer.").to_string()
         } else {
-            "This folder is empty.".to_string()
+            ui.tr("This folder is empty.").to_string()
         };
         let style = TextStyle::new(16.0, widgets::SEMIBOLD);
         let ink_3 = ui.theme.ink_3;
@@ -310,13 +313,13 @@ pub fn title(ui: &mut Ui<Action>, s: &State, view: &FilesView, area: Rect) {
     let mid = area.center_y();
     let switch = Rect::new(area.right() - SEG_W, mid - 22.0, SEG_W, 44.0);
     segments_switch(ui, switch, view.layout);
-    let sort_w = 12.0 + 18.0 + 7.0 + ui.measure(view.sort.label(), &CHIP_STYLE) + 12.0;
+    let sort_w = 12.0 + 18.0 + 7.0 + ui.measure(view.sort.label(s.language()), &CHIP_STYLE) + 12.0;
     let sort = Rect::new(switch.x - 8.0 - sort_w, mid - 20.0, sort_w, 40.0);
     widgets::button(
         ui,
         sort,
         ButtonKind::Plain,
-        Label::new(view.sort.label(), 15.0).icon(Icon::ArrowDownWideNarrow, 18.0),
+        Label::new(view.sort.label(s.language()), 15.0).icon(Icon::ArrowDownWideNarrow, 18.0),
         act(FilesAction::SortMenu),
         true,
     );
@@ -327,14 +330,14 @@ pub fn title(ui: &mut Ui<Action>, s: &State, view: &FilesView, area: Rect) {
             action: act(FilesAction::Tab(t)),
             enabled: true,
         };
-        let mut options = vec![tab("Files", FilesTab::Files), tab("Folders", FilesTab::Folders)];
+        let mut options = vec![tab(ui.tr("Files"), FilesTab::Files), tab(ui.tr("Folders"), FilesTab::Folders)];
         if usb_present(s, view) {
-            options.push(tab("USB", FilesTab::Usb));
+            options.push(tab(ui.tr("USB"), FilesTab::Usb));
         }
         segments::segments(ui, area.x, mid - 22.0, 38.0, 16.0, options);
     } else {
         let back = Rect::new(area.x, mid - 19.0, 44.0, 38.0);
-        let label = Label::new("", 18.0).icon(Icon::ArrowLeft, 20.0);
+        let label = Label::new(ui.tr(""), 18.0).icon(Icon::ArrowLeft, 20.0);
         widgets::button(ui, back, ButtonKind::Plain, label, act(FilesAction::Up), true);
         let x = back.right() + 8.0;
         let path = view.path.replace('/', " / ");
@@ -357,9 +360,19 @@ pub fn over(ui: &mut Ui<Action>, view: &FilesView) {
     if view.sorting {
         let choices: Vec<Choice<Action>> = Sort::ALL
             .iter()
-            .map(|o| Choice { label: o.label(), action: act(FilesAction::Sort(*o)), chosen: *o == view.sort })
+            .map(|o| Choice {
+                label: o.label(ui.locale()),
+                action: act(FilesAction::Sort(*o)),
+                chosen: *o == view.sort,
+            })
             .collect();
-        picker::picker(ui, Rect::new(0.0, 0.0, 800.0, 480.0), "Sort files", &choices, act(FilesAction::CloseMenu));
+        picker::picker(
+            ui,
+            Rect::new(0.0, 0.0, 800.0, 480.0),
+            ui.tr("Sort files"),
+            &choices,
+            act(FilesAction::CloseMenu),
+        );
     }
 }
 
@@ -395,7 +408,7 @@ fn outcome_pill(ui: &mut Ui<Action>, x: f32, y: f32, size: f32, o: Outcome) -> f
         Outcome::Cancelled => (t.warn_tint, t.warn),
         Outcome::Printed(_) | Outcome::Printing => (Color::TRANSPARENT, t.ink),
     };
-    let label = o.label();
+    let label = o.label(ui.locale());
     let style = TextStyle::new(size, CONTROL);
     let w = 9.0 + ui.measure(&label, &style) + 11.0;
     let h = lh(size) + 8.0;
@@ -407,15 +420,17 @@ fn outcome_pill(ui: &mut Ui<Action>, x: f32, y: f32, size: f32, o: Outcome) -> f
 }
 
 fn pill_width(ui: &Ui<Action>, size: f32, o: Outcome) -> f32 {
-    9.0 + ui.measure(&o.label(), &TextStyle::new(size, CONTROL)) + 11.0
+    9.0 + ui.measure(&o.label(ui.locale()), &TextStyle::new(size, CONTROL)) + 11.0
 }
 
 /// The line under a file's name: the first filament's color, its types, and the slicer's time.
 fn facts(s: &State, e: &Entry) -> (Option<Color>, String) {
     let Some(meta) = s.files.meta(&e.path) else { return (None, String::new()) };
     let color = file_tools(meta).0.first().and_then(|t| t.color);
-    let parts: Vec<String> =
-        [filament_summary(meta), meta.estimated_time.map(format::duration)].into_iter().flatten().collect();
+    let parts: Vec<String> = [filament_summary(meta), meta.estimated_time.map(|t| format::duration(t, s.language()))]
+        .into_iter()
+        .flatten()
+        .collect();
     (color, parts.join(" · "))
 }
 
@@ -472,9 +487,16 @@ fn picture(
 /// The line under a folder's name: "Folder", with when it last changed when the printer says.
 fn folder_line(s: &State, e: &Entry) -> String {
     if e.modified > 0.0 {
-        format!("Folder · changed {}", format::ago(e.modified, s.now))
+        match s.language() {
+            crate::data::i18n::Language::English => {
+                format!("Folder · changed {}", format::ago(e.modified, s.now, s.language()))
+            }
+            crate::data::i18n::Language::Russian => {
+                format!("Папка · изменена {}", format::ago(e.modified, s.now, s.language()))
+            }
+        }
     } else {
-        "Folder".to_string()
+        crate::data::i18n::text(s.language(), "Folder").to_string()
     }
 }
 

@@ -245,9 +245,9 @@ fn list(ui: &mut Ui<Action>, r: Rect, all: &[(Part, PartState)], top: usize) {
         let mut right = inner.right();
         if !gone {
             let style = TextStyle::new(15.0, CONTROL);
-            let w = ui.measure("Leave out", &style) + 24.0;
+            let w = ui.measure(ui.tr("Leave out"), &style) + 24.0;
             let b = Rect::new(inner.right() - w, mid - 25.0, w, 50.0);
-            widgets::button(ui, b, ButtonKind::Danger, Label::new("Leave out", 15.0), ask(&part.name), true);
+            widgets::button(ui, b, ButtonKind::Danger, Label::new(ui.tr("Leave out"), 15.0), ask(&part.name), true);
             right = b.x - 10.0;
         }
         let x = inner.x + 14.0 + 10.0;
@@ -270,7 +270,7 @@ fn list(ui: &mut Ui<Action>, r: Rect, all: &[(Part, PartState)], top: usize) {
             PartState::Printing => "Printing",
             PartState::LeftOut => "Left out",
         };
-        widgets::text(ui, x, y + name_h, sub_h, sub, TextStyle::new(13.0, 400), ink_3);
+        widgets::text(ui, x, y + name_h, sub_h, ui.tr(sub), TextStyle::new(13.0, 400), ink_3);
     }
 }
 
@@ -279,9 +279,12 @@ pub fn ask_dialog(ui: &mut Ui<Action>, screen: Rect, name: &str) {
     widgets::confirm(
         ui,
         screen,
-        &format!("Leave {} out of the print?", label(name)),
-        Label::new("Keep it", 16.0),
-        (Label::new("Leave out", 16.0).icon(Icon::X, 20.0), ButtonKind::Danger),
+        &match ui.locale() {
+            crate::data::i18n::Language::English => format!("Leave {} out of the print?", label(name)),
+            crate::data::i18n::Language::Russian => format!("Исключить {} из печати?", label(name)),
+        },
+        Label::new(ui.tr("Keep it"), 16.0),
+        (Label::new(ui.tr("Leave out"), 16.0).icon(Icon::X, 20.0), ButtonKind::Danger),
         Action::Print(PrintAction::Close),
         Action::Print(PrintAction::LeaveOut(name.to_string())),
     );

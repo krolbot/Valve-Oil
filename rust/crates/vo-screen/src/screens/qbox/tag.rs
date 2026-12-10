@@ -96,7 +96,7 @@ pub fn turns(p: &Printer, slot: usize) -> bool {
 }
 
 /// `refusal`: why a tag wasn't written, in the operator's terms.
-fn refusal(layout: &str, reason: Option<&str>) -> String {
+fn refusal(layout: &str, reason: Option<&str>, language: crate::data::i18n::Language) -> String {
     let brand = match layout {
         "anycubic" => Some("Anycubic"),
         "elegoo" => Some("Elegoo"),
@@ -106,30 +106,55 @@ fn refusal(layout: &str, reason: Option<&str>) -> String {
         _ => None,
     };
     if let Some(brand) = brand {
-        return format!("It holds {brand} data, which the Box already reads. Valve Oil writes only blank tags, QIDI spools’ tags, and tags it wrote before.");
+        return match language {
+            crate::data::i18n::Language::English => format!("It holds {brand} data, which the Box already reads. Valve Oil writes only blank tags, QIDI spools’ tags, and tags it wrote before."),
+            crate::data::i18n::Language::Russian => format!("Метка содержит данные {brand}, которые Box уже читает. Valve Oil записывает только пустые метки, метки катушек QIDI и ранее записанные им метки."),
+        };
     }
-    match (layout, reason) {
-        ("bambu", _) => "It’s a Bambu Lab tag, which the Box already reads. Bambu tags can’t be rewritten.".into(),
-        ("locked", _) => "The tag is locked against writing.".into(),
-        ("unsupported", _) => {
+    match (language, layout, reason) {
+        (crate::data::i18n::Language::English, "bambu", _) => {
+            "It’s a Bambu Lab tag, which the Box already reads. Bambu tags can’t be rewritten.".into()
+        }
+        (crate::data::i18n::Language::Russian, "bambu", _) => {
+            "Это метка Bambu Lab, которую Box уже читает. Метки Bambu нельзя перезаписать.".into()
+        }
+        (crate::data::i18n::Language::English, "locked", _) => "The tag is locked against writing.".into(),
+        (crate::data::i18n::Language::Russian, "locked", _) => "Метка защищена от записи.".into(),
+        (crate::data::i18n::Language::English, "unsupported", _) => {
             "The Box can’t write this kind of tag. Use a MIFARE Classic 1K or NTAG213, 215, or 216 tag.".into()
         }
-        (_, Some(r)) => format!("The tag {r}."),
-        _ => "The tag holds data Valve Oil doesn’t write over.".into(),
+        (crate::data::i18n::Language::Russian, "unsupported", _) => {
+            "Box не может записать метку этого типа. Используйте MIFARE Classic 1K либо NTAG213, 215 или 216.".into()
+        }
+        (crate::data::i18n::Language::English, _, Some(r)) => format!("The tag {r}."),
+        (crate::data::i18n::Language::Russian, _, Some(r)) => format!("Метка: {r}."),
+        (crate::data::i18n::Language::English, _, _) => "The tag holds data Valve Oil doesn’t write over.".into(),
+        (crate::data::i18n::Language::Russian, _, _) => {
+            "Метка содержит данные, которые Valve Oil не перезаписывает.".into()
+        }
     }
 }
 
 /// How a failed write ended: (bold first sentence, the rest).
-fn failure(p: &Printer, run: &TagRun, message: Option<&str>) -> (String, String) {
+fn failure(
+    p: &Printer,
+    run: &TagRun,
+    message: Option<&str>,
+    language: crate::data::i18n::Language,
+) -> (String, String) {
     match mine(p, run).and_then(|j| j.result) {
-        Some((false, _, layout, reason)) => ("Tag not written.".into(), refusal(&layout, reason.as_deref())),
-        Some((true, false, _, _)) => {
-            ("Tag not written.".into(), "The tag didn’t read back as written; it may have moved away mid-write.".into())
-        }
+        Some((false, _, layout, reason)) => (
+            crate::data::i18n::text(language, "Tag not written.").into(),
+            refusal(&layout, reason.as_deref(), language),
+        ),
+        Some((true, false, _, _)) => (
+            crate::data::i18n::text(language, "Tag not written.").into(),
+            crate::data::i18n::text(language, "The tag didn’t read back as written; it may have moved away mid-write.").into(),
+        ),
         Some(_) => (String::new(), message.unwrap_or("").to_string()),
         None if message.is_none() || mine(p, run).is_some() => (
-            "No tag came past the reader.".into(),
-            "The Box reads a tag only on the side of the spool facing the reader. If the tag is on the other side, turn the spool over and try again.".into(),
+            crate::data::i18n::text(language, "No tag came past the reader.").into(),
+            crate::data::i18n::text(language, "The Box reads a tag only on the side of the spool facing the reader. If the tag is on the other side, turn the spool over and try again.").into(),
         ),
         None => (String::new(), message.unwrap_or("").to_string()),
     }
@@ -148,23 +173,30 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool) {
     let message: Vec<(String, TextStyle, crate::gfx::color::Color)> = match &run.phase {
         Phase::Running => {
             let text = if run.turns {
-                "The Box turns the spool backward until its tag comes past the reader, about one turn at most."
+                ui.tr("The Box turns the spool backward until its tag comes past the reader, about one turn at most.")
             } else {
-                "Filament is fed from this slot, so the Box can’t turn the spool. Turn it slowly backward by hand for up to a minute."
+                ui.tr("Filament is fed from this slot, so the Box can’t turn the spool. Turn it slowly backward by hand for up to a minute.")
             };
             vec![(text.to_string(), body, ink_2)]
         }
         Phase::Done => vec![
-            ("Tag written and checked.".into(), TextStyle::new(15.0, BOLD), t.good),
+            (ui.tr("Tag written and checked.").into(), TextStyle::new(15.0, BOLD), t.good),
             (
-                format!("Whenever this spool is loaded into a Box slot, the slot is set to {}.", run.filament),
+                match ui.locale() {
+                    crate::data::i18n::Language::English => {
+                        format!("Whenever this spool is loaded into a Box slot, the slot is set to {}.", run.filament)
+                    }
+                    crate::data::i18n::Language::Russian => {
+                        format!("При загрузке этой катушки в ячейку Box для ячейки будет задано: {}.", run.filament)
+                    }
+                },
                 body,
                 ink_2,
             ),
-            ("If the spool has a tag on the other side, flip it over before writing again.".into(), body, ink_2),
+            (ui.tr("If the spool has a tag on the other side, flip it over before writing again.").into(), body, ink_2),
         ],
         Phase::Failed(m) => {
-            let (lead, rest) = failure(p, run, m.as_deref());
+            let (lead, rest) = failure(p, run, m.as_deref(), ui.locale());
             let mut out = Vec::new();
             if !lead.is_empty() {
                 out.push((lead, TextStyle::new(15.0, BOLD), t.bad));
@@ -189,7 +221,14 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool) {
     let inner = card.inset(20.0);
     widgets::spool(ui, inner.x + 24.0, inner.y + 24.0, 48.0, Some(run.color), true, run.phase == Phase::Running);
     let tx = inner.x + 48.0 + 12.0;
-    let label = format!("Write tag · Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot));
+    let label = match ui.locale() {
+        crate::data::i18n::Language::English => {
+            format!("Write tag · Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot))
+        }
+        crate::data::i18n::Language::Russian => {
+            format!("Запись метки · Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot))
+        }
+    };
     widgets::section_label(ui, tx, inner.y + 4.0, &label);
     let name_style = TextStyle::new(19.0, BOLD);
     widgets::text_fit(
@@ -212,17 +251,24 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool) {
         let j = mine(p, run);
         let (now, right, pct) = match &j {
             Some(j) if run.turns && j.turn > 0.0 => (
-                "Turning the spool to find its tag…",
-                format!("{:.0} of {:.0} mm", j.turned, j.turn),
+                ui.tr("Turning the spool to find its tag…"),
+                match ui.locale() {
+                    crate::data::i18n::Language::English => format!("{:.0} of {:.0} mm", j.turned, j.turn),
+                    crate::data::i18n::Language::Russian => format!("{:.0} из {:.0} мм", j.turned, j.turn),
+                },
                 j.turned / j.turn,
             ),
             Some(j) if !run.turns && j.seconds.is_some() => {
                 let secs = j.seconds.unwrap_or(0.0);
                 let left = (secs - j.elapsed).max(0.0).round();
-                ("Turn the spool slowly backward by hand…", format!("{left:.0} s left"), j.elapsed / secs.max(1.0))
+                let right = match ui.locale() {
+                    crate::data::i18n::Language::English => format!("{left:.0} s left"),
+                    crate::data::i18n::Language::Russian => format!("осталось {left:.0} с"),
+                };
+                (ui.tr("Turn the spool slowly backward by hand…"), right, j.elapsed / secs.max(1.0))
             }
-            _ if run.turns => ("Turning the spool to find its tag…", String::new(), 0.0),
-            _ => ("Turn the spool slowly backward by hand…", String::new(), 0.0),
+            _ if run.turns => (ui.tr("Turning the spool to find its tag…"), String::new(), 0.0),
+            _ => (ui.tr("Turn the spool slowly backward by hand…"), String::new(), 0.0),
         };
         let small = TextStyle::new(13.0, SEMIBOLD);
         widgets::text(ui, inner.x, y, lh(13.0), now, small, accent_ink);
@@ -230,43 +276,63 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool) {
         y += lh(13.0) + 4.0;
         widgets::bar(ui, Rect::new(inner.x, y, inner.w, 8.0), pct.clamp(0.0, 1.0) as f32);
         if lost {
-            let text = "The tag moved away before it could be written; trying again as it comes past.";
+            let text = ui.tr("The tag moved away before it could be written; trying again as it comes past.");
             widgets::text_fit(ui, inner.x, y + 8.0 + 6.0, lh(13.0), text, TextStyle::new(13.0, 400), ink_3, inner.w);
         }
     }
     let row = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
     match &run.phase {
-        Phase::Running => {
-            widgets::button(ui, row, ButtonKind::Plain, Label::new("Hide", 16.0), BoxAction::TagClose.into(), true)
-        }
+        Phase::Running => widgets::button(
+            ui,
+            row,
+            ButtonKind::Plain,
+            Label::new(ui.tr("Hide"), 16.0),
+            BoxAction::TagClose.into(),
+            true,
+        ),
         Phase::Done => {
             let (again, done) = row.split_left((row.w - 12.0) / 2.0, 12.0);
             widgets::button(
                 ui,
                 again,
                 ButtonKind::Plain,
-                Label::new("Write again", 16.0),
+                Label::new(ui.tr("Write again"), 16.0),
                 BoxAction::WriteTag.into(),
                 can_write,
             );
-            widgets::button(ui, done, ButtonKind::Primary, Label::new("Done", 16.0), BoxAction::TagClose.into(), true);
+            widgets::button(
+                ui,
+                done,
+                ButtonKind::Primary,
+                Label::new(ui.tr("Done"), 16.0),
+                BoxAction::TagClose.into(),
+                true,
+            );
         }
         Phase::Failed(_) => {
             let (close, again) = row.split_left((row.w - 12.0) / 2.0, 12.0);
-            widgets::button(ui, close, ButtonKind::Plain, Label::new("Close", 16.0), BoxAction::TagClose.into(), true);
-            let label = Label::new("Try again", 16.0);
+            widgets::button(
+                ui,
+                close,
+                ButtonKind::Plain,
+                Label::new(ui.tr("Close"), 16.0),
+                BoxAction::TagClose.into(),
+                true,
+            );
+            let label = Label::new(ui.tr("Try again"), 16.0);
             widgets::button(ui, again, ButtonKind::Primary, label, BoxAction::TagAgain.into(), true);
         }
     }
 }
 
 /// The toast when a write ends after its card was closed, as VO UI's.
-pub fn ended_toast(slot: usize, filament: &str, ok: bool) -> String {
+pub fn ended_toast(slot: usize, filament: &str, ok: bool, language: crate::data::i18n::Language) -> String {
     let label = crate::data::qbox::slot_label(slot);
-    if ok {
-        format!("{label}’s spool tag now holds {filament}.")
-    } else {
-        format!("{label}’s spool tag wasn’t written.")
+    match (language, ok) {
+        (crate::data::i18n::Language::English, true) => format!("{label}’s spool tag now holds {filament}."),
+        (crate::data::i18n::Language::English, false) => format!("{label}’s spool tag wasn’t written."),
+        (crate::data::i18n::Language::Russian, true) => format!("В метку катушки {label} записано: {filament}."),
+        (crate::data::i18n::Language::Russian, false) => format!("Метка катушки {label} не записана."),
     }
 }
 
