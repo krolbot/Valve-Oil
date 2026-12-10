@@ -177,7 +177,7 @@ When the printer has sat idle for 12 hours with no print paused, QIDI's idle tim
 
 ## Motors off between prints
 
-Five minutes after the last move or command, the motors turn off unless a print is running or paused, and the console says so. This follows a home, a move, a calibration, or a Box load as well as a print. The bed stays where it is, as at the end of a print, and the mainboard fan, which runs while the Z motors are on, stops with them. Heaters and fans are left as they are. Home again before moving the toolhead.
+Five minutes after the last move or command, the motors turn off unless a print is running or paused, and the console says so. This follows a home, a move, a calibration, or a Box load as well as a print. The bed stays where it is, as at the end of a print, and the mainboard fan, which runs while the Z motors are on or the nozzle is heating, stops with them unless the nozzle is still heating. Heaters and fans are left as they are. Home again before moving the toolhead.
 
 Choose 5, 10, 30, or 60 minutes, or **Never**, under **Motors off when idle** in Valve Oil UI's Settings → Printer or the VO screen's Settings → Printer. A change applies from the next move or command. **Never** leaves the motors on until QIDI's 12-hour idle timeout turns them off with the heaters.
 

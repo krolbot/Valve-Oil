@@ -2,7 +2,7 @@
 // which printers have it. Kept apart from src/state/printer.ts so the commands they send can be tested.
 import { gcode } from '../components/control/gcode'
 
-export type VoSettingGroup = 'print' | 'motion' | 'box' | 'alerts' | 'calibration' | 'diagnostics'
+export type VoSettingGroup = 'print' | 'motion' | 'fans' | 'box' | 'alerts' | 'calibration' | 'diagnostics'
 
 /** What the section knows about the printer, to leave out settings it doesn't have. */
 export type VoSettingContext = {
@@ -26,6 +26,11 @@ type Base = {
   needs?: string
   /** It takes effect when Klipper next restarts. */
   restart?: boolean
+  /** No settings.printer.<name>_sub under its title, since the title and its value say it all. */
+  bare?: boolean
+  /** The [object, field] of the module's status that says what's in use while nothing is saved, the config's own
+   * value, shown instead of the default. */
+  inUse?: [string, string]
 }
 export type VoSwitch = Base & { kind: 'switch'; default: boolean }
 export type VoNumber = Base & { kind: 'number'; default: number; min: number; max: number; step: number; digits: number; unit: string }
@@ -40,6 +45,8 @@ const has = (object: string) => (c: VoSettingContext) => c.objects.includes(obje
 export const MOTORS_OFF_MINUTES = ['0', '5', '10', '30', '60']
 /** vo_load_alert's tunes, as its TUNES has them, then off. */
 export const LOAD_ALERT_TUNES = ['knock', 'heartbeat', 'morse', 'clave', 'sonar', 'bounce', 'off']
+/** vo_hotend_fan_pin's pins (PINS in vo_max4_fans), QIDI's first, in lower case as a choice reads them. */
+export const HOTEND_FAN_PINS = ['thr:pa15', 'thr:pb10']
 
 const usbBox = (c: VoSettingContext) => c.box && c.objects.includes('vo_box_circulation')
 
@@ -57,6 +64,9 @@ export const VO_SETTINGS: VoSetting[] = [
   { name: 'vo_step_loss_monitor', group: 'motion', kind: 'switch', default: true, when: (c) => c.closedLoop, doc: 'tools.md#xy-step-loss-monitor' },
   { name: 'vo_step_loss_recovery', group: 'motion', kind: 'switch', default: false, needs: 'vo_step_loss_monitor', when: (c) => c.closedLoop, doc: 'tools.md#correcting-the-position-after-a-slip' },
 
+  { name: 'vo_hotend_fan_pin', group: 'fans', kind: 'choice', default: 'thr:pa15', options: HOTEND_FAN_PINS, restart: true, inUse: ['vo_max4_fans', 'hotend_fan_pin'], when: has('vo_max4_fans'), doc: 'tools.md#max-4-fans' },
+  { name: 'vo_board_fan_speed', group: 'fans', kind: 'number', default: 60, min: 60, max: 100, step: 5, digits: 0, unit: '%', bare: true, when: has('vo_max4_fans'), doc: 'tools.md#max-4-fans' },
+
   { name: 'vo_box_humidity_warning', group: 'box', kind: 'switch', default: true, when: (c) => c.box && c.objects.includes('vo_box_humidity'), doc: 'qidi-box.md#box-humidity' },
   { name: 'vo_box_humidity_threshold', group: 'box', kind: 'number', default: 40, min: 10, max: 90, step: 5, digits: 0, unit: '%', needs: 'vo_box_humidity_warning', when: (c) => c.box && c.objects.includes('vo_box_humidity'), doc: 'qidi-box.md#box-humidity' },
   { name: 'vo_box_fan_threshold', group: 'box', kind: 'number', default: 35, min: 35, max: 45, step: 1, digits: 0, unit: '°C', when: usbBox, doc: 'qidi-box.md#box-fans-on-a-warm-printer' },
@@ -71,22 +81,40 @@ export const VO_SETTINGS: VoSetting[] = [
   { name: 'vo_box_link_monitor', group: 'diagnostics', kind: 'switch', default: false, when: (c) => c.box && c.objects.includes('vo_box_link_monitor'), doc: 'troubleshooting.md#box-link-monitor' },
 ]
 
-export const VO_SETTING_GROUPS: VoSettingGroup[] = ['print', 'motion', 'box', 'alerts', 'calibration', 'diagnostics']
+export const VO_SETTING_GROUPS: VoSettingGroup[] = ['print', 'motion', 'fans', 'box', 'alerts', 'calibration', 'diagnostics']
 
 const TRUE_WORDS = ['1', 'true', 'yes', 'on', 'enable', 'enabled']
 
-/** The setting's value from save_variables, or its default when it isn't saved, read as Valve Oil's modules read it. */
-export function voSettingValue(setting: VoSetting, variables: Record<string, unknown>): boolean | number | string {
+/** The setting's value from save_variables. While it isn't saved, the value in use (`inUse`) where that is one of its
+ * values, else its default. Read as Valve Oil's modules read it. */
+export function voSettingValue(setting: VoSetting, variables: Record<string, unknown>, status: Status = {}): boolean | number | string {
   const raw = variables[setting.name]
-  if (raw === undefined || raw === null) return setting.default
+  if (raw === undefined || raw === null) return voSettingInUse(setting, variables, status) ?? setting.default
+  return read(setting, raw) ?? setting.default
+}
+
+/** The config's own value while the setting isn't saved and that differs from its default, which saving keeps
+ * through a QIDI update. */
+export function voSettingInUse(setting: VoSetting, variables: Record<string, unknown>, status: Status): boolean | number | string | undefined {
+  if (!setting.inUse || (variables[setting.name] !== undefined && variables[setting.name] !== null)) return undefined
+  const [object, field] = setting.inUse
+  const raw = status[object]?.[field]
+  if (raw === undefined || raw === null) return undefined
+  const value = read(setting, raw)
+  return value === undefined || value === setting.default ? undefined : value
+}
+
+type Status = Record<string, Record<string, unknown> | undefined>
+
+function read(setting: VoSetting, raw: unknown): boolean | number | string | undefined {
   if (setting.kind === 'switch') return typeof raw === 'string' ? TRUE_WORDS.includes(raw.trim().toLowerCase()) : Number(raw) !== 0
   if (setting.kind === 'number') {
     const n = Number(raw)
-    return Number.isFinite(n) ? Math.min(setting.max, Math.max(setting.min, n)) : setting.default
+    return Number.isFinite(n) ? Math.min(setting.max, Math.max(setting.min, n)) : undefined
   }
   if (setting.kind === 'choice') {
     const option = setting.numeric && raw !== '' && Number.isFinite(Number(raw)) ? String(Number(raw)) : String(raw).trim().toLowerCase()
-    return setting.options.includes(option) ? option : setting.default
+    return setting.options.includes(option) ? option : undefined
   }
   return String(raw)
 }
