@@ -255,7 +255,7 @@ pub fn screen(s: &State, view: &PrintView, job: &Job) -> Option<Screen> {
     if job.state.active() {
         match view.page {
             Page::Tune => return Some(Screen::Tune),
-            Page::Objects if objects::count(p).0 > 0 => return Some(Screen::Objects),
+            Page::Objects if objects::any(p) => return Some(Screen::Objects),
             _ => {}
         }
         if spool_choice::pending(p) {
@@ -272,11 +272,16 @@ pub fn screen(s: &State, view: &PrintView, job: &Job) -> Option<Screen> {
 
 /// Draws the print screen Home shows, if there is one; false leaves Home to Printing or Home.
 pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, job: &Job) -> bool {
-    match screen(s, view, job) {
-        Some(Screen::Start(stages)) => start::draw(ui, s, job, &stages),
+    draw_screen(ui, s, view, job, screen(s, view, job).as_ref())
+}
+
+/// [`draw`], for the print screen [`screen`] gave.
+pub fn draw_screen(ui: &mut Ui<Action>, s: &State, view: &PrintView, job: &Job, screen: Option<&Screen>) -> bool {
+    match screen {
+        Some(Screen::Start(stages)) => start::draw(ui, s, job, stages),
         Some(Screen::Tune) => tune::draw(ui, s, view),
         Some(Screen::Objects) => objects::draw(ui, s, view),
-        Some(Screen::Runout(r)) => runout::draw(ui, s, view, &r),
+        Some(Screen::Runout(r)) => runout::draw(ui, s, view, r),
         Some(Screen::SpoolChoice) => spool_choice::draw(ui, s, view),
         Some(Screen::Finished) => finished::draw(ui, s, job),
         None => return false,
@@ -298,12 +303,18 @@ pub fn overlay(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
 
 /// The top bar for the print screens: a page's title with Back, a runout's status, or how the print ended.
 pub fn bar(s: &State, view: &PrintView, job: &Job) -> Option<Bar> {
+    bar_for(s, job, screen(s, view, job).as_ref())
+}
+
+/// [`bar`], for the print screen [`screen`] gave.
+pub fn bar_for(s: &State, job: &Job, screen: Option<&Screen>) -> Option<Bar> {
+    let screen = screen?;
     let name = format::display_name(&job.filename);
     let progress = Some(job.progress());
     let back = |title: &'static str| {
         Some((format!("{} · {name}", crate::data::i18n::text(s.language(), title)), Action::Print(PrintAction::Back)))
     };
-    match screen(s, view, job)? {
+    match screen {
         Screen::Tune => Some(Bar { back: back("Tune"), progress, ..Bar::default() }),
         Screen::Objects => Some(Bar { back: back("Objects"), progress, ..Bar::default() }),
         Screen::Runout(r) => {

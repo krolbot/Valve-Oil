@@ -147,7 +147,7 @@ impl App {
         if !objects::list_rect().contains(from.0, from.1) {
             return;
         }
-        let count = objects::parts(&self.state.printer).len();
+        let (count, _) = objects::count(&self.state.printer);
         let last = count.saturating_sub(objects::rows_shown());
         let rows = ((from.1 - to.1) / objects::ROW).round() as isize;
         let top = (base as isize + rows).clamp(0, last as isize) as usize;

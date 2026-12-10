@@ -484,7 +484,15 @@ fn usb_sheet(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
 
 /// Automatic and experimental updates.
 fn toggles_card(ui: &mut Ui<Action>, at: Rect, u: &Updates) -> Rect {
-    let st = u.status.clone().unwrap_or_default();
+    // Read in place: the status holds the jobs, steps and lists, too much to copy every frame.
+    let none;
+    let st = match &u.status {
+        Some(st) => st,
+        None => {
+            none = crate::data::vo_status::Status::default();
+            &none
+        }
+    };
     let window = st.window.map(|w| match ui.locale() {
         crate::data::i18n::Language::English => format!("Between {:02}:00 and {:02}:00", w.start, w.end),
         crate::data::i18n::Language::Russian => format!("С {:02}:00 до {:02}:00", w.start, w.end),
@@ -567,10 +575,16 @@ fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language:
     }
     y += 8.0 + 12.0;
     let col_w = (inner.w - 12.0) / 2.0;
+    // The card is no taller than the room it has: steps that don't fit above the warning at its foot aren't drawn,
+    // rather than below the card.
+    let room = inner.bottom() - lh(14.0) - 8.0;
     for (i, step) in p.steps.iter().enumerate() {
         let n = i + 1;
         let (col, rowi) = ((i as f32 / half).floor(), (i as f32 % half));
         let cell = Rect::new(inner.x + col * (col_w + 12.0), y + rowi * (step_h + 2.0), col_w, step_h);
+        if cell.bottom() > room {
+            continue;
+        }
         let (icon, color, text_color, weight) = if n < p.index {
             (Icon::CircleCheck, good, ink_2, 400)
         } else if n == p.index {

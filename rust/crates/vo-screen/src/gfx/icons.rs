@@ -5,7 +5,6 @@
 //! Icons are rasterized once per size into coverage masks and drawn in any color.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 /// The icons the VO screen draws, named as lucide-react names them.
@@ -229,7 +228,6 @@ const DATA: &[(Icon, &str)] = &[
         Icon::WriteTag,
         r#"<path d="M6 8.32a7.43 7.43 0 0 1 0 7.36"/><path d="M9.46 6.21a11.76 11.76 0 0 1 0 11.58"/><path d="m20.5 12.5-6.6 6.6-3 .9.9-3 6.6-6.6a1.5 1.5 0 0 1 2.1 2.1Z"/>"#,
     ),
-    (Icon::Square, r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#),
     (Icon::SquareCheck, r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m16 9-5.5 5.5L8 12"/>"#),
     (Icon::Thermometer, r#"<path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/>"#),
     (
@@ -276,7 +274,7 @@ pub struct Mask {
 /// longer show.
 #[derive(Default)]
 pub struct Icons {
-    cache: RefCell<HashMap<(Icon, u32), Rc<Mask>>>,
+    cache: RefCell<crate::gfx::hash::FxHashMap<(Icon, u32), Rc<Mask>>>,
     pub layers: RefCell<crate::gfx::hash::FxHashMap<u64, Rc<crate::gfx::image::Image>>>,
     pub stills: RefCell<crate::gfx::hash::FxHashMap<u64, Rc<crate::gfx::image::Image>>>,
     /// The coverage buffer circles and lines are worked out in, kept so each shape doesn't allocate its own.
