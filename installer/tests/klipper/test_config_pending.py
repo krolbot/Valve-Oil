@@ -14,7 +14,7 @@ from unittest import mock
 from installer.tests.helpers import REPO_ROOT, load_source
 from installer.tests.klipper_fakes import Reactor, load_extra
 from installer.tests.klipper.test_save_variables_fast import (
-    AUTOSAVE_HEADER, ConfigError, Klipper, PRINTER_CFG, PrinterConfig,
+    AUTOSAVE_HEADER, ConfigError, Klipper, PRINTER_CFG, PrinterConfig, SaveCommand,
     parse_config, split_autosave,
 )
 
@@ -135,8 +135,8 @@ class StatusPrinter(Klipper):
     def request_restart(self, command):
         self.restarts.append(command)
 
-    def run(self, command):
-        self.commands[command](types.SimpleNamespace(error=ConfigError, respond_raw=self.respond_raw))
+    def run(self, command, **params):
+        self.commands[command](SaveCommand(self, params, error=ConfigError))
 
     def finish_saves(self):
         thread = self.module._save_thread
@@ -414,6 +414,40 @@ class PendingConfigLegacyTest(unittest.TestCase):
         self.assertEqual(self.pending(), {})
         if self.split:
             self.assertEqual(self.printer.restarts, ["firmware_restart"])
+
+    def test_save_without_restart_saves_as_save_config_qd(self):
+        self.config.set("probe", "z_offset", "0.250")
+        self.printer.run("SAVE_CONFIG", RESTART="0")
+        self.printer.finish_saves()
+        self.printer.callbacks()
+        self.assertEqual(self.disk()["probe"]["z_offset"], "0.250")
+        self.assertEqual(self.pending(), {})
+        self.assertEqual(self.printer.restarts, [])
+        replies = [message for _thread, message in self.printer.console]
+        self.assertIn("// Saved without restarting. Values Klipper reads only when it starts, such as PID values and"
+                      " the probe's z_offset, take effect at the next restart.", replies)
+
+    def test_save_without_restart_with_nothing_pending_writes_nothing(self):
+        before = self.path.read_text()
+        self.printer.run("SAVE_CONFIG", RESTART="0")
+        self.assertEqual(self.path.read_text(), before)
+        self.assertEqual(self.printer.restarts, [])
+        self.assertEqual([message for _thread, message in self.printer.console], ["// Nothing to save."])
+
+    def test_save_with_restart_one_restarts(self):
+        self.config.set("probe", "z_offset", "0.250")
+        self.printer.run("SAVE_CONFIG", RESTART="1")
+        self.assertEqual(self.disk()["probe"]["z_offset"], "0.250")
+        if self.split:
+            self.assertEqual(self.printer.restarts, ["firmware_restart"])
+
+    def test_save_restart_out_of_range_is_refused(self):
+        self.config.set("probe", "z_offset", "0.250")
+        before = self.path.read_text()
+        with self.assertRaises(ConfigError):
+            self.printer.run("SAVE_CONFIG", RESTART="2")
+        self.assertEqual(self.path.read_text(), before)
+        self.assertEqual(self.printer.restarts, [])
 
     def test_older_callback_cannot_replace_newer_native_save(self):
         self.config.set("probe", "z_offset", "0.250")

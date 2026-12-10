@@ -15,6 +15,8 @@ An install or update chooses Valve Oil's Klipper when it installs it and no Klip
 - Upstream fixes and features since QIDI's August 2024 Klipper come with it, among them input shaper calibration that sweeps as it shakes.
 - `PROBE` reports `Result: at X,Y estimate contact at z=…` instead of `Result is z=…`, and `PROBE` and `PROBE_ACCURACY` give the height where the nozzle touches the bed, so their values read higher by the probe's `z_offset` (0.05 mm on the Max 4, 0.075 mm on the Plus 5, 0.11 mm on the Smart 5). Range and standard deviation are the same. Bed meshes, Z offsets and homing don't change.
 - `BED_MESH_CALIBRATE` writes its table of probe points to `klippy.log` instead of the console.
+- [`RELOAD_GCODE_MACROS`](tools.md#reloading-macros) puts macros you edited into use without restarting Klipper.
+- [Input shaper calibration](tools.md#input-shaper-calibration) names the fans running when it starts, since their vibration can show up in the result.
 
 ## Which printers
 

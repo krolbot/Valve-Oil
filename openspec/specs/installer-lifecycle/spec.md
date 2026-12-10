@@ -1128,6 +1128,15 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 - **THEN** it runs the package tree only when the choice is Valve Oil's Klipper, no QIDI firmware update is pending, and the firmware, QIDI's compiled modules, and the tree's files still match the tree's marker, and fewer than three starts in a row on it went without a ready acknowledgement
 - **AND** otherwise, or on any error in the launcher, it runs QIDI's original command unchanged and records why in a status file the operator sees
 
+#### Scenario: Macros reload without a restart
+- **WHEN** `RELOAD_GCODE_MACROS` runs on Valve Oil's Klipper after macro files changed
+- **THEN** every loaded macro whose G-code changed runs its new G-code from then on, keeping its variables' current values, and the console names those macros and any macros added or removed, which take a restart
+- **AND** when a changed macro's template doesn't compile, the command fails naming it and no macro changes
+
+#### Scenario: Resonance tests name running fans
+- **WHEN** `SHAPER_CALIBRATE` or `TEST_RESONANCES` starts on Valve Oil's Klipper with a part, generic, heater, or temperature fan running
+- **THEN** the console names those fans before the test moves, leaving out controller fans, which run whenever the motors are on
+
 #### Scenario: Modules added to QIDI's Klipper load in Valve Oil's
 - **WHEN** Valve Oil's Klipper loads a config section whose module its tree doesn't have, and QIDI's `~/klipper/klippy/extras` has a Python module or package of that name, linked or copied there by the operator or a third-party installer
 - **THEN** it loads that module as one of its own extras, so the section loads as it does on QIDI's Klipper, across updates that replace the tree

@@ -432,6 +432,8 @@ class ResonanceTester:
         csv_output = 'resonances' in outputs
         raw_output = 'raw_data' in outputs
 
+        self._warn_running_fans(gcmd)
+
         # Setup calculation of resonances
         if csv_output:
             helper = shaper_calibrate.ShaperCalibrate(self.printer)
@@ -448,6 +450,31 @@ class ResonanceTester:
                     point=test_point, max_freq=self._get_max_calibration_freq())
             gcmd.respond_info(
                     "Resonances data written to %s file" % (csv_name,))
+    # Valve Oil, from Kalico (KalicoCrew/kalico#627): name the fans running
+    # when a test starts, since their vibration reaches the accelerometer.
+    # Controller fans are left out: they run whenever the motors do, as the
+    # test needs them to.
+    WARNED_FAN_TYPES = ('fan', 'fan_generic', 'heater_fan', 'temperature_fan')
+    def _warn_running_fans(self, gcmd):
+        eventtime = self.printer.get_reactor().monotonic()
+        running = []
+        for name, obj in self.printer.lookup_objects():
+            parts = name.split(None, 1)
+            if parts[0] not in self.WARNED_FAN_TYPES:
+                continue
+            try:
+                speed = obj.get_status(eventtime).get('speed', 0.)
+            except Exception:
+                logging.exception("Unable to read the speed of %s", name)
+                continue
+            if speed > 0.:
+                running.append(parts[-1])
+        if running:
+            gcmd.respond_info(
+                "Fans running: %s. Their vibration can show up in the"
+                " measurement. For the most accurate result, turn them off,"
+                " or let the nozzle cool for the hotend fan, and run the test"
+                " again." % (", ".join(running),))
     cmd_SHAPER_CALIBRATE_help = (
         "Similar to TEST_RESONANCES but suggest input shaper config")
     def cmd_SHAPER_CALIBRATE(self, gcmd):
@@ -470,6 +497,8 @@ class ResonanceTester:
             raise gcmd.error("Invalid NAME parameter")
 
         input_shaper = self.printer.lookup_object('input_shaper', None)
+
+        self._warn_running_fans(gcmd)
 
         # Setup shaper calibration
         helper = shaper_calibrate.ShaperCalibrate(self.printer)

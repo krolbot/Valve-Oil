@@ -467,6 +467,29 @@ class PrinterConfig:
         return text.getvalue().strip()
 
 
+class SaveCommand:
+    """A G-code command as the SAVE_CONFIG handlers read it: its parameters, its error, and console replies."""
+
+    def __init__(self, printer, params, error=None):
+        self.params, self.printer = params, printer
+        if error is not None:
+            self.error = error
+
+    def get_int(self, name, default, minval=None, maxval=None):
+        value = int(self.params.get(name, default))
+        if (minval is not None and value < minval) or (maxval is not None and value > maxval):
+            raise self.error("Error on '%s': %s out of range" % (name, value))
+        return value
+
+    def respond_info(self, message):
+        self.printer.respond_raw("// " + message)
+
+    def respond_raw(self, message):
+        self.printer.respond_raw(message)
+
+    error = Exception
+
+
 class Klipper:
     """Klipper's config, printer, and G-code objects as background_save_config uses them, with QIDI's SAVE_CONFIG
     and SAVE_CONFIG_QD registered and a probe offset waiting to be saved."""
@@ -511,8 +534,8 @@ class Klipper:
         os.replace(self.cfg, self.cfg.with_name("printer-qidi.cfg"))
         os.replace(new, self.cfg)
 
-    def run(self, command):
-        self.commands[command](types.SimpleNamespace(respond_raw=self.respond_raw))
+    def run(self, command, **params):
+        self.commands[command](SaveCommand(self, params))
 
     def finish_saves(self):
         self.configfile.release.set()
