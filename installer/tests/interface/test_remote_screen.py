@@ -41,6 +41,8 @@ COLORS = ((220, 30, 30), (30, 200, 30), (30, 30, 220), (240, 240, 240))
 KEY = "dGhlIHNhbXBsZSBub25jZQ=="
 ACCEPT = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="  # RFC 6455's example
 OP_TEXT, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG = 0x1, 0x2, 0x8, 0x9, 0xA
+# The first byte of a frame of changed parts; a whole-screen JPEG starts with 0xFF.
+RECTS_FRAME = 1
 
 
 class Screen:
@@ -95,6 +97,21 @@ def touchscreen(printer: Printer) -> Path:
 
 def scaled(value: int, size: int) -> int:
     return round(min(max(value, 0), size - 1) * TOUCH_MAX / max(size - 1, 1))
+
+
+def parts(data: bytes) -> list[tuple[int, int, bytes]] | None:
+    """A frame of changed parts as (x, y, JPEG) each, or None for a whole-screen JPEG."""
+    if data[:2] == b"\xff\xd8":
+        return None
+    assert data[0] == RECTS_FRAME, data[:4]
+    found, offset = [], 2
+    for _ in range(data[1]):
+        x, y, length = struct.unpack_from("!HHI", data, offset)
+        offset += 8
+        found.append((x, y, data[offset:offset + length]))
+        offset += length
+    assert offset == len(data), (offset, len(data))
+    return found
 
 
 def jpeg_size(data: bytes) -> tuple[int, int]:
@@ -204,7 +221,7 @@ class RemoteScreen:
         self.assertEqual(client.head, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                                       f"Sec-WebSocket-Accept: {ACCEPT}\r\n\r\n")
         self.assertEqual(client.message(), (OP_TEXT, b'{"type":"hello","width":800,"height":480,"touch":true,'
-                                                     b'"touch_error":null}'))
+                                                     b'"touch_error":null,"rects":true}'))
 
     def test_requests_that_are_not_the_websocket_are_refused(self) -> None:
         Screen(self.printer, 800, 480)
@@ -308,7 +325,7 @@ class RemoteScreen:
         self.start()
         client = self.viewer()
         self.assertEqual(client.message(), (OP_TEXT, b'{"type":"hello","width":800,"height":480,"touch":false,'
-                                                     b'"touch_error":"no touchscreen input device found"}'))
+                                                     b'"touch_error":"no touchscreen input device found","rects":true}'))
         self.assertEqual(jpeg_size(client.frame()), (800, 480))
         client.touch("down", 10, 10)
         client.touch("up")
@@ -332,6 +349,53 @@ class RemoteScreen:
         self.assertNotEqual(second, first)
         screen.fill(tuple(reversed(COLORS)))
         self.assert_colors(client.frame(timeout=3), tuple(reversed(COLORS)))
+
+    def test_a_viewer_that_takes_parts_gets_the_changed_blocks_only(self) -> None:
+        screen = Screen(self.printer, 800, 480)
+        self.start()
+        parted = self.viewer()
+        self.assertTrue(parted.json()["rects"])
+        parted.send(OP_TEXT, b'{"type":"hello","rects":true}')
+        whole = self.viewer()
+        whole.json()
+        # The first frame is the whole screen, for both.
+        self.assertIsNone(parts(parted.frame()))
+        self.assertIsNone(parts(whole.frame()))
+        # One changed row: the 16-pixel band holding it, the screen's width.
+        screen.paint_row(301, 255)
+        changed = parts(parted.frame(timeout=3))
+        self.assertEqual([(x, y, jpeg_size(jpeg)) for x, y, jpeg in changed], [(0, 288, (800, 16))])
+        # The viewer that didn't answer the hello still gets the whole screen.
+        self.assertEqual(jpeg_size(whole.frame(timeout=3)), (800, 480))
+        # A viewer joining late starts from a whole screen too.
+        late = self.viewer()
+        late.json()
+        late.send(OP_TEXT, b'{"type":"hello","rects":true}')
+        self.assertIsNone(parts(late.frame(timeout=3)))
+
+    def test_parts_of_a_turned_screen_are_placed_upright(self) -> None:
+        screen = Screen(self.printer, 480, 800)
+        self.start()
+        client = self.viewer()
+        client.json()
+        client.send(OP_TEXT, b'{"type":"hello","rects":true}')
+        self.assertIsNone(parts(client.frame()))
+        # Framebuffer row 301 is image column 498 after the clockwise turn.
+        screen.paint_row(301, 255)
+        changed = parts(client.frame(timeout=3))
+        self.assertEqual([(x, y, jpeg_size(jpeg)) for x, y, jpeg in changed], [(496, 0, (16, 480))])
+
+    def test_a_change_of_most_of_the_screen_is_sent_whole(self) -> None:
+        screen = Screen(self.printer, 800, 480)
+        self.start()
+        client = self.viewer()
+        client.json()
+        client.send(OP_TEXT, b'{"type":"hello","rects":true}')
+        client.frame()
+        screen.fill(tuple(reversed(COLORS)))
+        frame = client.frame(timeout=3)
+        self.assertIsNone(parts(frame))
+        self.assert_colors(frame, tuple(reversed(COLORS)))
 
     def test_a_portrait_framebuffer_is_turned_upright(self) -> None:
         Screen(self.printer, 480, 800)

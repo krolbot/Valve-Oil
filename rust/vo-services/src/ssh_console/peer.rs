@@ -2,7 +2,8 @@
 
 use std::io::{self, Write};
 use std::net::{Shutdown, TcpStream};
-use std::sync::Mutex;
+use std::os::fd::AsRawFd;
+use std::sync::{Mutex, TryLockError};
 
 use serde_json::Value;
 use vo_common::pyjson;
@@ -44,8 +45,32 @@ impl Peer {
         self.send(OP_BINARY, data)
     }
 
+    /// Ping the page without waiting: the service's timers send it, and a page that stopped reading mustn't hold them
+    /// up. A page being written to isn't silent, so it isn't pinged; one whose socket is full is dropped by the write
+    /// that filled it.
     pub fn ping(&self) {
-        if self.send(OP_PING, b"").is_err() {
+        let writer = match self.writer.try_lock() {
+            Ok(writer) => writer,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        let frame = websocket::frame(OP_PING, b"");
+        // SAFETY: send(2) reads `frame.len()` bytes from the live frame on the socket the writer owns.
+        let sent = unsafe {
+            libc::send(
+                writer.as_raw_fd(),
+                frame.as_ptr().cast(),
+                frame.len(),
+                libc::MSG_DONTWAIT,
+            )
+        };
+        if sent == frame.len() as isize {
+            return;
+        }
+        let full = sent < 0 && io::Error::last_os_error().kind() == io::ErrorKind::WouldBlock;
+        if !full {
+            // Gone, or part of a frame written, which the page can't read past.
+            drop(writer);
             self.close();
         }
     }

@@ -145,7 +145,7 @@ fn images(drive: &Path, printer: &str) -> Vec<Image> {
             if !info.is_file() || info.len() > MAX_ZIP_BYTES {
                 return None;
             }
-            let members = read_members(&path).ok()?;
+            let members = kept_members(&path, &info)?;
             let member = |wanted: &str| {
                 members
                     .iter()
@@ -185,6 +185,33 @@ fn images(drive: &Path, printer: &str) -> Vec<Image> {
 }
 
 const MEMBERS: [&str; 3] = ["printer", "version", "valve-oil.tar.gz.sha256"];
+
+/// A zip's identity: (device, inode, size, modification time in nanoseconds).
+type ZipKey = (u64, u64, u64, i64, i64);
+type Members = Vec<(String, Vec<u8>)>;
+
+/// The hand-off members of the zips read last, by path, so a drive left in isn't read again for each status answer.
+static MEMBERS_READ: Mutex<Vec<(PathBuf, ZipKey, Option<Members>)>> = Mutex::new(Vec::new());
+
+/// [`read_members`] of the zip at `path`, read again only when the zip changed.
+fn kept_members(path: &Path, info: &fs::Metadata) -> Option<Members> {
+    let key = (info.dev(), info.ino(), info.len(), info.mtime(), info.mtime_nsec());
+    let mut kept = MEMBERS_READ.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((_, _, members)) = kept
+        .iter()
+        .find(|(kept_path, kept_key, _)| kept_path == path && *kept_key == key)
+    {
+        return members.clone();
+    }
+    let members = read_members(path).ok();
+    kept.retain(|(kept_path, _, _)| kept_path != path);
+    // At most one entry for each zip a drive may hold.
+    if kept.len() >= MAX_ZIPS {
+        kept.remove(0);
+    }
+    kept.push((path.to_path_buf(), key, members.clone()));
+    members
+}
 
 /// The hand-off's small members of a zip: (name, data) for each of [`MEMBERS`] it has, stored or deflated.
 fn read_members(path: &Path) -> io::Result<Vec<(String, Vec<u8>)>> {

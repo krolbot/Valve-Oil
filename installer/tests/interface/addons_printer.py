@@ -32,6 +32,9 @@ TAILSCALE = f"{ADDONS_ROOT}/tailscale/app/tailscale"
 ZEROTIER = f"{ADDONS_ROOT}/zerotier/app/zerotier-one"
 TRUST_STORE = "/etc/ssl/certs/ca-certificates.crt"
 # What Valve Oil UI sends with a POST (ui/src/qidi/vo-addons.ts).
+# How long the add-ons service keeps installed add-ons' service states, and the print state the page shows.
+SERVICE_STATES_SECONDS = 9.0
+SHOWN_PRINT_STATE_SECONDS = 2.0
 POST_HEADERS = {"X-Valve-Oil": "addons", "Content-Type": "application/json"}
 
 
