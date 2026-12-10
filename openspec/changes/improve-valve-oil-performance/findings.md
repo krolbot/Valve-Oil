@@ -12,7 +12,7 @@ Evidence labels are deliberately separate:
 - **hypothesis**: target cost is not established and must pass a physical-printer gate;
 - **maintainability**: correctness/reuse risk, not a measured bottleneck.
 
-The machine-readable records and primary source references are in `findings.json`.
+The machine-readable records and primary source references are in `findings.json`. The table records the original audit dispositions. Implementation starts from `origin/dev` at `0f42b102`, after PR #636 merged and PR #639 synchronized its spec. The two PR-only findings remain out of scope; their historical decisions below do not require changes to the now-merged Clock or Settings behavior.
 
 ## Disposition matrix
 
@@ -25,8 +25,8 @@ The machine-readable records and primary source references are in `findings.json
 | `SVC-001` | source-proven, measured-local | **Accept** | QIDI file inventory | Reuse one owner-local list/stats snapshot with existing notification invalidation and a one-second external-change bound. |
 | `SVC-002` | source-proven, measured-local | **Accept, merged with X-001** | status live-query amplification | Reuse the service HTTP client and coalesce GET-only live state; do not add a separate cache or reuse it for actions. |
 | `SCR-001` | source-proven, measured-local | **Accept** | screen control replay | Consume a regular control file once and block between FIFO writers before using the path for later measurements. |
-| `SCR-002` | source-proven, measured-local, PR-only | **Defer to PR #636** | PR Clock cadence | Do not import. PR #636 must restore the one-minute contract or separately change OpenSpec and pass printer budgets. |
-| `SCR-003` | source-proven, measured-local, PR-only | **Defer to PR #636** | PR Settings allocation | Do not import. Reuse clipped child capacity in PR #636 without weakening clipping, scrolling, localization, or hit targets. |
+| `SCR-002` | source-proven, measured-local, PR-only | **Defer, outside this series** | PR Clock cadence | Historical audit finding; PR #636 is merged and PR #639 specifies 4 frames per second. Preserve the current contract. |
+| `SCR-003` | source-proven, measured-local, PR-only | **Defer, outside this series** | PR Settings allocation | Historical audit finding; preserve merged Settings behavior. Any further allocation work needs separate scope. |
 | `SCR-004` | source-proven, measured-local | **Accept** | Home QIDI Box derivation | Pass the already-derived `BoxState` into the existing model owner; no cache or new abstraction. |
 | `WEB-001` | source-proven, measured-local | **Accept** | hidden LED animation | Stop hidden loops, use a bounded visible decorative clock, and preserve reduced motion and card geometry. |
 | `WEB-002` | source-proven, measured-local | **Accept** | eager bed-soak history | Keep latest/active runs current and load the archive only when Past runs opens, through the existing cache. |
@@ -40,6 +40,6 @@ The machine-readable records and primary source references are in `findings.json
 - Dispositions: **11 accepted**, **4 deferred**, **0 rejected**.
 - Unique root causes: **14**. `SVC-002` and `X-001` are one status live-query amplification root and receive one implementation lane.
 - Accepted implementation roots: **10** after that merge.
-- Deferred roots: step-loss cadence and subscription breadth wait for target evidence; the two PR #636 roots remain external to the baseline change.
+- Deferred roots: step-loss cadence and subscription breadth wait for target evidence; the two historical PR #636 roots remain outside this series, although that PR is now part of its implementation base.
 
 No finding is treated as an acceleration merely because its mechanism exists. Physical CPU, RSS/PSS, I/O, panel cadence, reactor latency, and closed-loop queue claims remain future gates where the audits lacked target measurements.

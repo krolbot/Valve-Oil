@@ -42,7 +42,7 @@
 
 ## 8. Integration and release gates
 
-- [ ] 8.1 Compare the completed source against `refs/audit/performance-pr636` without merging it; verify no PR #636 Clock or Settings code entered this change and record that the external PR still owns `SCR-002` and `SCR-003`.
+- [ ] 8.1 Compare this series against its current `origin/dev` implementation base, which already includes PR #636 and the PR #639 spec synchronization; verify this change preserves the merged Clock and Settings behavior and leaves historical `SCR-002` and `SCR-003` outside its scope.
 - [ ] 8.2 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` in `rust/`; run `npm run typecheck`, `npm test`, and `npm run build` in `ui/`; run `python3 scripts/run_installer_core_tests.py`; fix every changed-owner failure before proceeding.
 - [ ] 8.3 Rebuild/install the committed `vo-services` binary when Rust source changed with `python3 scripts/build_vo_services.py --install`, verify reproducibility through `python3 scripts/check_vo_services.py`, and confirm no dependency change requires a license update.
 - [ ] 8.4 Run `openspec validate --all --strict` and `python3 scripts/check_changed.py`; verify every changed path is covered, the client-parity corpus is current, source diffs contain no stock-config edit or unplanned architecture, and physical gates are attached before any target-sensitive stage is released.

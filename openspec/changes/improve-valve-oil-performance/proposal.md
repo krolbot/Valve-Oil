@@ -12,7 +12,7 @@ Valve Oil's exact `fbe867bd1d13855b8e28330de2d2e8ac8de022b8` baseline repeats wo
 - Keep startup RFID discovery from monopolizing the shared G-code queue, move automatic unknown-tag report writes off the tag callback, and defer full garbage collection away from print-critical periods while keeping memory bounded.
 - Measure step-loss polling and broad web subscriptions on supported printers before changing their cadence or fields; proceed only when the same-scenario traces prove a material cost and all detection, diagnostic, and freshness contracts remain intact.
 - Add one small producer-owned contract corpus for status, filament, and motion command semantics instead of a shared runtime abstraction across Rust, TypeScript, and the pinned Fluidd fork.
-- Treat PR #636 (`b9824a02e604db005aa38b6a8572242050a0e2dd`) only as an external compatibility input. This change neither integrates it nor adopts its 4 Hz Clock behavior; the existing one-movement-per-minute Clock requirement remains authoritative unless changed and hardware-validated separately.
+- Preserve the Clock and Settings behavior already merged by PR #636 and specified by PR #639. Those changes were external to the audit baseline but are present in the implementation base; this performance series does not change them.
 
 ## Capabilities
 

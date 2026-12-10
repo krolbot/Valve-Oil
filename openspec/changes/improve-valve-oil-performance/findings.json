@@ -109,7 +109,7 @@
       "evidence_class": ["source-proven", "measured-local"],
       "primary_refs": ["openspec/specs/valve-oil-screen/spec.md:312-317", "screen/evidence/probes/derived-metrics.txt", "screen/evidence/pr636-openspec.diff"],
       "disposition": "defer",
-      "reason": "The regression exists only in external PR #636 and conflicts with the unchanged Clock contract; resolve and hardware-validate it in that PR, not by importing its delta.",
+      "reason": "Historical external-PR audit finding. PR #636 is now merged and PR #639 specifies its 4 fps Clock; preserve the current contract and keep this finding outside the performance series.",
       "merged_root": "pr636-clock-cadence",
       "plan_stage": "external-pr636-gate",
       "contract": null
@@ -122,7 +122,7 @@
       "evidence_class": ["source-proven", "measured-local"],
       "primary_refs": ["rust/crates/vo-screen/src/screens/settings/screen.rs:50-71", "screen/evidence/probes/baseline-allocation-probe.txt", "screen/evidence/probes/pr636-allocation-probe.txt"],
       "disposition": "defer",
-      "reason": "The allocation regression exists only in external PR #636; fix it there while preserving clipping, scrolling, localization, and hit targets.",
+      "reason": "Historical external-PR audit finding. PR #636 is now merged; preserve its Settings behavior and keep further allocation work outside this performance series without separate scope.",
       "merged_root": "pr636-settings-frame-allocation",
       "plan_stage": "external-pr636-gate",
       "contract": null

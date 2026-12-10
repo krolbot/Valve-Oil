@@ -9,7 +9,7 @@ See `proposal.md` for motivation. The plan is grounded in five audits of the exa
 - **target-observed**: preserved printer traces from the same source blob or an explicitly named historical revision;
 - **hypothesis**: a plausible target cost that must pass a physical-printer gate before behavior changes.
 
-The audit disposition and source map are in `findings.md`. PR #636 is available only as `refs/audit/performance-pr636` at `b9824a02e604db005aa38b6a8572242050a0e2dd`; its Clock and Settings changes are not in the baseline and are not imported by this change.
+The audit disposition and source map are in `findings.md`. The implementation starts from `origin/dev` at `0f42b102`, which already includes PR #636 (`b9824a02e604db005aa38b6a8572242050a0e2dd`) and the spec synchronization in PR #639. The audit baseline remains unchanged as historical evidence. Preserve the current Clock and Settings behavior; the historical one-minute Clock conflict is not a current requirement or an instruction to revert upstream.
 
 Existing ownership constrains the design:
 
@@ -33,7 +33,7 @@ Existing ownership constrains the design:
 
 **Non-Goals:**
 
-- Integrating or repairing PR #636, patching compiled QIDI modules, or changing the pinned Fluidd revision.
+- Reworking the merged PR #636 Clock or Settings behavior, patching compiled QIDI modules, or changing the pinned Fluidd revision.
 - A common runtime library across Rust and TypeScript, a new cache service, watcher, process, dependency, user setting, or general performance framework.
 - Changing printer motion, heat, homing, slip thresholds, update admission, or client-visible schemas to make a benchmark pass.
 - Claiming target acceleration from host, emulated, synthetic-bus, or fake-service numbers.
@@ -128,9 +128,9 @@ The status service and QIDI file owner produce or validate canonical records. Va
 
 Alternative rejected: a generated cross-language SDK or shared runtime package. Separate implementations are required by platform and repository boundaries; vectors catch drift without coupling deployment.
 
-### 10. PR #636 remains an external gate
+### 10. Preserve the merged Clock and Settings contract
 
-`SCR-002` and `SCR-003` are deferred to PR #636 because neither exists on the baseline. This change does not copy their code. PR #636 may merge only after its Clock cadence matches the existing one-movement-per-minute OpenSpec contract, or after a separate product change updates that contract and the Clock meets the 1% idle CPU, 10 MB RSS, panel-cadence, localization, and touch-to-wake gates on every supported printer. Its Settings clipped-child allocation must be fixed in that branch while preserving scroll masks and hit targets.
+`SCR-002` and `SCR-003` remain outside this performance series. They describe the audit's external PR snapshot, not new regressions introduced by this change. PR #636 has since merged, and PR #639 synchronized the Clock contract to 4 frames per second. Compare this series against the current implementation base and preserve that behavior, clipping, localization, scrolling, hit targets, and existing budgets. Do not reopen either finding as an instruction to revert or repair the merged feature without a separate scope decision.
 
 ## Risks / Trade-offs
 
