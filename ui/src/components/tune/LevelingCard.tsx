@@ -6,15 +6,7 @@ import { tiltScrews, type TiltScrew } from './calibrate'
 import { usePrinterFlags } from './common'
 import { t } from '../../i18n'
 import { HelpTip } from './HelpTip'
-
-/** The leveling tools the printer has: Z tilt, SCREWS_TILT_CALCULATE, and Klipper's by-hand bed screws helper. */
-export function useLeveling() {
-  const settings = usePrinter((s) => s.settings)
-  const zTilt = useHasCommand('Z_TILT_ADJUST') && !!settings.z_tilt
-  const screws = useHasCommand('SCREWS_TILT_CALCULATE') && !!settings.screws_tilt_adjust
-  const byHand = useHasCommand('BED_SCREWS_ADJUST') && !!settings.bed_screws
-  return { zTilt, screws, byHand, any: zTilt || screws || byHand }
-}
+import { useLeveling } from './bed-tools'
 
 export function LevelingCard() {
   const { zTilt, screws, byHand } = useLeveling()

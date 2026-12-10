@@ -189,5 +189,10 @@
     "adjust": "Para imprimir como antes, cámbialo en {{adjust}} mm.",
     "prints_wait": "Las impresiones no empezarán hasta que lo confirmes.",
     "understand": "Entendido"
+  },
+  "load_failed": {
+    "title": "No se pudo mostrar esta página",
+    "detail": "Puede que Valve Oil UI se haya actualizado desde que se abrió esta pestaña. Recarga la página para continuar.",
+    "reload": "Recargar"
   }
 }

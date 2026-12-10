@@ -47,6 +47,7 @@ import { t, type MessageKey } from './i18n'
 import { confirmAndSaveConfig } from './components/save-config'
 import { launcher, togglePopOut } from './components/ssh-console/launcher'
 import { screenWindow, toggleScreenWindow } from './components/system/screen-window'
+import { LoadBoundary } from './lib/load-recovery'
 
 // Screens other than Home and Updates load when first opened, so the first page a tablet shows is small.
 const FilesScreen = lazy(() => import('./screens/Files').then((m) => ({ default: m.FilesScreen })))
@@ -142,7 +143,10 @@ export function App() {
         <Warnings />
         {klippy !== 'ready' && klippy !== 'unknown' && conn === 'open' && shown !== 'updates' && <KlippyStrip />}
         <div className="min-h-0 flex-1 overflow-auto">
-          <div className={cockpit ? 'h-full p-3.5 pb-24 md:p-[18px] md:pb-[18px]' : `mx-auto grid grid-cols-1 content-start gap-3.5 p-3.5 pb-24 md:p-[18px] md:pb-[18px] ${shown === 'system' || shown === 'tune' ? '' : 'max-w-[1500px]'}`}>{body}</div>
+          <div className={cockpit ? 'h-full p-3.5 pb-24 md:p-[18px] md:pb-[18px]' : `mx-auto grid grid-cols-1 content-start gap-3.5 p-3.5 pb-24 md:p-[18px] md:pb-[18px] ${shown === 'system' || shown === 'tune' ? '' : 'max-w-[1500px]'}`}>
+            {/* A screen that can't load, as after an update under this tab, doesn't take the rest of the page with it. */}
+            <LoadBoundary key={shown}>{body}</LoadBoundary>
+          </div>
         </div>
         <MobileNav nav={NAV} route={shown} />
       </main>
@@ -181,9 +185,11 @@ function SshConsoleHost() {
   }, [])
   if (!loaded) return null
   return (
-    <Suspense fallback={null}>
-      <ConsoleHost />
-    </Suspense>
+    <LoadBoundary quiet>
+      <Suspense fallback={null}>
+        <ConsoleHost />
+      </Suspense>
+    </LoadBoundary>
   )
 }
 
@@ -196,9 +202,11 @@ function ScreenHost() {
   }, [popped])
   if (!loaded) return null
   return (
-    <Suspense fallback={null}>
-      <ScreenWindowHost />
-    </Suspense>
+    <LoadBoundary quiet>
+      <Suspense fallback={null}>
+        <ScreenWindowHost />
+      </Suspense>
+    </LoadBoundary>
   )
 }
 

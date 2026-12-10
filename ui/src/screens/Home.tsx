@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Camera, ChevronRight, Folder, Layers, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, X } from 'lucide-react'
 import { HoldButton, confirm } from '../components/ui'
-import { SpoolmanCard } from '../components/spoolman/SpoolmanCard'
+import { SpoolmanCard } from '../components/spoolman/LazySpoolmanCard'
 import { FileRow } from '../components/FileCard'
 import { DropZone } from '../components/Upload'
 import { PrintDialog } from '../components/PrintDialog'

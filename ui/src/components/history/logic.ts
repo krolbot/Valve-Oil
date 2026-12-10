@@ -3,8 +3,7 @@
 // share `uiSettings.tableHeaders.*` in the `fluidd` database namespace.
 import type { FileMeta, HistoryJob } from '../../state/files'
 import { fmtDuration } from '../../lib/format'
-import { locale, t, type MessageKey, type Messages } from '../../i18n'
-import { en } from '../../i18n/en'
+import { inEnglish, locale, t, type MessageKey, type Messages } from '../../i18n'
 
 export type AuxData = { provider: string; name: string; value: unknown; description: string; units: string | null }
 export type Job = Omit<HistoryJob, 'metadata'> & { user?: string; auxiliary_data?: AuxData[]; metadata?: FileMeta | Record<string, never> }
@@ -217,7 +216,7 @@ const TAIL_COLUMNS: Column[] = [
 ]
 
 /** A column's CSV header: in English whatever the language shown, as the export is read by programs. */
-export const csvHeader = (c: Pick<Column, 'label' | 'name'>) => (c.name ? en.history.columns[c.name] : c.label)
+export const csvHeader = (c: Pick<Column, 'label' | 'name'>) => (c.name ? inEnglish(`history.columns.${c.name}` as MessageKey) : c.label)
 
 /** Every history column: Fluidd's, then one per auxiliary data field the loaded jobs carry, then modified and size. */
 export function historyColumns(jobs: Job[]): Column[] {

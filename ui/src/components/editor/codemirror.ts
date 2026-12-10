@@ -4,16 +4,10 @@
 import { basicSetup } from 'codemirror'
 import { EditorView, keymap } from '@codemirror/view'
 import { Compartment, EditorState, type Extension } from '@codemirror/state'
-import { HighlightStyle, StreamLanguage, indentUnit, syntaxHighlighting } from '@codemirror/language'
+import { HighlightStyle, StreamLanguage, indentUnit, syntaxHighlighting, type StreamParser } from '@codemirror/language'
 import { indentWithTab } from '@codemirror/commands'
 import { closeSearchPanel, openSearchPanel, search, searchPanelOpen } from '@codemirror/search'
 import { tags as t } from '@lezer/highlight'
-import { json } from '@codemirror/legacy-modes/mode/javascript'
-import { yaml } from '@codemirror/legacy-modes/mode/yaml'
-import { shell } from '@codemirror/legacy-modes/mode/shell'
-import { python } from '@codemirror/legacy-modes/mode/python'
-import { css } from '@codemirror/legacy-modes/mode/css'
-import { toml } from '@codemirror/legacy-modes/mode/toml'
 import { gcodeFile, klipperConfig } from './klipper-mode'
 import { t as tr } from '../../i18n'
 
@@ -25,17 +19,23 @@ export type EditorHandle = {
   destroy: () => void
 }
 
-function languageFor(name: string): Extension {
+// Other files' highlighting loads with the first such file, as nearly every file opened is Klipper config.
+const OTHER_LANGUAGES: [RegExp, () => Promise<StreamParser<unknown>>][] = [
+  [/\.json$/, () => import('@codemirror/legacy-modes/mode/javascript').then((m) => m.json)],
+  [/\.ya?ml$/, () => import('@codemirror/legacy-modes/mode/yaml').then((m) => m.yaml)],
+  [/\.sh$/, () => import('@codemirror/legacy-modes/mode/shell').then((m) => m.shell)],
+  [/\.py$/, () => import('@codemirror/legacy-modes/mode/python').then((m) => m.python)],
+  [/\.css$/, () => import('@codemirror/legacy-modes/mode/css').then((m) => m.css)],
+  [/\.toml$/, () => import('@codemirror/legacy-modes/mode/toml').then((m) => m.toml)],
+]
+
+/** The file's highlighting, or a promise of it for a language that loads when first needed. */
+function languageFor(name: string): Extension | Promise<Extension> {
   const n = name.toLowerCase()
   if (/\.(cfg|conf|ini|bkp|bak)$/.test(n)) return StreamLanguage.define(klipperConfig)
   if (/\.(gcode|g|gco|gc|nc)$/.test(n)) return StreamLanguage.define(gcodeFile)
-  if (n.endsWith('.json')) return StreamLanguage.define(json)
-  if (/\.ya?ml$/.test(n)) return StreamLanguage.define(yaml)
-  if (n.endsWith('.sh')) return StreamLanguage.define(shell)
-  if (n.endsWith('.py')) return StreamLanguage.define(python)
-  if (n.endsWith('.css')) return StreamLanguage.define(css)
-  if (n.endsWith('.toml')) return StreamLanguage.define(toml)
-  return []
+  const other = OTHER_LANGUAGES.find(([pattern]) => pattern.test(n))
+  return other ? other[1]().then((parser) => StreamLanguage.define(parser)) : []
 }
 
 const highlight = HighlightStyle.define([
@@ -94,6 +94,8 @@ const theme = (dark: boolean) =>
 
 export function createEditor(parent: HTMLElement, opts: { doc: string; filename: string; readOnly: boolean; dark: boolean; onChange: (text: string) => void; onSave: () => void }): EditorHandle {
   const themeSlot = new Compartment()
+  const languageSlot = new Compartment()
+  const language = languageFor(opts.filename)
   const view = new EditorView({
     parent,
     state: EditorState.create({
@@ -127,7 +129,7 @@ export function createEditor(parent: HTMLElement, opts: { doc: string; filename:
         }),
         indentUnit.of('  '),
         EditorState.tabSize.of(2),
-        languageFor(opts.filename),
+        languageSlot.of(language instanceof Promise ? [] : language),
         syntaxHighlighting(highlight),
         themeSlot.of(theme(opts.dark)),
         EditorState.readOnly.of(opts.readOnly),
@@ -138,11 +140,19 @@ export function createEditor(parent: HTMLElement, opts: { doc: string; filename:
       ],
     }),
   })
+  let destroyed = false
+  if (language instanceof Promise) {
+    // Text stays plain if the highlighting can't load.
+    language.then((ext) => destroyed || view.dispatch({ effects: languageSlot.reconfigure(ext) }), () => {})
+  }
   return {
     getText: () => view.state.doc.toString(),
     focus: () => view.focus(),
     toggleSearch: () => (searchPanelOpen(view.state) ? closeSearchPanel(view) : openSearchPanel(view)),
     setDark: (dark) => view.dispatch({ effects: themeSlot.reconfigure(theme(dark)) }),
-    destroy: () => view.destroy(),
+    destroy: () => {
+      destroyed = true
+      view.destroy()
+    },
   }
 }

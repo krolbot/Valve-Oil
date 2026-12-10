@@ -2,7 +2,7 @@
 // web server serves uncached; check it every 5 minutes and whenever the tab is shown again.
 const INTERVAL = 5 * 60 * 1000
 
-async function check() {
+export async function check() {
   try {
     const r = await fetch('./version.json', { cache: 'no-store' })
     if (!r.ok) return

@@ -1,16 +1,19 @@
-import { useEffect } from 'react'
-import { Segmented } from '../components/ui'
+import { lazy, Suspense, useEffect } from 'react'
+import { Loading, Segmented } from '../components/ui'
 import { href, useSubPath } from '../lib/router'
 import { registerObjects, useHasCommand, usePrinter } from '../state/printer'
-import { BedTab, useHasBed } from '../components/tune/BedTab'
-import { ProbeTab } from '../components/tune/ProbeTab'
-import { MotionPanel } from '../components/tune/motion/MotionPanel'
-import { PhaseCorrectionCard } from '../components/tune/PhaseCorrectionCard'
+import { useHasBed } from '../components/tune/bed-tools'
 import { HomingStatus } from '../components/tune/HomingStatus'
 import { SaveConfigNotice } from '../components/tune/SaveConfigNotice'
 import { meshPreview } from '../components/tune/mesh'
 import { tuneTab, tuneTabs, type TuneTab } from '../components/tune/tabs'
 import { t } from '../i18n'
+
+// Each tab loads when first opened, and Phase correction only on a printer that has it.
+const BedTab = lazy(() => import('../components/tune/BedTab').then((m) => ({ default: m.BedTab })))
+const ProbeTab = lazy(() => import('../components/tune/ProbeTab').then((m) => ({ default: m.ProbeTab })))
+const MotionPanel = lazy(() => import('../components/tune/motion/MotionPanel').then((m) => ({ default: m.MotionPanel })))
+const PhaseCorrectionCard = lazy(() => import('../components/tune/PhaseCorrectionCard').then((m) => ({ default: m.PhaseCorrectionCard })))
 
 // Klipper's BED_SCREWS_ADJUST helper isn't in the app's default subscription.
 registerObjects((name) => name === 'bed_screws')
@@ -39,10 +42,12 @@ export function TuneScreen() {
         </div>
       </div>
       <SaveConfigNotice />
-      {tab === 'bed' && <BedTab />}
-      {tab === 'probe' && <ProbeTab />}
-      {tab === 'motion' && <MotionPanel />}
-      {tab === 'motion' && phase && <PhaseCorrectionCard />}
+      <Suspense fallback={<Loading className="py-16" size={24} />}>
+        {tab === 'bed' && <BedTab />}
+        {tab === 'probe' && <ProbeTab />}
+        {tab === 'motion' && <MotionPanel />}
+        {tab === 'motion' && phase && <PhaseCorrectionCard />}
+      </Suspense>
     </div>
   )
 }
