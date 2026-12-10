@@ -31,6 +31,14 @@ pub fn parse_database(text: &str) -> Option<Vec<Filament>> {
     Some(list)
 }
 
+/// [`parse_database`] streamed from the file, which is about half a megabyte: only the fields kept are ever held.
+pub fn read_database(file: impl std::io::Read) -> Option<Vec<Filament>> {
+    let mut de = serde_json::Deserializer::from_reader(std::io::BufReader::with_capacity(16 * 1024, file));
+    let list = (&mut de).deserialize_map(Entries).ok()?;
+    de.end().ok()?;
+    Some(list)
+}
+
 struct Entries;
 
 impl<'de> Visitor<'de> for Entries {

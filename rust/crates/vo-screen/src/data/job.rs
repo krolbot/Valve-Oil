@@ -231,7 +231,11 @@ pub struct PastJob {
 impl PastJob {
     /// The newest job of `server.history.list`.
     pub fn from_history(result: &Value) -> Option<PastJob> {
-        let job = result.get("jobs")?.as_array()?.first()?;
+        PastJob::from_job(result.get("jobs")?.as_array()?.first()?)
+    }
+
+    /// One job of Moonraker's history, as `server.history.list` and `notify_history_changed` carry it.
+    pub fn from_job(job: &Value) -> Option<PastJob> {
         let filename = job.get("filename")?.as_str()?.to_string();
         let meta = job
             .get("metadata")

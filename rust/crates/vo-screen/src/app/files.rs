@@ -49,6 +49,8 @@ pub struct Decoded {
     path: String,
     size: u32,
     image: Option<Image>,
+    /// [`Work::decodes`] when it was started: a picture decoded for a Files that was left since is dropped.
+    run: u32,
 }
 
 /// Files' requests and workers under way.
@@ -67,6 +69,9 @@ pub struct Work {
     /// Pictures wanted: path, size, file.
     thumbs: Vec<(String, u32, PathBuf)>,
     decoding: bool,
+    /// Counts the times Files was left or Moonraker reconnected, which forget a decode under way: one that never ends,
+    /// as on a pulled USB stick, doesn't hold back the next visit's pictures.
+    decodes: u32,
     start: Vec<StartStep>,
     choice_sent: bool,
     /// The file Start print is starting, kept should the operator leave the print setup meanwhile.
@@ -82,18 +87,22 @@ impl App {
     /// Back to nothing in flight, as after Moonraker reconnects.
     pub(super) fn files_reset(&mut self) {
         let rescanned = std::mem::take(&mut self.files.rescanned);
-        self.files = Work { rescanned, ..Work::default() };
+        let decodes = self.files.decodes.wrapping_add(1);
+        self.files = Work { rescanned, decodes, ..Work::default() };
         if let Some(setup) = self.view.setup.as_mut() {
             setup.starting = false;
         }
     }
 
-    /// Drops what Files held, when the operator leaves it.
+    /// Drops what Files held, when the operator leaves it. The print history stays, kept current by Moonraker's
+    /// history notices, so the next visit doesn't read it again.
     fn files_drop(&mut self) {
-        self.state.files = files::Files::default();
+        let history = std::mem::take(&mut self.state.files.history);
+        self.state.files = files::Files { history, ..files::Files::default() };
         self.files.thumbs.clear();
         self.files.failed.clear();
-        self.files.history_read = false;
+        self.files.decoding = false;
+        self.files.decodes = self.files.decodes.wrapping_add(1);
     }
 
     /// After the rail changes screens.
@@ -276,7 +285,8 @@ impl App {
                 }
                 self.state.files.history.extend(jobs.iter().filter_map(PastPrint::parse));
                 let next = start + HISTORY_PAGE;
-                if jobs.len() == HISTORY_PAGE && next < HISTORY_JOBS && self.view.tab == Tab::Files {
+                let more = jobs.len() == HISTORY_PAGE && next < HISTORY_JOBS;
+                if more && self.view.tab == Tab::Files {
                     self.request(
                         "server.history.list",
                         json!({"limit": HISTORY_PAGE, "start": next, "order": "desc"}),
@@ -284,6 +294,10 @@ impl App {
                     );
                 } else {
                     self.files.history = false;
+                    // Left before the last page: read whole the next visit.
+                    if more {
+                        self.files.history_read = false;
+                    }
                 }
             }
             FilesReq::Meta(path) => {
@@ -297,7 +311,7 @@ impl App {
                 let meta = FileMeta::parse(&path, &v);
                 let named = !meta.tools.is_empty();
                 self.state.files.meta.insert(path.clone(), Some(meta));
-                let has_box = qbox::derive(&self.state.printer, None).box_count > 0;
+                let has_box = qbox::box_count(&self.state.printer) > 0;
                 if let Some(setup) = self.view.setup.as_mut().filter(|s| s.filename == path) {
                     // Matched again for what the file now says, as VO UI matches once per file's tools.
                     setup.matched = false;
@@ -364,6 +378,9 @@ impl App {
     }
 
     pub(super) fn files_done(&mut self, d: Decoded) {
+        if d.run != self.files.decodes {
+            return;
+        }
         self.files.decoding = false;
         match d.image {
             Some(image) => {
@@ -551,10 +568,10 @@ impl App {
         }
         let (path, size, file) = self.files.thumbs.remove(0);
         self.files.decoding = true;
-        let tx = self.tx.clone();
+        let (tx, run) = (self.tx.clone(), self.files.decodes);
         let started = std::thread::Builder::new().name("thumbnail".into()).stack_size(256 * 1024).spawn(move || {
             let image = files::decode_thumb(&file, size);
-            let _ = tx.send(Event::Files(Decoded { path, size, image }));
+            let _ = tx.send(Event::Files(Decoded { path, size, image, run }));
         });
         if started.is_err() {
             self.files.decoding = false;
@@ -688,5 +705,32 @@ mod tests {
         app.act(Action::Files(FilesAction::Back));
         assert_eq!(app.view.tab, Tab::Home);
         assert!(app.state.files.listing.is_none(), "leaving Files lets go of what it held");
+    }
+
+    #[test]
+    fn leaving_files_forgets_a_decode_that_never_ends() {
+        let mut app = app();
+        app.files.decoding = true;
+        let stuck = app.files.decodes;
+        app.view.tab = Tab::Home;
+        app.files_tab();
+        assert!(!app.files.decoding, "the next visit's pictures aren't held back");
+        let late = Decoded { path: "a.gcode".into(), size: 64, image: None, run: stuck };
+        app.files.decoding = true;
+        app.files_done(late);
+        assert!(app.files.decoding && app.files.failed.is_empty(), "the old decode's answer is dropped");
+    }
+
+    #[test]
+    fn print_history_is_kept_across_visits() {
+        let mut app = app();
+        app.files.history_read = true;
+        let job = json!({"job_id": "1", "filename": "a.gcode", "status": "completed", "start_time": 1.0});
+        app.state.files.history = PastPrint::parse(&job).into_iter().collect();
+        app.view.tab = Tab::Home;
+        app.files_tab();
+        assert!(app.files.history_read && app.state.files.history.len() == 1);
+        app.files_history(&json!([{"action": "added", "job": {"job_id": "2", "filename": "b.gcode", "status": "in_progress", "start_time": 2.0}}]));
+        assert_eq!(app.state.files.history.len(), 2, "kept current while away");
     }
 }

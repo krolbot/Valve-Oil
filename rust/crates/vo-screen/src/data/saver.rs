@@ -1,6 +1,7 @@
 //! What the screensavers show beyond the printer's status: recent finished prints with their pictures (Gallery), the
-//! printer's history in numbers (Stats), and lines of the last print's G-code (Rain). They are read when the VO screen
-//! goes to sleep with a screensaver that needs them, from Moonraker's history and the printer's own files.
+//! printer's history in numbers (Stats), and lines of the last print's G-code (Rain). Each is read when the VO screen
+//! goes to sleep with the screensaver that shows it, or Settings draws it, from Moonraker's history and the printer's
+//! own files.
 
 use super::format;
 use super::i18n::Language;
@@ -10,7 +11,7 @@ use crate::gfx::image::{image_id, Image};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 /// The most recent finished prints the Gallery goes through.
@@ -78,19 +79,58 @@ pub struct SaverData {
     /// Screensavers drawn small for Settings' screensaver page, and smaller for its row on Settings → Screen, while
     /// Settings shows them.
     pub previews: Vec<crate::screens::settings::saver::Preview>,
-    /// When the data was last asked for.
-    pub asked_at: Option<f64>,
+    /// When each part was last read ([`Part`]), seconds since the epoch: set by an answer, so a part refused or lost
+    /// is asked for again the next time it's wanted.
+    pub read_at: [Option<f64>; Part::COUNT],
+    /// Answers each part still waits for.
+    pub waiting: [u8; Part::COUNT],
+    /// Each Gallery print's timelapse picture, found once for the list rather than with each slide.
+    pub photos: Option<Photos>,
+}
+
+/// Each Gallery print's timelapse picture (or None), by file name and end time.
+pub type Photos = HashMap<(String, u64), Option<PathBuf>>;
+
+/// A Gallery print's key in [`Photos`].
+pub fn photo_key(item: &GalleryItem) -> (String, u64) {
+    (item.filename.clone(), item.end_time.to_bits())
+}
+
+/// What the screensavers read, each read only for the screensaver that shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Recent finished prints.
+    Gallery,
+    /// Totals, the first print, and the last week.
+    Stats,
+    /// The last print's G-code.
+    Rain,
+}
+
+impl Part {
+    pub const COUNT: usize = 3;
+    pub const ALL: [Part; Part::COUNT] = [Part::Gallery, Part::Stats, Part::Rain];
+
+    /// The part a screensaver shows, if any.
+    pub fn of(saver: super::system::Saver) -> Option<Part> {
+        match saver {
+            super::system::Saver::Gallery => Some(Part::Gallery),
+            super::system::Saver::Stats => Some(Part::Stats),
+            super::system::Saver::Rain => Some(Part::Rain),
+            _ => None,
+        }
+    }
 }
 
 /// The finished prints of a `server.history.list` answer, newest first.
 pub fn gallery(result: &Value) -> Vec<GalleryItem> {
-    let jobs = result.get("jobs").and_then(Value::as_array).cloned().unwrap_or_default();
+    let jobs = result.get("jobs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
     jobs.iter()
         .filter(|j| j.get("status").and_then(Value::as_str) == Some("completed"))
         .filter_map(|j| {
             let filename = j.get("filename")?.as_str()?.to_string();
-            let m = j.get("metadata").cloned().unwrap_or(Value::Null);
-            let meta = FileMeta::parse(&filename, &m);
+            let m = j.get("metadata").unwrap_or(&Value::Null);
+            let meta = FileMeta::parse(&filename, m);
             let first = |v: &Value| -> Option<String> {
                 let s = match v {
                     Value::String(s) => s.split(';').next()?.to_string(),
@@ -268,37 +308,53 @@ pub fn read_rain(path: &Path, file: &str) -> Option<Rain> {
 /// is taken too. The date, `%Y%m%d_%H%M` unless set otherwise, holds no dot, which tells `stand.gcode`'s pictures from
 /// `stand_2.gcode`'s.
 pub fn timelapse_picture(dir: &Path, filename: &str, end_time: f64) -> Option<std::path::PathBuf> {
-    let base = filename.rsplit('/').next().unwrap_or(filename);
-    let named = format!("timelapse_{base}_");
-    let stem = format!("timelapse_{}_", format::display_name(filename));
-    let mut best: Option<(f64, std::path::PathBuf)> = None;
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+    timelapse_pictures(dir, &[(filename, end_time)]).pop().flatten()
+}
+
+/// [`timelapse_picture`] for each of `prints` (file name, end time), in order, from one read of `dir`.
+pub fn timelapse_pictures(dir: &Path, prints: &[(&str, f64)]) -> Vec<Option<PathBuf>> {
+    let names: Vec<(String, String)> = prints
+        .iter()
+        .map(|(filename, _)| {
+            let base = filename.rsplit('/').next().unwrap_or(filename);
+            (format!("timelapse_{base}_"), format!("timelapse_{}_", format::display_name(filename)))
+        })
+        .collect();
+    let mut best: Vec<Option<(f64, PathBuf)>> = vec![None; prints.len()];
+    let Ok(entries) = std::fs::read_dir(dir) else { return vec![None; prints.len()] };
+    for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         if !name.to_ascii_lowercase().ends_with(".jpg") {
             continue;
         }
         let picture = &name[..name.len() - ".jpg".len()];
-        let date = picture.strip_prefix(&named).or_else(|| picture.strip_prefix(&stem));
-        if date.is_none_or(|date| date.is_empty() || date.contains('.')) {
-            continue;
-        }
-        let Some(written) = entry
-            .metadata()
-            .ok()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs_f64())
-        else {
-            continue;
-        };
-        if written + 60.0 < end_time || written > end_time + TIMELAPSE_AFTER {
-            continue;
-        }
-        if best.as_ref().is_none_or(|(t, _)| written > *t) {
-            best = Some((written, entry.path()));
+        let mut written = None;
+        for (i, (named, stem)) in names.iter().enumerate() {
+            let date = picture.strip_prefix(named.as_str()).or_else(|| picture.strip_prefix(stem.as_str()));
+            if date.is_none_or(|date| date.is_empty() || date.contains('.')) {
+                continue;
+            }
+            // Read once a name matches, and only once.
+            let Some(at) = *written.get_or_insert_with(|| {
+                entry
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs_f64())
+            }) else {
+                break;
+            };
+            let end_time = prints[i].1;
+            if at + 60.0 < end_time || at > end_time + TIMELAPSE_AFTER {
+                continue;
+            }
+            if best[i].as_ref().is_none_or(|(t, _)| at > *t) {
+                best[i] = Some((at, entry.path()));
+            }
         }
     }
-    best.map(|(_, p)| p)
+    best.into_iter().map(|b| b.map(|(_, p)| p)).collect()
 }
 
 /// Fits `w` by `h` inside `bw` by `bh`, keeping its shape.
@@ -372,12 +428,11 @@ pub fn decode_thumbnail(path: &Path) -> Option<Image> {
     Some(img.resized(THUMB_SIDE, THUMB_SIDE))
 }
 
-/// A print's picture: its timelapse's last frame when one was saved, else its slicer thumbnail.
-pub fn picture(gcodes: Option<&Path>, timelapse: Option<&Path>, item: &GalleryItem) -> Option<Image> {
-    if let Some(photo) = timelapse.and_then(|dir| timelapse_picture(dir, &item.filename, item.end_time)) {
-        if let Some(img) = decode_photo(&photo) {
-            return Some(img);
-        }
+/// A print's picture: its timelapse's last frame (`photo`, from [`timelapse_pictures`]) when one was saved, else its
+/// slicer thumbnail.
+pub fn picture(gcodes: Option<&Path>, photo: Option<&Path>, item: &GalleryItem) -> Option<Image> {
+    if let Some(img) = photo.and_then(decode_photo) {
+        return Some(img);
     }
     let thumb = item.meta.thumbnail_for(THUMB_SIDE as u32)?;
     decode_thumbnail(&gcodes?.join(item.meta.thumbnail_path(thumb)))

@@ -4,7 +4,7 @@
 //! moving screensavers draw with the once-a-second sample.
 
 use super::{App, Event, Req};
-use crate::data::saver::{self, Rain};
+use crate::data::saver::{self, Part, Photos, Rain};
 use crate::data::system::Saver;
 use crate::gfx::image::Image;
 use crate::screens::saver as draw;
@@ -32,6 +32,17 @@ pub enum SaverReq {
 pub enum Loaded {
     Picture(String, Option<Image>),
     Rain(Option<Rain>),
+    /// The Gallery's prints' timelapse pictures, found for the whole list at once.
+    Photos(Photos),
+}
+
+impl SaverReq {
+    fn part(self) -> Part {
+        match self {
+            SaverReq::Gallery => Part::Gallery,
+            SaverReq::Totals | SaverReq::First | SaverReq::Week => Part::Stats,
+        }
+    }
 }
 
 /// The data is read again when it's older than this.
@@ -50,31 +61,65 @@ impl App {
         }
     }
 
-    /// Reads what the screensavers show, unless it was read in the last [`REFRESH`].
-    pub(super) fn saver_load(&mut self) {
+    /// Reads what the chosen screensaver shows, or with `all` what every one does (the screensaver page draws them
+    /// all), unless it was read in the last [`REFRESH`] or is being read.
+    pub(super) fn saver_load(&mut self, all: bool) {
         let now = self.state.now;
-        if self.state.saver.asked_at.is_some_and(|at| now - at < REFRESH) {
-            self.saver_pictures();
+        let chosen = Part::of(self.state.system.prefs.screensaver);
+        for part in Part::ALL {
+            let data = &self.state.saver;
+            let i = part as usize;
+            if !(all || chosen == Some(part))
+                || data.waiting[i] > 0
+                || data.read_at[i].is_some_and(|at| now - at < REFRESH)
+            {
+                continue;
+            }
+            match part {
+                Part::Gallery => {
+                    self.saver_ask(
+                        "server.history.list",
+                        json!({"limit": saver::HISTORY_READ, "order": "desc"}),
+                        SaverReq::Gallery,
+                    );
+                }
+                Part::Stats => {
+                    self.saver_ask("server.history.totals", Value::Null, SaverReq::Totals);
+                    self.saver_ask("server.history.list", json!({"limit": 1, "order": "asc"}), SaverReq::First);
+                    let week = json!({"limit": 500, "order": "asc", "since": now - 8.0 * 86400.0});
+                    self.saver_ask("server.history.list", week, SaverReq::Week);
+                }
+                Part::Rain => self.saver_rain(),
+            }
+        }
+        self.saver_pictures();
+    }
+
+    fn saver_ask(&mut self, method: &str, params: Value, r: SaverReq) {
+        if !self.state.connected {
             return;
         }
-        self.state.saver.asked_at = Some(now);
-        self.request(
-            "server.history.list",
-            json!({"limit": saver::HISTORY_READ, "order": "desc"}),
-            Req::Saver(SaverReq::Gallery),
-        );
-        self.request("server.history.totals", Value::Null, Req::Saver(SaverReq::Totals));
-        self.request("server.history.list", json!({"limit": 1, "order": "asc"}), Req::Saver(SaverReq::First));
-        self.request(
-            "server.history.list",
-            json!({"limit": 500, "order": "asc", "since": now - 8.0 * 86400.0}),
-            Req::Saver(SaverReq::Week),
-        );
-        self.saver_rain();
+        self.state.saver.waiting[r.part() as usize] += 1;
+        self.request(method, params, Req::Saver(r));
+    }
+
+    /// A screensaver request Moonraker refused: asked again the next time it's wanted.
+    pub(super) fn saver_refused(&mut self, r: SaverReq) {
+        let waiting = &mut self.state.saver.waiting[r.part() as usize];
+        *waiting = waiting.saturating_sub(1);
+    }
+
+    /// Requests lost with Moonraker's connection are asked again the next time they're wanted.
+    pub(super) fn saver_requests_lost(&mut self) {
+        self.state.saver.waiting[Part::Gallery as usize] = 0;
+        self.state.saver.waiting[Part::Stats as usize] = 0;
     }
 
     pub(super) fn saver_reply(&mut self, r: SaverReq, v: Value) {
+        self.saver_refused(r);
+        let now = self.state.now;
         let data = &mut self.state.saver;
+        data.read_at[r.part() as usize] = Some(now);
         match r {
             SaverReq::Gallery => {
                 data.gallery = saver::gallery(&v);
@@ -100,7 +145,17 @@ impl App {
             }
             Loaded::Rain(rain) => {
                 self.loading.remove("saver-rain");
+                self.state.saver.waiting[Part::Rain as usize] = 0;
+                // A file that couldn't be read is tried again the next time Rain is wanted.
+                if rain.is_some() {
+                    self.state.saver.read_at[Part::Rain as usize] = Some(self.state.now);
+                }
                 self.state.saver.rain = rain;
+            }
+            Loaded::Photos(photos) => {
+                // Kept for the prints listed when they were looked for; a newer list's are looked for again.
+                self.state.saver.photos.get_or_insert_with(Photos::new).extend(photos);
+                return;
             }
         }
         self.saver_changed();
@@ -148,6 +203,10 @@ impl App {
     /// Drops the Gallery's pictures that aren't wanted and reads those that are, one after another on one thread,
     /// when what's wanted changed: the screen slept or woke, Settings' drawings showed or went, or a print's turn came.
     pub(super) fn saver_pictures(&mut self) {
+        // Awake and outside Settings' drawings, nothing is wanted: no list built each pass to say so.
+        if !self.view.standby && !self.previews_shown() && self.pictures_for.as_ref().is_some_and(Vec::is_empty) {
+            return;
+        }
         let wanted = self.pictures_wanted();
         if self.pictures_for.as_ref() == Some(&wanted) {
             return;
@@ -170,12 +229,29 @@ impl App {
             self.loading.insert(format!("saver-picture:{}", g.filename));
         }
         let tx = self.tx.clone();
+        // The timelapse folder is read once for the whole list, not with each slide.
+        let photos = self.state.saver.photos.clone().unwrap_or_default();
+        let gallery: Vec<(String, f64)> =
+            self.state.saver.gallery.iter().map(|g| (g.filename.clone(), g.end_time)).collect();
         std::thread::Builder::new()
             .name("saver-pictures".into())
             .stack_size(512 * 1024)
             .spawn(move || {
+                let mut photos = photos;
+                let known = todo.iter().all(|g| photos.contains_key(&saver::photo_key(g)));
+                if let (false, Some(dir)) = (known, timelapse.as_deref()) {
+                    let prints: Vec<(&str, f64)> = gallery.iter().map(|(f, t)| (f.as_str(), *t)).collect();
+                    let found = saver::timelapse_pictures(dir, &prints);
+                    let found: Photos =
+                        gallery.iter().zip(found).map(|((f, t), p)| ((f.clone(), t.to_bits()), p)).collect();
+                    photos.extend(found.clone());
+                    if tx.send(Event::Saver(Loaded::Photos(found))).is_err() {
+                        return;
+                    }
+                }
                 for g in todo {
-                    let image = saver::picture(gcodes.as_deref(), timelapse.as_deref(), &g);
+                    let photo = photos.get(&saver::photo_key(&g)).cloned().flatten();
+                    let image = saver::picture(gcodes.as_deref(), photo.as_deref(), &g);
                     if tx.send(Event::Saver(Loaded::Picture(g.filename, image))).is_err() {
                         return;
                     }
@@ -191,6 +267,7 @@ impl App {
         if !self.loading.insert("saver-rain".into()) {
             return;
         }
+        self.state.saver.waiting[Part::Rain as usize] = 1;
         let path: PathBuf = root.join(&job.filename);
         let tx = self.tx.clone();
         std::thread::Builder::new()
@@ -429,5 +506,41 @@ mod tests {
     fn moonrakers_load_reports_dont_reach_the_loop() {
         assert!(App::handles("notify_status_update") && App::handles("notify_gcode_response"));
         assert!(!App::handles("notify_proc_stat_update"));
+    }
+
+    fn saver_asked(app: &App) -> Vec<SaverReq> {
+        let mut asked: Vec<SaverReq> =
+            app.pending.values().filter_map(|r| if let Req::Saver(r) = r { Some(*r) } else { None }).collect();
+        asked.sort_by_key(|r| *r as u8);
+        asked
+    }
+
+    #[test]
+    fn a_screensaver_reads_only_what_it_shows_and_is_fresh_once_answered() {
+        let mut app = app("tests/fixtures/home.json");
+        app.state.connected = true;
+        app.state.system.prefs.screensaver = Saver::Clock;
+        app.saver_load(false);
+        assert!(saver_asked(&app).is_empty(), "the Clock reads no history");
+        app.state.system.prefs.screensaver = Saver::Stats;
+        app.saver_load(false);
+        assert_eq!(saver_asked(&app), [SaverReq::Totals, SaverReq::First, SaverReq::Week]);
+        app.saver_load(false);
+        assert_eq!(saver_asked(&app).len(), 3, "not asked again while waiting");
+        // Refused, it's asked again; answered, it isn't for ten minutes.
+        app.pending.clear();
+        app.saver_refused(SaverReq::Totals);
+        app.saver_refused(SaverReq::First);
+        app.saver_refused(SaverReq::Week);
+        app.saver_load(false);
+        assert_eq!(saver_asked(&app).len(), 3);
+        app.pending.clear();
+        app.saver_reply(SaverReq::Totals, json!({"job_totals": {}}));
+        app.saver_reply(SaverReq::First, json!({"jobs": []}));
+        app.saver_reply(SaverReq::Week, json!({"jobs": []}));
+        app.saver_load(false);
+        assert!(saver_asked(&app).is_empty());
+        app.saver_load(true);
+        assert_eq!(saver_asked(&app), [SaverReq::Gallery], "the picker reads the rest");
     }
 }
