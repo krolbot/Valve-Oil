@@ -95,6 +95,7 @@
 - `SAVE_CONFIG RESTART=0` saves calibration results to `printer.cfg` without restarting Klipper, with either Klipper. Values Klipper reads only when it starts, such as PID values, take effect at the next restart, and the console says so. See [Saving without a restart](docs/tools.md#saving-without-a-restart).
 - With Valve Oil's Klipper, `RELOAD_GCODE_MACROS` puts macros you edited into use without restarting Klipper, even during a print. It reloads each changed macro's G-code. Macros you added or removed, and changed variables, still take a restart. See [Reloading macros](docs/tools.md#reloading-macros).
 - With Valve Oil's Klipper, input shaper calibration names the fans running when it starts, such as the part fan or the hotend fan, since their vibration can show up in the result. See [Input shaper calibration](docs/tools.md#input-shaper-calibration).
+- Valve Oil UI's Home movement buttons now hold their whole label in Russian. **No homing** spilled outside its button. The button column widens for the longest label it can show, so it doesn't change size and the jog wheel doesn't move when homing finishes or the motors turn off.
 
 ## 26.12.03.2
 - Set up an existing Spoolman server in Valve Oil UI under **Settings → Add-ons** without editing `moonraker.conf`. It accepts HTTP and HTTPS and keeps the spool assignments already saved for your slots. The printer checks the address before saving and restarts Moonraker only while it's idle. If Moonraker doesn't restart, the address you had is put back. See [Spoolman](docs/spoolman.md).

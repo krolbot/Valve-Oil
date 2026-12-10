@@ -67,7 +67,7 @@
 .th-head .sum { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; color: var(--ink-3); }
 .th-body { padding: 0 0 14px; }
 
-.th-move { display: grid; grid-template-columns: 74px minmax(0, 1fr) 64px; align-items: center; gap: 10px; }
+.th-move { display: grid; grid-template-columns: minmax(74px, min-content) minmax(0, 1fr) 64px; align-items: center; gap: 10px; }
 .th-move .jw { max-width: 280px; justify-self: center; }
 .zrock { display: flex; flex-direction: column; gap: 2px; align-self: stretch; justify-content: center; }
 .zrock .cap, .steprock .cap { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-3); text-align: center; padding: 2px 0; }
@@ -133,7 +133,9 @@
 .steprock { display: flex; flex-direction: column; gap: 2px; align-self: stretch; }
 .steprock > button { display: grid; justify-items: center; gap: 0; padding: 6px 2px; border: 0; background: var(--inset); color: var(--ink-3); line-height: 1.15; }
 .steprock > button b { font-size: 12px; font-weight: 700; }
-.steprock > button span { font-size: 10.5px; }
+.steprock > button span, .steprock > .action-width { font-size: 10.5px; }
+.steprock > .action-width { display: grid; flex: 1; height: 0; min-height: 0; padding: 0 2px; visibility: hidden; font-weight: 700; }
+.steprock > .action-width > span { grid-area: 1 / 1; height: 0; }
 .steprock > button:nth-of-type(1) { border-radius: 10px 10px 3px 3px; }
 .steprock > button:nth-of-type(3) { border-radius: 3px 3px 10px 10px; }
 .steprock > button:hover { color: var(--ink); background: var(--hover-2); }
