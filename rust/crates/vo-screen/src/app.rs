@@ -108,6 +108,10 @@ enum Req {
     ProbeNotice,
     /// Moonraker timelapse settings.
     Timelapse,
+    /// A timelapse setting saved from the Timelapse page.
+    TimelapsePost,
+    /// The webcams, for the timelapse's camera.
+    Webcams,
     /// Persisted caselight-slept state read on connect.
     CaselightSlept,
     /// Restoring the case light after standby.
@@ -431,7 +435,8 @@ impl App {
         let prep = built.saturating_duration_since(now);
         // Recorded into the lists of frames finished with, so a frame doesn't allocate them again.
         let spare = crate::ui::frame::Frame { items: self.renderer.spare(), hits: std::mem::take(&mut self.hits) };
-        let ui = crate::ui::frame::Ui::reusing(&self.renderer.fonts, &self.look.theme, self.pressed.clone(), spare);
+        let ui = crate::ui::frame::Ui::reusing(&self.renderer.fonts, &self.look.theme, self.pressed.clone(), spare)
+            .language(self.state.system.prefs.language);
         let frame = screens::build_in(ui, &self.state, &self.look, &self.view);
         let recorded = built.elapsed();
         self.hits = frame.hits;
@@ -519,7 +524,8 @@ impl App {
             // every screen's pages at once (panel::memory).
             self.trim();
         }
-        let mut ui = crate::ui::frame::Ui::new(&self.renderer.fonts, &self.look.theme, None);
+        let mut ui =
+            crate::ui::frame::Ui::new(&self.renderer.fonts, &self.look.theme, None).language(self.state.language());
         screens::print_flow::warm(&mut ui, &self.state);
         let frame = ui.finish();
         self.renderer.warm(&frame.items, self.look.theme.page);
@@ -621,6 +627,7 @@ impl App {
                 self.pressed = hit(&self.hits, x, y);
                 self.print_press();
                 self.time_zone_press();
+                self.timelapse_press();
                 self.dirty = true;
                 self.files_drag_end();
             }
@@ -647,6 +654,7 @@ impl App {
                 self.view.print.cancel_hold = None;
                 self.print_drag(from, to);
                 self.time_zone_drag(from, to);
+                self.timelapse_drag(from, to);
                 if self.pressed.take().is_some() {
                     self.dirty = true;
                 }
@@ -818,7 +826,7 @@ impl App {
                 return;
             }
         }
-        let text = qbox::tag::ended_toast(slot, filament, ok);
+        let text = qbox::tag::ended_toast(slot, filament, ok, self.state.language());
         let toast = if ok { Toast::ok(text, Instant::now()) } else { Toast::error(text, Instant::now()) };
         self.toast(toast);
     }
@@ -983,6 +991,8 @@ impl App {
             Req::System(r) => self.system_reply(r, v),
             Req::Saver(r) => self.saver_reply(r, v),
             Req::Timelapse => self.timelapse_reply(Some(&v)),
+            Req::TimelapsePost => self.timelapse_saved(Some(&v)),
+            Req::Webcams => self.state.timelapse.set_cameras(&v),
             Req::CaselightSlept => self.caselight_slept_loaded(v["value"].as_bool().unwrap_or(false)),
             Req::CaselightRestore => self.caselight_restore_done(true, None),
             Req::CaselightBg => {}
@@ -1066,6 +1076,10 @@ impl App {
                 self.caselight_settings_ready();
             }
             Req::Timelapse => self.timelapse_reply(None),
+            Req::TimelapsePost => {
+                self.dirty = true;
+                self.timelapse_saved(None);
+            }
             Req::CaselightRestore => self.caselight_restore_done(false, Some(message)),
             // Klipper isn't ready, or is restarting: asked again in 2 seconds.
             Req::System(_) => {}
@@ -1114,6 +1128,7 @@ impl App {
                 | "notify_filelist_changed"
                 | "notify_active_spool_set"
                 | "notify_gcode_response"
+                | "notify_timelapse_event"
         )
     }
 
@@ -1161,6 +1176,8 @@ impl App {
                 self.files_changed(params)
             }
             "notify_active_spool_set" => self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId),
+            // A timelapse setting changed in VO UI or Fluidd. Its frames and renders come here too, and change nothing.
+            "notify_timelapse_event" => self.dirty |= self.state.timelapse.changed(&params[0]),
             // Console lines, for a failed Box step's error; the next frame shows it.
             "notify_gcode_response" => {
                 if let Some(line) = params[0].as_str() {

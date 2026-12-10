@@ -17,6 +17,8 @@
 //!   "metadata": {"a.gcode": {"estimated_time": 9000, "thumbnails": []}},
 //!   "thumbnails": {"a.gcode": "thumbs/a.png"},
 //!   "spoolman": true,
+//!   "timelapse": {"enabled": true, "mode": "layermacro", "camera": "", "blockedsettings": []},
+//!   "webcams": [{"name": "Chamber", "uid": "1b2c", "enabled": true}],
 //!   "spool": {"id": 1, "remaining_weight": 412, "initial_weight": 1000},
 //!   "commands": ["VO_CUT_FILAMENT", "BOX_START_DRYING"],
 //!   "filament_database": {"QIDI PLA Matte": {"filament_id": "QFA02", "type": "PLA", "filament_vendor": "QIDI"}},
@@ -36,7 +38,9 @@
 //! The probe Z offset notice shows from `status.vo_probe_offset_notice`, and `view.probe_notice` sets its
 //! acknowledgement (`"sending"`, or `{"error": "..."}` for a refusal).
 //!
-//! `view` may also hold Settings' `pane` (`screen`, `updates`, `network`, `about`), About's Time zone page
+//! `view` may also hold Settings' `pane` (`screen`, `updates`, `network`, `printer`, `about`), Printer's Timelapse page
+//! (`timelapse`: `{"group": "parking", "top": 2}`), a list open over either (`choose`: `tune`, `camera`, or
+//! `park_position`), About's Time zone page
 //! (`time_zone`: `{"region": "America", "top": 32}`), an `edit` on the keyboard
 //! (`{"what": "name"}` or `{"what": "password", "ssid": "..."}`, with `text`, `show`, and `message`), an `ask`
 //! (`update_now`, `uninstall`, `screen:qidi`), and `standby`. As JSON, the fields above look like:
@@ -101,6 +105,12 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     }
     load_saver(&mut s, &v["saver"], dir);
     s.spoolman = v["spoolman"].as_bool().unwrap_or(false);
+    // moonraker-timelapse's settings, as `machine.timelapse.get_settings` answers, and `server.webcams.list`'s webcams.
+    if v["timelapse"].is_object() {
+        s.timelapse.present = true;
+        s.timelapse.set(&v["timelapse"]);
+    }
+    s.timelapse.set_cameras(&serde_json::json!({ "webcams": v["webcams"] }));
     s.spool = v["spool"].as_object().map(|o| Spool {
         id: o.get("id").and_then(Value::as_u64).unwrap_or(0),
         remaining_weight: o.get("remaining_weight").and_then(Value::as_f64),
@@ -174,6 +184,7 @@ fn files_fixture(s: &mut State, v: &Value, dir: &Path) -> (FilesView, Option<Set
         let path = f["listing"]["path"].as_str().unwrap_or("");
         s.files.listing = Some(files::parse_listing(path, &f["listing"]));
     }
+    s.files.error = f["error"].as_str().filter(|e| !e.is_empty()).map(String::from);
     s.files.history =
         v["history"]["jobs"].as_array().into_iter().flatten().filter_map(files::PastPrint::parse).collect();
     if let Some(meta) = v["metadata"].as_object() {

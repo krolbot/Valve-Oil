@@ -40,13 +40,13 @@ pub fn row(ui: &mut Ui<Action>, s: &State, r: Rect) {
         inner.x,
         inner.center_y() - lh(16.0) / 2.0,
         lh(16.0),
-        "Time zone",
+        ui.tr("Time zone"),
         TextStyle::new(16.0, SEMIBOLD),
         ink,
     );
     let tz = &s.system.time_zone;
     let Some(info) = &tz.info else {
-        let text = if tz.loaded { "Unknown" } else { "…" };
+        let text = if tz.loaded { ui.tr("Unknown") } else { "…" };
         widgets::text_right(
             ui,
             inner.right(),
@@ -59,13 +59,13 @@ pub fn row(ui: &mut Ui<Action>, s: &State, r: Rect) {
         return;
     };
     let name = time_zone::label(&info.zone);
-    let clock = tz.clock(&info.zone, s.now, s.twelve_hour).unwrap_or_default();
+    let clock = tz.clock(&info.zone, s.now, s.twelve_hour, s.language()).unwrap_or_default();
     let style = TextStyle::new(16.0, SEMIBOLD);
     let clock_style = TextStyle::new(16.0, SEMIBOLD);
     let (name_w, clock_w) = (ui.measure(&name, &style), ui.measure(&clock, &clock_style));
     let w = 16.0 + name_w + 12.0 + clock_w + 12.0 + 18.0 + 16.0;
     let b = Rect::new(inner.right() - w, r.center_y() - 24.0, w, 48.0);
-    widgets::button(ui, b, ButtonKind::Plain, Label::new("", 16.0), Action::Settings(Act::TimeZone), true);
+    widgets::button(ui, b, ButtonKind::Plain, Label::new(ui.tr(""), 16.0), Action::Settings(Act::TimeZone), true);
     let top = b.center_y() - lh(16.0) / 2.0;
     let mut x = b.x + 16.0;
     x += widgets::text(ui, x, top, lh(16.0), &name, style, ink) + 12.0;
@@ -96,7 +96,7 @@ pub fn clock_row(ui: &mut Ui<Action>, s: &State, r: Rect) {
     let choices = [("zone", zone), ("12", "12-hour"), ("24", "24-hour")]
         .into_iter()
         .map(|(value, name)| Segment {
-            label: Label::new(name, 15.0),
+            label: Label::new(ui.tr(name), 15.0),
             on: pick.as_deref() == Some(value),
             action: Action::Settings(Act::Clock(value.to_string())),
             enabled: clock.is_some() && tz.clock_setting.is_none(),
@@ -108,11 +108,14 @@ pub fn clock_row(ui: &mut Ui<Action>, s: &State, r: Rect) {
     let name_w = x - 12.0 - inner.x;
     if tz.clock_error.is_empty() {
         let top = inner.center_y() - lh(16.0) / 2.0;
-        widgets::text(ui, inner.x, top, lh(16.0), "Clock", TextStyle::new(16.0, SEMIBOLD), ink);
+        widgets::text(ui, inner.x, top, lh(16.0), ui.tr("Clock"), TextStyle::new(16.0, SEMIBOLD), ink);
     } else {
         let top = inner.center_y() - (lh(16.0) + lh(12.5)) / 2.0;
-        widgets::text(ui, inner.x, top, lh(16.0), "Clock", TextStyle::new(16.0, SEMIBOLD), ink);
-        let error = format!("Not set: {}", tz.clock_error);
+        widgets::text(ui, inner.x, top, lh(16.0), ui.tr("Clock"), TextStyle::new(16.0, SEMIBOLD), ink);
+        let error = match s.language() {
+            crate::data::i18n::Language::English => format!("Not set: {}", tz.clock_error),
+            crate::data::i18n::Language::Russian => format!("Не задано: {}", tz.clock_error),
+        };
         widgets::text_fit(ui, inner.x, top + lh(16.0), lh(12.5), &error, TextStyle::new(12.5, 400), bad, name_w);
     }
 }
@@ -126,7 +129,7 @@ pub fn title(ui: &mut Ui<Action>, r: Rect, tz: &TimeZone) {
         ui,
         back,
         ButtonKind::Plain,
-        Label::new("", 15.0).icon(Icon::ArrowLeft, 20.0),
+        Label::new(ui.tr(""), 15.0).icon(Icon::ArrowLeft, 20.0),
         Action::Settings(Act::Back),
         true,
     );
@@ -138,14 +141,14 @@ pub fn title(ui: &mut Ui<Action>, r: Rect, tz: &TimeZone) {
             x,
             r.center_y() - lh(18.0) / 2.0,
             lh(18.0),
-            "Time zone",
+            ui.tr("Time zone"),
             TextStyle::new(18.0, BOLD),
             ink,
             w,
         );
     } else {
         let top = r.center_y() - (16.0 * 1.25 + lh(12.5)) / 2.0;
-        widgets::text_fit(ui, x, top, 16.0 * 1.25, "Time zone", TextStyle::new(16.0, BOLD), ink, w);
+        widgets::text_fit(ui, x, top, 16.0 * 1.25, ui.tr("Time zone"), TextStyle::new(16.0, BOLD), ink, w);
         widgets::text_fit(ui, x, top + 16.0 * 1.25, lh(12.5), &tz.error, TextStyle::new(12.5, 400), bad, w);
     }
 }
@@ -216,7 +219,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &TimeZonePage) {
                 color: t.accent_ink,
             });
         }
-        let clock = tz.clock(name, s.now, s.twelve_hour).unwrap_or_default();
+        let clock = tz.clock(name, s.now, s.twelve_hour, s.language()).unwrap_or_default();
         let clock_style = TextStyle::new(15.0, 400);
         let clock_right = check_x - 12.0;
         let clock_x = widgets::text_right(

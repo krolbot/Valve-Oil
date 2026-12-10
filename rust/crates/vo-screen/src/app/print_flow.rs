@@ -264,7 +264,7 @@ impl App {
                         if let Ok(v) = entry.parse::<f64>() {
                             let target = self.state.printer.num(&heater, "target").unwrap_or(0.0);
                             let range = pf::heater_range(&self.state.printer, &heater, target);
-                            if let Some(why) = crate::data::heaters::target_error(v, range) {
+                            if let Some(why) = crate::data::heaters::target_error(v, range, self.state.language()) {
                                 self.toast(crate::ui::toast::Toast::error(why, now));
                             }
                         }

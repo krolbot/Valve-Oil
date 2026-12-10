@@ -26,32 +26,36 @@ pub fn signal_icon(signal: Option<i64>) -> Icon {
 }
 
 /// The lines over the list: a join running or its outcome, why scanning isn't available, and failures.
-fn notices(n: &Network, w: &Wifi, theme: &crate::gfx::color::Theme) -> Vec<(String, Color, bool)> {
+fn notices(n: &Network, w: &Wifi, s: &State, theme: &crate::gfx::color::Theme) -> Vec<(String, Color, bool)> {
     let mut out = Vec::new();
     let busy = w.scan_state == "scanning" || n.starting;
     let joining = w.join.state == "joining";
     let ssid = w.join.ssid.clone().unwrap_or_default();
     if joining {
-        let text = if n.lost {
-            format!("Joining {ssid}… The screen can't reach the printer's services while it changes networks. If {ssid} doesn't work, the printer goes back to its network within two minutes.")
-        } else {
-            format!(
-                "Joining {ssid}… This takes up to a minute. The printer stays on its network until {ssid} connects."
-            )
+        let text = match (s.language(), n.lost) {
+            (crate::data::i18n::Language::English, true) => format!("Joining {ssid}… The screen can't reach the printer's services while it changes networks. If {ssid} doesn't work, the printer goes back to its network within two minutes."),
+            (crate::data::i18n::Language::Russian, true) => format!("Подключение к {ssid}… Во время смены сети экран не видит службы принтера. Если подключение не удастся, принтер вернётся в прежнюю сеть в течение двух минут."),
+            (crate::data::i18n::Language::English, false) => format!("Joining {ssid}… This takes up to a minute. The printer stays on its network until {ssid} connects."),
+            (crate::data::i18n::Language::Russian, false) => format!("Подключение к {ssid}… Это занимает до минуты. Пока подключение не завершено, принтер остаётся в прежней сети."),
         };
         out.push((text, theme.accent_ink, false));
     } else if matches!(w.join.state.as_str(), "joined" | "failed") && w.join.finished_at != n.dismissed {
-        let (text, ok) = wifi::join_outcome(&w.join);
+        let (text, ok) = wifi::join_outcome(&w.join, s.language());
         out.push((text, if ok { theme.good } else { theme.bad }, true));
     }
     if !w.scan_allowed && !busy && !joining && !w.blocked_by.is_empty() {
-        out.push((wifi::blocked_text(&w.blocked_by), theme.ink_3, false));
+        out.push((wifi::blocked_text(&w.blocked_by, s.language()), theme.ink_3, false));
     }
     if !n.error.is_empty() && !n.lost {
         out.push((n.error.clone(), theme.bad, false));
     }
     if w.scan_state == "failed" {
-        out.push((format!("The scan didn't finish: {}", w.scan_error.clone().unwrap_or_default()), theme.warn, false));
+        let error = w.scan_error.clone().unwrap_or_default();
+        let text = match s.language() {
+            crate::data::i18n::Language::English => format!("The scan didn't finish: {error}"),
+            crate::data::i18n::Language::Russian => format!("Поиск сетей не завершён: {error}"),
+        };
+        out.push((text, theme.warn, false));
     }
     out
 }
@@ -62,11 +66,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
     let t = ui.theme.clone();
     let Some(w) = n.wifi.as_ref().filter(|_| !n.absent) else {
         let text = if n.absent {
-            "This printer's Valve Oil doesn't list networks. Update Valve Oil to see them here."
+            ui.tr("This printer's Valve Oil doesn't list networks. Update Valve Oil to see them here.")
         } else if !n.error.is_empty() {
             n.error.as_str()
         } else {
-            "Loading…"
+            ui.tr("Loading…")
         };
         let lines = widgets::wrap(ui, text, &TextStyle::new(15.0, 400), c.w - 32.0, 3).len();
         let r = Rect::new(c.x, c.y, c.w, 32.0 + lines as f32 * lh(15.0));
@@ -81,8 +85,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
     widgets::card(ui, head);
     let inner = head.inset_xy(16.0, 12.0);
     ui.push(Step::Icon { icon: Icon::Router, x: inner.x, y: inner.center_y() - 11.0, size: 22.0, color: t.ink_2 });
-    let (title, sub) = link_text(w);
-    let scan_w = 16.0 + 18.0 + 7.0 + ui.measure("Scan", &TextStyle::new(15.0, CONTROL)) + 16.0;
+    let (title, sub) = link_text(w, s.language());
+    let scan_w = 16.0 + 18.0 + 7.0 + ui.measure(ui.tr("Scan"), &TextStyle::new(15.0, CONTROL)) + 16.0;
     let tx = inner.x + 22.0 + 12.0;
     let tw = inner.right() - scan_w - 12.0 - tx;
     let top = inner.center_y() - (lh(16.0) + lh(13.0)) / 2.0;
@@ -92,7 +96,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
         let b = Rect::new(inner.right() - scan_w, inner.center_y() - 24.0, scan_w, 48.0);
         let icon = if busy { Icon::LoaderCircle } else { Icon::RefreshCw };
         let enabled = !busy && w.scan_allowed;
-        let label = Label::new("Scan", 15.0).icon(icon, 18.0);
+        let label = Label::new(ui.tr("Scan"), 15.0).icon(icon, 18.0);
         widgets::button(ui, b, ButtonKind::Plain, label, Action::Settings(Act::Scan), enabled);
     }
     if !w.adapter {
@@ -101,7 +105,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
 
     // The networks, with what's going on above them.
     let list_top = head.bottom() + GAP;
-    let notes = notices(n, w, &t);
+    let notes = notices(n, w, s, &t);
     let note_style = TextStyle::new(13.0, 400);
     let note_w = c.w - 32.0 - 44.0;
     let wrapped: Vec<(Vec<String>, Color, bool)> = notes
@@ -130,7 +134,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
             }
             if *close {
                 let b = Rect::new(list.right() - 16.0 - 36.0, y + 4.0 + h / 2.0 - 16.0, 36.0, 32.0);
-                let label = Label::new("", 13.0).icon(Icon::X, 16.0);
+                let label = Label::new(ui.tr(""), 13.0).icon(Icon::X, 16.0);
                 widgets::button(ui, b, ButtonKind::Plain, label, Action::Settings(Act::DismissJoin), true);
             }
             y += h + 8.0;
@@ -138,13 +142,13 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
         y += 8.0;
     }
     if shown.is_empty() {
-        let text = if busy {
+        let text = ui.tr(if busy {
             "Looking for networks…"
         } else if w.scan_state == "done" {
             "The printer didn't find any Wi-Fi networks."
         } else {
             "Scan to see the networks the printer can reach."
-        };
+        });
         if !wrapped.is_empty() {
             line(ui, list.x, y, list.w);
         }
@@ -165,11 +169,14 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
         let r = Rect::new(list.x + 16.0, y, list.w - 32.0, ROW);
         let first = page * per_page + 1;
         let last = (first + per_page - 1).min(total);
-        let text = format!("{first}–{last} of {total}");
+        let text = match s.language() {
+            crate::data::i18n::Language::English => format!("{first}–{last} of {total}"),
+            crate::data::i18n::Language::Russian => format!("{first}–{last} из {total}"),
+        };
         widgets::text(ui, r.x, r.center_y() - lh(14.0) / 2.0, lh(14.0), &text, TextStyle::new(14.0, 400), t.ink_3);
         let next = Rect::new(r.right() - 96.0, r.center_y() - 22.0, 96.0, 44.0);
         let prev = Rect::new(next.x - 8.0 - 96.0, next.y, 96.0, 44.0);
-        let label = Label::new("Back", 15.0);
+        let label = Label::new(ui.tr("Back"), 15.0);
         widgets::button(
             ui,
             prev,
@@ -178,7 +185,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
             Action::Settings(Act::Page(page.saturating_sub(1))),
             page > 0,
         );
-        let label = Label::new("More", 15.0);
+        let label = Label::new(ui.tr("More"), 15.0);
         widgets::button(ui, next, ButtonKind::Plain, label, Action::Settings(Act::Page(page + 1)), page + 1 < pages);
     }
 }
@@ -189,9 +196,9 @@ fn line(ui: &mut Ui<Action>, x: f32, y: f32, w: f32) {
 }
 
 /// The header's title and line: the network the printer is on and its address, as VO UI's `wifiLinkText`.
-fn link_text(w: &Wifi) -> (String, String) {
+fn link_text(w: &Wifi, language: crate::data::i18n::Language) -> (String, String) {
     if !w.adapter {
-        let sub = "This printer has no Wi-Fi adapter.".to_string();
+        let sub = crate::data::i18n::text(language, "This printer has no Wi-Fi adapter.").to_string();
         return match (&w.ethernet.up, &w.ethernet.address) {
             (true, Some(a)) => ("Ethernet".into(), format!("Ethernet · {a}")),
             _ => ("Wi-Fi".into(), sub),
@@ -203,8 +210,14 @@ fn link_text(w: &Wifi) -> (String, String) {
         (None, _) if w.ethernet.up => {
             ("Ethernet".into(), w.ethernet.address.as_ref().map_or("Ethernet".into(), |a| format!("Ethernet · {a}")))
         }
-        (None, Some(a)) => ("Wi-Fi".into(), format!("Connected, at {a}")),
-        (None, None) => ("Wi-Fi".into(), "Not connected".into()),
+        (None, Some(a)) => (
+            "Wi-Fi".into(),
+            match language {
+                crate::data::i18n::Language::English => format!("Connected, at {a}"),
+                crate::data::i18n::Language::Russian => format!("Подключено, адрес {a}"),
+            },
+        ),
+        (None, None) => ("Wi-Fi".into(), crate::data::i18n::text(language, "Not connected").into()),
     }
 }
 
@@ -216,14 +229,15 @@ fn network_row(ui: &mut Ui<Action>, r: Rect, net: &wifi::Network, can_join: bool
     ui.push(Step::Icon { icon: signal_icon(net.signal), x: inner.x, y: r.center_y() - 10.0, size: 20.0, color: ink });
     let mut right = inner.right();
     if net.current {
-        let (pw, ph) = widgets::pill_size(ui, "Current");
-        widgets::pill(ui, right - pw, r.center_y() - ph / 2.0, "Current", Tone::Good);
+        let current = ui.tr("Current");
+        let (pw, ph) = widgets::pill_size(ui, current);
+        widgets::pill(ui, right - pw, r.center_y() - ph / 2.0, current, Tone::Good);
         right -= pw + 12.0;
     } else if wifi::joinable(net) {
-        let w = 32.0 + ui.measure("Join", &TextStyle::new(15.0, CONTROL));
+        let w = 32.0 + ui.measure(ui.tr("Join"), &TextStyle::new(15.0, CONTROL));
         let b = Rect::new(right - w, r.center_y() - 22.0, w, 44.0);
         let action = Action::Settings(Act::Join(net.ssid.clone()));
-        widgets::button(ui, b, ButtonKind::Plain, Label::new("Join", 15.0), action, can_join);
+        widgets::button(ui, b, ButtonKind::Plain, Label::new(ui.tr("Join"), 15.0), action, can_join);
         right -= w + 12.0;
     }
     if net.security.as_deref().is_some_and(|sec| sec != "open") {

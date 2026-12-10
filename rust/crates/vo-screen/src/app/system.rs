@@ -11,13 +11,16 @@ use crate::data::printer::Klippy;
 use crate::data::status_service::{self, Answer};
 use crate::data::system::{ScreenPrefs, Versions};
 use crate::data::time_zone;
+use crate::data::timelapse;
 use crate::data::vo_status::{self, parse_job};
 use crate::data::wifi;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::panel::backlight;
 use crate::panel::touch::Touch;
-use crate::screens::settings::{self, screen, Act, Ask, Edit, Editing, Local as SettingsView, Pane, TimeZonePage};
+use crate::screens::settings::{
+    self, screen, Act, Ask, Edit, Editing, Local as SettingsView, Pane, TimeZonePage, TimelapsePage,
+};
 use crate::screens::{klipper, Action, Tab, View};
 use crate::ui::keyboard::Keys;
 use crate::ui::slider;
@@ -39,6 +42,7 @@ pub enum Call {
     AutoUpdate,
     Uninstall,
     Screen,
+    UsbInstall,
     Wifi,
     WifiScan,
     WifiJoin,
@@ -94,12 +98,14 @@ pub struct Local {
     caselight_sleep_pending: bool,
     /// True once `configfile.settings` has been loaded for the current Klipper session.
     settings_ready: bool,
-    /// Whether Moonraker reported the `timelapse` component on connect.
-    has_timelapse: bool,
     /// True while `machine.timelapse.get_settings` is in flight.
     timelapse_inflight: bool,
     /// Whether a print was running at the previous tick, to refresh timelapse settings on print start.
     was_printing: bool,
+    /// Valve Oil's status was asked for once at start, to say why a USB installer this screen started didn't take the
+    /// touchscreen over (the launcher starts the VO screen again when it fails), and its answer came.
+    start_asked: bool,
+    start_answered: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,9 +168,10 @@ impl Local {
             caselight_restore_inflight: false,
             caselight_sleep_pending: false,
             settings_ready: false,
-            has_timelapse: false,
             timelapse_inflight: false,
             was_printing: false,
+            start_asked: false,
+            start_answered: false,
         }
     }
 }
@@ -194,6 +201,7 @@ pub fn answer(ask: &Ask, undo_os: bool) -> (Call, &'static str, Value) {
         Ask::UpdateNow => (Call::UpdateNow, "update-now", json!({})),
         Ask::Uninstall => (Call::Uninstall, "uninstall", json!({ "keep_system_optimizations": !undo_os })),
         Ask::Screen(app) => (Call::Screen, "screen", json!({ "use": app, "source": "screen" })),
+        Ask::UsbInstall(zip) => (Call::UsbInstall, "usb-install", json!({ "zip": zip })),
     }
 }
 
@@ -291,6 +299,8 @@ impl App {
                 Some(Pane::Network) => {
                     self.load_wifi();
                 }
+                // Timelapse's row says whether it's on, as the printer has it now.
+                Some(Pane::Printer) => self.refresh_timelapse(),
                 Some(Pane::About) => {
                     self.load_time_zone();
                     self.request("printer.info", Value::Null, Req::System(MrReq::PrinterInfo));
@@ -303,11 +313,17 @@ impl App {
         self.saver_pictures();
         let settings = &self.view.settings;
         if self.view.tab != Tab::Settings
-            && (settings.edit.is_some() || settings.ask.is_some() || settings.time_zone.is_some())
+            && (settings.edit.is_some()
+                || settings.ask.is_some()
+                || settings.time_zone.is_some()
+                || settings.timelapse.is_some()
+                || settings.choose.is_some())
         {
             self.view.settings.edit = None;
             self.view.settings.ask = None;
             self.view.settings.time_zone = None;
+            self.view.settings.timelapse = None;
+            self.view.settings.choose = None;
             self.state.system.time_zone.error.clear();
         }
 
@@ -322,7 +338,12 @@ impl App {
             || klipper::shown(&self.state)
             || u.expect_update
             || u.running()
-            || u.uninstall_job.as_ref().is_some_and(|j| j.state == "running");
+            || u.uninstall_job.as_ref().is_some_and(|j| j.state == "running")
+            || u.usb_job.as_ref().is_some_and(|j| j.state == "running");
+        if !self.sys.start_asked && self.state.connected && !self.sys.status_busy {
+            self.sys.start_asked = true;
+            self.poll_status();
+        }
         if wanted && !self.sys.status_wanted {
             self.state.system.updates.fresh = false;
             self.poll_status();
@@ -369,7 +390,7 @@ impl App {
             self.woke();
         } else if self.view.standby
             && print_running
-            && self.state.timelapse_enabled
+            && self.state.timelapse.enabled()
             && self.sys.caselight_sleep.is_slept()
         {
             // A timelapse print started while the screen was already asleep: restore the case light.
@@ -386,11 +407,12 @@ impl App {
             self.view.control.leave_move();
             self.view.settings.ask = None;
             self.view.settings.picker = false;
+            self.view.settings.choose = None;
             self.pressed = None;
             self.sys.standby_key = None;
             self.dirty = true;
             if print_running
-                && self.sys.has_timelapse
+                && self.state.timelapse.present
                 && self.state.system.prefs.caselight_sleep
                 && lights::has_caselight(&self.state.printer)
                 && lights::caselight_on(&self.state.printer)
@@ -505,7 +527,7 @@ impl App {
         if should_sleep_caselight(
             self.state.system.prefs.caselight_sleep,
             print_running,
-            self.state.timelapse_enabled,
+            self.state.timelapse.enabled(),
             has_light,
             value,
         ) {
@@ -585,32 +607,82 @@ impl App {
     }
 
     pub(super) fn timelapse_component(&mut self, present: bool) {
-        self.sys.has_timelapse = present;
+        self.state.timelapse.present = present;
         if present {
             self.refresh_timelapse();
         } else {
-            self.state.timelapse_enabled = false;
+            self.state.timelapse.settings = None;
         }
     }
 
     fn refresh_timelapse(&mut self) {
-        if self.state.connected && self.sys.has_timelapse && !self.sys.timelapse_inflight {
+        if self.state.connected && self.state.timelapse.present && !self.sys.timelapse_inflight {
             self.sys.timelapse_inflight = true;
             self.request("machine.timelapse.get_settings", Value::Null, Req::Timelapse);
         }
     }
 
+    /// Saves one timelapse setting, as VO UI's `save`: shown at once, then as moonraker-timelapse answers. A setting
+    /// the printer's moonraker.conf sets isn't sent.
+    fn timelapse_save(&mut self, key: &'static str, value: Value) {
+        let tl = &mut self.state.timelapse;
+        if !self.state.connected || tl.locked(key) {
+            return;
+        }
+        let Some(settings) = tl.settings.as_mut() else { return };
+        settings.insert(key.to_string(), value.clone());
+        let call = commands::timelapse_setting(key, value);
+        self.request(call.method, call.params, Req::TimelapsePost);
+    }
+
+    /// moonraker-timelapse's answer to a change: the settings it now has, or, when it refused, a fresh read to show
+    /// them as they are.
+    pub(super) fn timelapse_saved(&mut self, v: Option<&Value>) {
+        match v {
+            Some(v) => self.state.timelapse.set(v),
+            None => self.refresh_timelapse(),
+        }
+    }
+
+    /// A finger went down: where a drag of the Timelapse page's rows starts from.
+    pub(super) fn timelapse_press(&mut self) {
+        if let Some(page) = self.view.settings.timelapse.as_mut() {
+            page.drag_from = Some(page.top);
+        }
+    }
+
+    /// Dragging the Timelapse page's rows scrolls them a row at a time.
+    pub(super) fn timelapse_drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        if self.view.tab != Tab::Settings
+            || self.view.settings.choose.is_some()
+            || !settings::timelapse::list_rect().contains(from.0, from.1)
+        {
+            return;
+        }
+        let Some(page) = self.view.settings.timelapse.as_mut() else { return };
+        let Some(base) = page.drag_from else { return };
+        let last = settings::timelapse::last_top(self.state.timelapse.rows(page.group).len());
+        let rows = ((from.1 - to.1) / settings::timelapse::ROW).round() as isize;
+        let top = (base as isize + rows).clamp(0, last as isize) as usize;
+        if top != page.top {
+            page.top = top;
+            self.dirty = true;
+        }
+    }
+
     pub(super) fn timelapse_reply(&mut self, v: Option<&Value>) {
         self.sys.timelapse_inflight = false;
-        if let Some(v) = v {
-            self.state.timelapse_enabled = v["enabled"].as_bool().unwrap_or(false);
+        self.dirty = true;
+        match v {
+            Some(v) => self.state.timelapse.set(v),
+            None => self.state.timelapse.failed = true,
         }
         let print_running = self.print_running();
         if std::mem::take(&mut self.sys.caselight_sleep_pending) && self.view.standby {
             self.sleep_caselight(print_running);
         } else if self.view.standby
             && print_running
-            && self.state.timelapse_enabled
+            && self.state.timelapse.enabled()
             && self.sys.caselight_sleep.is_slept()
         {
             self.wake_caselight();
@@ -665,6 +737,8 @@ impl App {
                 local.ask = None;
                 local.page = 0;
                 local.time_zone = None;
+                local.timelapse = None;
+                local.choose = None;
             }
             Act::TimeZone => {
                 let Some(info) = &self.state.system.time_zone.info else { return };
@@ -699,6 +773,10 @@ impl App {
                 self.status_call(Call::SetClock, "clock", Some(json!({ "clock": pick })));
             }
             Act::Brightness | Act::Stay => {}
+            Act::Language(language) => {
+                self.state.system.prefs.language = language;
+                self.send(commands::screen_language(language));
+            }
             Act::Sleep(m) => {
                 self.state.system.prefs.sleep_minutes = m;
                 self.send(commands::screen_sleep(m));
@@ -715,6 +793,48 @@ impl App {
                 self.send(commands::caselight_sleep(enabled));
             }
             Act::MotorsOff(m) => self.send(commands::motors_off_minutes(m)),
+            Act::Choose(c) => local.choose = c,
+            Act::Tune(tune) => {
+                local.choose = None;
+                if self.state.printer.klippy == Klippy::Ready {
+                    self.send(commands::vo_choice("vo_load_alert_tune", &tune));
+                }
+            }
+            Act::PlayTune => {
+                let tune = settings::printer::tune(&self.state.printer);
+                if self.state.printer.klippy == Klippy::Ready && tune != "off" {
+                    self.send(commands::load_alert_test(tune));
+                }
+            }
+            Act::AlertLight(on) => {
+                if self.state.printer.klippy == Klippy::Ready {
+                    self.send(commands::vo_switch("vo_load_alert_light", on));
+                }
+            }
+            Act::Timelapse => {
+                local.timelapse = Some(TimelapsePage::default());
+                local.choose = None;
+                self.refresh_timelapse();
+                let call = commands::webcams();
+                self.request(call.method, call.params, Req::Webcams);
+            }
+            Act::TimelapseGroup(group) => {
+                if let Some(page) = local.timelapse.as_mut() {
+                    *page = TimelapsePage { group, top: 0, drag_from: None };
+                }
+            }
+            Act::TimelapseSwitch(key, on) => self.timelapse_save(key, json!(on)),
+            Act::TimelapseStep(key, up) => {
+                let Some(row) = timelapse::find(key) else { return };
+                let value = self.state.timelapse.number(key);
+                if let Some(next) = timelapse::step(row.kind, value, up) {
+                    self.timelapse_save(key, timelapse::json_number(next));
+                }
+            }
+            Act::TimelapseChoice(key, value) => {
+                local.choose = None;
+                self.timelapse_save(key, json!(value));
+            }
             Act::SaverPicker(open) => {
                 local.picker = open;
                 if open {
@@ -781,6 +901,19 @@ impl App {
                 }
             }
             Act::UndoOs => local.undo_os = !local.undo_os,
+            Act::UsbInstall => {
+                let u = &self.state.system.updates;
+                let zip = u.status.as_ref().and_then(|st| st.usb_drive.as_ref()).map(|d| d.zip.clone());
+                if let Some(zip) = zip.filter(|_| !u.usb_disabled()) {
+                    local.ask = Some(Ask::UsbInstall(zip));
+                }
+            }
+            Act::CloseUsb => {
+                let now = crate::data::format::now();
+                let u = &mut self.state.system.updates;
+                u.usb_closed = u.usb(now).map(|j| j.id);
+                u.usb_job = None;
+            }
             Act::DismissResult(id) => self.state.system.updates.dismissed.push(id),
             Act::CloseUninstall => {
                 let u = &mut self.state.system.updates;
@@ -824,6 +957,8 @@ impl App {
             Act::Back => {
                 local.edit = None;
                 local.time_zone = None;
+                local.timelapse = None;
+                local.choose = None;
                 self.state.system.time_zone.error.clear();
             }
             Act::Done => self.done(),
@@ -838,6 +973,7 @@ impl App {
                     Ask::UpdateNow => !u.update_now_disabled(),
                     Ask::Uninstall => !u.uninstall_disabled(),
                     Ask::Screen(_) => !u.screen_disabled(),
+                    Ask::UsbInstall(_) => !u.usb_disabled(),
                 };
                 if !allowed {
                     return;
@@ -845,6 +981,7 @@ impl App {
                 match &ask {
                     Ask::UpdateNow => u.update_now_pending = true,
                     Ask::Uninstall => u.uninstall_pending = true,
+                    Ask::UsbInstall(_) => u.usb_pending = true,
                     Ask::Screen(app) => {
                         u.screen_request = Some(app.clone());
                         u.screen_error.clear();
@@ -870,7 +1007,7 @@ impl App {
                 }
             }
             Editing::Password { ssid } => {
-                if let Some(problem) = wifi::password_problem(&edit.keys.text) {
+                if let Some(problem) = wifi::password_problem(&edit.keys.text, self.state.language()) {
                     edit.message = problem.to_string();
                     return;
                 }
@@ -948,6 +1085,7 @@ impl App {
                 self.poll_status();
             }
             Call::AutoUpdate => {
+                let language = self.state.language();
                 let u = &mut self.state.system.updates;
                 u.auto_request = None;
                 u.experimental_request = None;
@@ -957,31 +1095,87 @@ impl App {
                     }
                 } else {
                     let (e, _) = refusal(&r.result);
-                    u.error = format!("Automatic updates couldn't be changed: {e}");
+                    u.error = match language {
+                        crate::data::i18n::Language::English => format!("Automatic updates couldn't be changed: {e}"),
+                        crate::data::i18n::Language::Russian => format!("Не удалось изменить автообновления: {e}"),
+                    };
                 }
                 self.poll_status();
             }
             Call::Uninstall => {
+                let language = self.state.language();
                 let u = &mut self.state.system.updates;
                 u.uninstall_pending = false;
                 match r.result.as_ref().ok().filter(|a| ok(a)).and_then(|a| parse_job(&a.body["job"])) {
                     Some(job) => u.uninstall_job = Some(job),
-                    None if answered => u.error = "The uninstall couldn't be started: Invalid response".into(),
+                    None if answered => {
+                        u.error = language
+                            .select(
+                                "The uninstall couldn't be started: Invalid response",
+                                "Не удалось начать удаление: неверный ответ",
+                            )
+                            .into()
+                    }
                     None => {
                         let (e, b) = refusal(&r.result);
                         u.error = if b.is_empty() {
-                            format!("The uninstall couldn't be started: {e}")
+                            match language {
+                                crate::data::i18n::Language::English => {
+                                    format!("The uninstall couldn't be started: {e}")
+                                }
+                                crate::data::i18n::Language::Russian => format!("Не удалось начать удаление: {e}"),
+                            }
                         } else {
                             String::new()
                         };
                         u.blocked_by = b;
                         if !u.blocked_by.is_empty() {
-                            u.error = format!(
-                                "Uninstall couldn't start. {}",
-                                vo_status::uninstall_blocked_text(&u.blocked_by)
-                            );
+                            let reason = vo_status::uninstall_blocked_text(&u.blocked_by, language);
+                            u.error = match language {
+                                crate::data::i18n::Language::English => format!("Uninstall couldn't start. {reason}"),
+                                crate::data::i18n::Language::Russian => format!("Не удалось начать удаление. {reason}"),
+                            };
                             u.blocked_by.clear();
                         }
+                    }
+                }
+                self.poll_status();
+            }
+            Call::UsbInstall => {
+                let language = self.state.language();
+                let u = &mut self.state.system.updates;
+                u.usb_pending = false;
+                match r.result.as_ref().ok().filter(|a| ok(a)).and_then(|a| parse_job(&a.body["job"])) {
+                    Some(job) => {
+                        if let Some(st) = u.status.as_mut() {
+                            st.busy = st.busy || job.state == "running";
+                            st.job = Some(job.clone());
+                        }
+                        u.usb_job = Some(job);
+                    }
+                    None => {
+                        let (e, b) = refusal(&r.result);
+                        u.error = if b.is_empty() {
+                            match language {
+                                crate::data::i18n::Language::English => {
+                                    format!("The USB installer couldn't start: {e}")
+                                }
+                                crate::data::i18n::Language::Russian => {
+                                    format!("Не удалось запустить установщик с USB-накопителя: {e}")
+                                }
+                            }
+                        } else {
+                            let reasons: Vec<String> = b.iter().map(|b| vo_status::sentence(&b.message)).collect();
+                            match language {
+                                crate::data::i18n::Language::English => {
+                                    format!("The USB installer couldn't start. {}", reasons.join(" "))
+                                }
+                                crate::data::i18n::Language::Russian => {
+                                    format!("Не удалось запустить установщик с USB-накопителя. {}", reasons.join(" "))
+                                }
+                            }
+                        };
+                        u.blocked_by.clear();
                     }
                 }
                 self.poll_status();
@@ -1160,7 +1354,22 @@ impl App {
                             *mine = job.clone();
                         }
                     }
+                    if let (Some(mine), Some(job)) = (u.usb_job.as_mut(), st.job.as_ref()) {
+                        if job.id == mine.id {
+                            *mine = job.clone();
+                        }
+                    }
                     u.status = Some(st);
+                    // The first answer after start: a USB installer started from here that is still starting, or
+                    // didn't take the touchscreen over, shows on Settings → Updates.
+                    if !self.sys.start_answered {
+                        self.sys.start_answered = true;
+                        if let Some(job) = u.usb(now) {
+                            u.usb_job = Some(job);
+                            self.view.tab = crate::screens::Tab::Settings;
+                            self.view.settings.pane = Pane::Updates;
+                        }
+                    }
                     u.fresh = true;
                     u.unavailable = false;
                     u.failures = 0;
@@ -1238,6 +1447,82 @@ mod tests {
             answer(&Ask::Screen("qidi".into()), true),
             (Call::Screen, "screen", json!({"use": "qidi", "source": "screen"}))
         );
+        assert_eq!(
+            answer(&Ask::UsbInstall("QD_MAX4_ValveOil_26.12.11.1.zip".into()), true),
+            (Call::UsbInstall, "usb-install", json!({"zip": "QD_MAX4_ValveOil_26.12.11.1.zip"}))
+        );
+    }
+
+    /// `seconds` since the epoch as the status service writes times.
+    fn utc(seconds: f64) -> String {
+        let (days, rest) = ((seconds as i64).div_euclid(86_400), (seconds as i64).rem_euclid(86_400));
+        // Howard Hinnant's civil_from_days.
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = doy - (153 * mp + 2) / 5 + 1;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = yoe + era * 400 + i64::from(month <= 2);
+        format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rest / 3600, rest / 60 % 60, rest % 60)
+    }
+
+    #[test]
+    fn the_usb_installer_is_asked_for_once_then_started_and_its_refusal_said() {
+        let mut app = app("tests/fixtures/settings-updates-usb-newer.json");
+        app.settings_act(Act::UsbInstall);
+        assert_eq!(app.view.settings.ask, Some(Ask::UsbInstall("QD_MAX4_ValveOil_26.12.11.1.zip".into())));
+        app.settings_act(Act::Confirm);
+        assert!(app.state.system.updates.usb_pending && app.state.system.updates.usb_disabled());
+        let job = json!({"job": {"id": "usb-1", "kind": "usb_install", "state": "running", "started_at": null,
+                                 "finished_at": null, "log": [], "message": "", "run_id": null}});
+        app.status_reply(Reply { call: Call::UsbInstall, result: Ok(Answer { status: 202, body: job }) });
+        let u = &app.state.system.updates;
+        assert!(!u.usb_pending);
+        assert_eq!(u.usb(crate::data::format::now()).map(|j| j.state), Some("running".into()));
+
+        let mut app = app_with_usb_refused();
+        assert_eq!(
+            app.state.system.updates.error,
+            "The USB installer couldn't start. A print is running, paused, or starting."
+        );
+        app.settings_act(Act::CloseUsb);
+        assert!(app.state.system.updates.usb(crate::data::format::now()).is_none());
+    }
+
+    fn app_with_usb_refused() -> App {
+        let mut app = app("tests/fixtures/settings-updates-usb-newer.json");
+        app.settings_act(Act::UsbInstall);
+        app.settings_act(Act::Confirm);
+        let body = json!({"error": "The USB installer can't start: a print is running, paused, or starting.",
+                          "blocked_by": [{"code": "printing", "message": "a print is running, paused, or starting"}]});
+        app.status_reply(Reply { call: Call::UsbInstall, result: Ok(Answer { status: 409, body }) });
+        app
+    }
+
+    #[test]
+    fn a_usb_installer_that_failed_after_this_screen_stopped_shows_on_updates_when_it_starts_again() {
+        let now = crate::data::format::now();
+        for (finished, shown) in [(now - 60.0, true), (now - 3600.0, false)] {
+            let mut app = app("tests/fixtures/settings-updates-usb-newer.json");
+            app.view.tab = crate::screens::Tab::Home;
+            app.view.settings.pane = Pane::Screen;
+            let mut body: Value =
+                serde_json::from_str(include_str!("../../tests/fixtures/settings-updates-usb-newer.json")).unwrap();
+            body["vo_status"]["job"] = json!({"id": "usb-1", "kind": "usb_install", "state": "failed",
+                "started_at": utc(finished - 30.0), "finished_at": utc(finished), "log": [],
+                "message": "could not unpack the bundle", "run_id": null});
+            let body = body["vo_status"].clone();
+            app.status_reply(Reply { call: Call::Status, result: Ok(Answer { status: 200, body: body.clone() }) });
+            assert_eq!(app.view.tab == crate::screens::Tab::Settings, shown);
+            assert_eq!(app.state.system.updates.usb(now).is_some(), shown);
+            // Only the first answer after start opens Updates.
+            app.view.tab = crate::screens::Tab::Home;
+            app.status_reply(Reply { call: Call::Status, result: Ok(Answer { status: 200, body }) });
+            assert_eq!(app.view.tab, crate::screens::Tab::Home);
+        }
     }
 
     #[test]
@@ -1289,6 +1574,86 @@ mod tests {
         app.status_reply(Reply { call: Call::SetClock, result: Ok(Answer { status: 503, body }) });
         assert_eq!(app.state.system.time_zone.clock_error, "Moonraker didn't answer, so the clock wasn't changed.");
         assert!(!app.state.twelve_hour);
+    }
+
+    fn asked(app: &App, f: fn(&Req) -> bool) -> usize {
+        app.pending.values().filter(|r| f(r)).count()
+    }
+
+    #[test]
+    fn the_timelapse_page_saves_each_change_as_vo_ui_does() {
+        let mut app = app("tests/fixtures/settings-printer.json");
+        app.state.connected = true;
+        app.state.timelapse.cameras.clear();
+        app.settings_act(Act::Timelapse);
+        assert!(app.view.settings.timelapse.is_some());
+        assert_eq!(asked(&app, |r| matches!(r, Req::Webcams)), 1, "the cameras are read");
+        assert_eq!(asked(&app, |r| matches!(r, Req::Timelapse)), 1, "and the settings again");
+        app.reply(Req::Webcams, json!({"webcams": [{"name": "Chamber", "uid": "5c1e8a", "enabled": true}]}));
+        assert_eq!(app.state.timelapse.cameras.len(), 1);
+
+        // − on Delay Compensation shows at once and is posted.
+        app.settings_act(Act::TimelapseStep("stream_delay_compensation", false));
+        assert_eq!(app.state.timelapse.number("stream_delay_compensation"), 0.04);
+        assert_eq!(asked(&app, |r| matches!(r, Req::TimelapsePost)), 1);
+        app.settings_act(Act::TimelapseSwitch("enabled", false));
+        assert!(!app.state.timelapse.enabled());
+        // moonraker-timelapse's answer is what shows.
+        app.reply(Req::TimelapsePost, json!({"enabled": true, "stream_delay_compensation": 0.04}));
+        assert!(app.state.timelapse.enabled());
+
+        // A setting the printer's moonraker.conf sets isn't sent.
+        app.state.timelapse.settings.as_mut().unwrap().insert("blockedsettings".into(), json!(["mode"]));
+        let before = asked(&app, |r| matches!(r, Req::TimelapsePost));
+        app.settings_act(Act::TimelapseChoice("mode", "hyperlapse".into()));
+        assert_eq!(asked(&app, |r| matches!(r, Req::TimelapsePost)), before);
+        assert_eq!(app.state.timelapse.text("mode"), "");
+
+        // A list closes when one is picked.
+        app.settings_act(Act::Choose(Some(settings::Choose::ParkPosition)));
+        app.settings_act(Act::TimelapseChoice("parkpos", "center".into()));
+        assert_eq!(app.view.settings.choose, None);
+        assert_eq!(app.state.timelapse.text("parkpos"), "center");
+
+        // A change from VO UI or Fluidd shows here.
+        app.notify("notify_timelapse_event", json!([{"action": "newsetting", "parkpos": "back_right"}]));
+        assert_eq!(app.state.timelapse.text("parkpos"), "back_right");
+
+        app.settings_act(Act::Back);
+        assert!(app.view.settings.timelapse.is_none());
+    }
+
+    #[test]
+    fn dragging_the_timelapse_page_scrolls_a_row_at_a_time() {
+        let mut app = app("tests/fixtures/settings-timelapse-parking.json");
+        let rows = app.state.timelapse.rows(crate::data::timelapse::Group::Parking).len();
+        assert_eq!(rows, 10, "parked at a corner without firmware retraction");
+        let last = settings::timelapse::last_top(rows);
+        app.view.settings.timelapse.as_mut().unwrap().top = 0;
+        app.timelapse_press();
+        app.timelapse_drag((400.0, 300.0), (400.0, 300.0 - 2.0 * settings::timelapse::ROW));
+        assert_eq!(app.view.settings.timelapse.as_ref().unwrap().top, 2);
+        app.timelapse_drag((400.0, 300.0), (400.0, 0.0));
+        assert_eq!(app.view.settings.timelapse.as_ref().unwrap().top, last, "no further than the last row");
+        app.timelapse_press();
+        app.timelapse_drag((400.0, 100.0), (400.0, 470.0));
+        assert_eq!(app.view.settings.timelapse.as_ref().unwrap().top, 0);
+    }
+
+    #[test]
+    fn the_load_alert_is_saved_and_played_with_klipper_ready() {
+        let mut app = app("tests/fixtures/settings-printer.json");
+        app.state.printer.klippy = Klippy::Ready;
+        app.settings_act(Act::Choose(Some(settings::Choose::Tune)));
+        app.settings_act(Act::Tune("morse".into()));
+        assert_eq!(app.view.settings.choose, None);
+        app.settings_act(Act::PlayTune);
+        app.settings_act(Act::AlertLight(false));
+        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 3);
+        app.state.printer.klippy = Klippy::Shutdown;
+        app.settings_act(Act::PlayTune);
+        app.settings_act(Act::AlertLight(true));
+        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 3, "nothing while Klipper isn't ready");
     }
 
     #[test]

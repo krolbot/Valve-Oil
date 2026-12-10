@@ -84,8 +84,9 @@ pub struct State {
     pub thumbs: HashMap<String, Thumb>,
     /// Moonraker has its Spoolman component.
     pub spoolman: bool,
-    /// Moonraker's timelapse is enabled in its settings, so a print keeps the case light on for its frames.
-    pub timelapse_enabled: bool,
+    /// moonraker-timelapse's settings and the webcams, for Settings → Printer's Timelapse page. A print with the
+    /// timelapse enabled keeps the case light on for its frames.
+    pub timelapse: super::timelapse::Timelapse,
     pub spool: Option<Spool>,
     /// The Files screen's folder, results, and thumbnails, and the print setup's file.
     pub files: super::files::Files,
@@ -98,6 +99,10 @@ pub struct State {
 }
 
 impl State {
+    pub fn language(&self) -> crate::data::i18n::Language {
+        self.system.prefs.language
+    }
+
     /// Takes Fluidd's `uiSettings` (`server.database.get_item` namespace `fluidd`, key `uiSettings`); true when what the
     /// screens show from it changed.
     pub fn set_fluidd_settings(&mut self, v: &Value) -> bool {

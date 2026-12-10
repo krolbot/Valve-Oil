@@ -68,27 +68,48 @@ fn signed(v: f64) -> String {
 
 /// The notice's paragraphs. Without all three offsets, the first, which tells them, is left out, and without `adjust`,
 /// the change to print as before is too.
-pub fn paragraphs(n: &Notice) -> Vec<String> {
+pub fn paragraphs(n: &Notice, language: crate::data::i18n::Language) -> Vec<String> {
     let mut out = Vec::with_capacity(3);
     if let (Some(from), Some(to), Some(adjust)) = (n.from, n.to, n.adjust) {
-        // A positive change brings the nozzle down: the bed is that much closer than before.
-        let way = if adjust > 0.0 { "closer to" } else { "farther from" };
-        out.push(format!(
-            "Valve Oil set the probe's Z offset back to QIDI's {} mm. It was {} mm, so prints now come out {} mm {way} \
-             the bed than before.",
-            mm(to),
-            mm(from),
-            mm(adjust.abs()),
-        ));
+        out.push(match language {
+            crate::data::i18n::Language::English => {
+                let way = if adjust > 0.0 { "closer to" } else { "farther from" };
+                format!(
+                    "Valve Oil set the probe's Z offset back to QIDI's {} mm. It was {} mm, so prints now come out {} mm {way} the bed than before.",
+                    mm(to), mm(from), mm(adjust.abs()),
+                )
+            }
+            crate::data::i18n::Language::Russian => {
+                let way = if adjust > 0.0 { "ближе к столу" } else { "дальше от стола" };
+                format!(
+                    "Valve Oil вернул смещение Z датчика к значению QIDI: {} мм. Было {} мм, поэтому теперь модель печатается на {} мм {way}, чем раньше.",
+                    mm(to), mm(from), mm(adjust.abs()),
+                )
+            }
+        });
     }
-    let mut how = String::from(
-        "From now on, set the Z offset only with the print Z offset, which the printer saves between prints.",
-    );
+    let mut how = match language {
+        crate::data::i18n::Language::English => {
+            "From now on, set the Z offset only with the print Z offset, which the printer saves between prints."
+                .to_string()
+        }
+        crate::data::i18n::Language::Russian => {
+            "Теперь задавайте смещение Z только через смещение Z печати: принтер сохраняет его между заданиями."
+                .to_string()
+        }
+    };
     if let Some(adjust) = n.adjust {
-        how.push_str(&format!(" To print as before, change it by {} mm.", signed(adjust)));
+        match language {
+            crate::data::i18n::Language::English => {
+                how.push_str(&format!(" To print as before, change it by {} mm.", signed(adjust)));
+            }
+            crate::data::i18n::Language::Russian => {
+                how.push_str(&format!(" Чтобы печатать как раньше, измените его на {} мм.", signed(adjust)));
+            }
+        }
     }
     out.push(how);
-    out.push(CONFIRM.into());
+    out.push(crate::data::i18n::text(language, CONFIRM).into());
     out
 }
 
@@ -144,10 +165,10 @@ pub fn draw(ui: &mut Ui<Action>, notice: &Notice, ack: &Ack) {
     let inner_w = CARD_W - 2.0 * PAD;
     let title = TextStyle::new(TITLE_SIZE, BOLD);
     let title_x = ICON + 14.0;
-    let title_lines = widgets::wrap(ui, TITLE, &title, inner_w - title_x, 2);
+    let title_lines = widgets::wrap(ui, ui.tr(TITLE), &title, inner_w - title_x, 2);
     let body = TextStyle::new(BODY_SIZE, 400);
     let last = TextStyle::new(BODY_SIZE, SEMIBOLD);
-    let texts = paragraphs(notice);
+    let texts = paragraphs(notice, ui.locale());
     let blocks: Vec<(Vec<String>, TextStyle)> = texts
         .iter()
         .enumerate()
@@ -216,10 +237,10 @@ pub fn draw(ui: &mut Ui<Action>, notice: &Notice, ack: &Ack) {
     }
     let action = Action::ProbeNotice(Act::Acknowledge);
     if ack.busy() {
-        let label = Label::new("Confirming…", 18.0).icon(Icon::LoaderCircle, 20.0);
+        let label = Label::new(ui.tr("Confirming…"), 18.0).icon(Icon::LoaderCircle, 20.0);
         widgets::button(ui, button, ButtonKind::Primary, label, action, false);
     } else {
-        widgets::button(ui, button, ButtonKind::Primary, Label::new("I understand", 18.0), action, true);
+        widgets::button(ui, button, ButtonKind::Primary, Label::new(ui.tr("I understand"), 18.0), action, true);
     }
 }
 
@@ -269,7 +290,7 @@ mod tests {
     fn the_text_says_which_way_and_by_how_much() {
         let closer = Notice { from: Some(-0.08), to: Some(0.0), adjust: Some(0.08) };
         assert_eq!(
-            paragraphs(&closer),
+            paragraphs(&closer, crate::data::i18n::Language::English),
             [
                 "Valve Oil set the probe's Z offset back to QIDI's 0.000 mm. It was −0.080 mm, so prints now come out \
                  0.080 mm closer to the bed than before.",
@@ -279,7 +300,7 @@ mod tests {
             ]
         );
         let farther = Notice { from: Some(0.125), to: Some(-0.02), adjust: Some(-0.145) };
-        let text = paragraphs(&farther);
+        let text = paragraphs(&farther, crate::data::i18n::Language::English);
         assert!(text[0].contains("QIDI's −0.020 mm. It was 0.125 mm"), "{}", text[0]);
         assert!(text[0].contains("come out 0.145 mm farther from the bed"), "{}", text[0]);
         assert!(text[1].ends_with("change it by −0.145 mm."), "{}", text[1]);
@@ -291,14 +312,14 @@ mod tests {
     fn without_the_offsets_only_the_last_two_paragraphs_show() {
         let none = Notice { from: None, to: None, adjust: None };
         assert_eq!(
-            paragraphs(&none),
+            paragraphs(&none, crate::data::i18n::Language::English),
             [
                 "From now on, set the Z offset only with the print Z offset, which the printer saves between prints.",
                 "Prints won't start until you confirm.",
             ]
         );
         let no_from = Notice { from: None, to: Some(0.0), adjust: Some(0.05) };
-        let text = paragraphs(&no_from);
+        let text = paragraphs(&no_from, crate::data::i18n::Language::English);
         assert_eq!(text.len(), 2);
         assert!(text[0].ends_with("change it by +0.050 mm."));
     }

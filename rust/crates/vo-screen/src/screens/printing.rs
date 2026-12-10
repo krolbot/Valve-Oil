@@ -54,15 +54,21 @@ pub fn title(ui: &mut Ui<Action>, inner: Rect, s: &State, job: &Job, right: Opti
     let kind = slot.and_then(|sl| sl.kind.clone()).or_else(|| meta.and_then(|m| m.filament_type.clone()));
     let from = slot.map(|sl| {
         if sl.index == EXTERNAL_SLOT {
-            "the external spool".to_string()
+            crate::data::i18n::text(s.language(), "the external spool").to_string()
         } else {
             format!("Box {} · {}", sl.index / 4 + 1, sl.label)
         }
     });
     let sub = match (kind, from) {
-        (Some(k), Some(f)) => format!("{k} from {f}"),
+        (Some(k), Some(f)) => match s.language() {
+            crate::data::i18n::Language::English => format!("{k} from {f}"),
+            crate::data::i18n::Language::Russian => format!("{k}, источник: {f}"),
+        },
         (Some(k), None) => k,
-        (None, Some(f)) => format!("From {f}"),
+        (None, Some(f)) => match s.language() {
+            crate::data::i18n::Language::English => format!("From {f}"),
+            crate::data::i18n::Language::Russian => format!("Источник: {f}"),
+        },
         (None, None) => String::new(),
     };
     widgets::text_fit(ui, inner.x, inner.y + lh(20.0), lh(14.0), &sub, TextStyle::new(14.0, 400), ink_2, text_w);
@@ -102,17 +108,26 @@ fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintVi
     let base = baseline(y, 24.0, 16.0);
     match (job.current_layer, job.total_layers) {
         (Some(c), Some(total)) if total > 0 => {
-            let (now, of) = (format!("Layer {c}"), format!("/ {total}"));
+            let now = match s.language() {
+                crate::data::i18n::Language::English => format!("Layer {c}"),
+                crate::data::i18n::Language::Russian => format!("Слой {c}"),
+            };
+            let of = format!("/ {total}");
             widgets::text_runs(ui, nums.x, base, &[(&now, line, ink, 0.0), (&of, line, ink_3, 5.0)]);
         }
         _ => {
-            let elapsed = format::duration(job.print_duration);
-            widgets::text_runs(ui, nums.x, base, &[(&elapsed, line, ink, 0.0), ("printed", line, ink_3, 5.0)]);
+            let elapsed = format::duration(job.print_duration, s.language());
+            widgets::text_runs(ui, nums.x, base, &[(&elapsed, line, ink, 0.0), (ui.tr("printed"), line, ink_3, 5.0)]);
         }
     }
     y += 24.0 + 8.0;
-    let left = job.remaining(meta).map(format::duration).unwrap_or_else(|| "—".into());
-    widgets::text_runs(ui, nums.x, baseline(y, 24.0, 16.0), &[(&left, line, ink, 0.0), ("left", line, ink_3, 5.0)]);
+    let left = job.remaining(meta).map(|t| format::duration(t, s.language())).unwrap_or_else(|| "—".into());
+    widgets::text_runs(
+        ui,
+        nums.x,
+        baseline(y, 24.0, 16.0),
+        &[(&left, line, ink, 0.0), (ui.tr("left"), line, ink_3, 5.0)],
+    );
 
     // The live tiles, or while paused, why the print paused on its own, or Klipper's message (VO UI's job card shows
     // it while not printing).
@@ -175,11 +190,11 @@ pub fn pause_button(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &P
     let resuming =
         paused && (s.printer.get("vo_pause_timeout", "resuming").as_bool() == Some(true) || view.resume_sent.is_some());
     let (label, action, kind) = if resuming {
-        (Label::new("Resuming…", 16.0).icon(Icon::LoaderCircle, 20.0), Action::Resume, ButtonKind::Primary)
+        (Label::new(ui.tr("Resuming…"), 16.0).icon(Icon::LoaderCircle, 20.0), Action::Resume, ButtonKind::Primary)
     } else if paused {
-        (Label::new("Resume", 16.0).icon(Icon::Play, 20.0), Action::Resume, ButtonKind::Primary)
+        (Label::new(ui.tr("Resume"), 16.0).icon(Icon::Play, 20.0), Action::Resume, ButtonKind::Primary)
     } else {
-        (Label::new("Pause", 16.0).icon(Icon::Pause, 20.0), Action::Pause, ButtonKind::Plain)
+        (Label::new(ui.tr("Pause"), 16.0).icon(Icon::Pause, 20.0), Action::Pause, ButtonKind::Plain)
     };
     widgets::button(ui, r, kind, label, action, ready && !resuming);
 }
@@ -188,9 +203,9 @@ pub fn pause_button(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &P
 pub fn tune_cancel(ui: &mut Ui<Action>, r: Rect, s: &State) {
     let ready = s.printer.klippy == crate::data::printer::Klippy::Ready;
     let w = (r.w - GAP) / 2.0;
-    let tune = Label::new("Tune", 16.0).icon(Icon::SlidersHorizontal, 20.0);
+    let tune = Label::new(ui.tr("Tune"), 16.0).icon(Icon::SlidersHorizontal, 20.0);
     widgets::button(ui, Rect::new(r.x, r.y, w, r.h), ButtonKind::Plain, tune, Action::Tune, ready);
-    let cancel = Label::new("Cancel", 16.0).icon(Icon::X, 20.0);
+    let cancel = Label::new(ui.tr("Cancel"), 16.0).icon(Icon::X, 20.0);
     widgets::button(ui, Rect::new(r.x + w + GAP, r.y, w, r.h), ButtonKind::Danger, cancel, Action::Cancel, ready);
 }
 
@@ -223,23 +238,48 @@ pub fn pause_reason(s: &State) -> Option<PauseReason> {
     let step = pause.get("step").and_then(Value::as_str).unwrap_or("");
     let (title, body) = match pause.get("reason").and_then(Value::as_str)? {
         "external_runout" => (
-            "The external spool ran out",
-            "Its filament ran out at the toolhead. Load the external spool, then resume.".to_string(),
+            crate::data::i18n::text(s.language(), "The external spool ran out"),
+            crate::data::i18n::text(
+                s.language(),
+                "Its filament ran out at the toolhead. Load the external spool, then resume.",
+            )
+            .to_string(),
         ),
         "reload_failed" => (
-            "The Box couldn't reload",
-            "A Box slot ran out and the automatic reload didn't load another slot. Load a spool, then resume.".into(),
+            crate::data::i18n::text(s.language(), "The Box couldn't reload"),
+            crate::data::i18n::text(
+                s.language(),
+                "A Box slot ran out and the automatic reload didn't load another slot. Load a spool, then resume.",
+            )
+            .into(),
         ),
         "box_step" => {
-            let step = box_model::failed_step_text(&s.printer, step);
+            let step = box_model::failed_step_text(&s.printer, step, s.language());
             let error = box_model::last_error_text(&s.console);
-            let body = format!("{step}. Fix it on the Box card, then resume.");
-            return Some(PauseReason { title: "The QIDI Box stopped", body, error });
+            let body = match s.language() {
+                crate::data::i18n::Language::English => format!("{step}. Fix it on the Box card, then resume."),
+                crate::data::i18n::Language::Russian => {
+                    format!("{step}. Устраните проблему на карточке Box и продолжите печать.")
+                }
+            };
+            return Some(PauseReason {
+                title: crate::data::i18n::text(s.language(), "The QIDI Box stopped"),
+                body,
+                error,
+            });
         }
-        "step_loss" => ("A motor slipped", "The toolhead may be off position. Resume homes X and Y first.".into()),
+        "step_loss" => (
+            crate::data::i18n::text(s.language(), "A motor slipped"),
+            crate::data::i18n::text(s.language(), "The toolhead may be off position. Resume homes X and Y first.")
+                .into(),
+        ),
         "paused_by_print" => (
-            "The print paused itself",
-            "The print file or a macro paused it, as for a filament change. Resume when you're ready.".into(),
+            crate::data::i18n::text(s.language(), "The print paused itself"),
+            crate::data::i18n::text(
+                s.language(),
+                "The print file or a macro paused it, as for a filament change. Resume when you're ready.",
+            )
+            .into(),
         ),
         _ => return None,
     };
@@ -282,16 +322,35 @@ fn live_tiles(s: &State, job: &Job, meta: Option<&FileMeta>) -> [(String, String
     let area = std::f64::consts::PI * (diameter / 2.0).powi(2);
     let flow = p.num("motion_report", "live_extruder_velocity").unwrap_or(0.0).max(0.0) * area;
     let used = format!("{:.1}", job.filament_used / 1000.0);
-    let of = meta.and_then(|m| m.filament_total).map_or(String::new(), |total| format!("of {:.0} m", total / 1000.0));
+    let of = meta.and_then(|m| m.filament_total).map_or(String::new(), |total| match s.language() {
+        crate::data::i18n::Language::English => format!("of {:.0} m", total / 1000.0),
+        crate::data::i18n::Language::Russian => format!("из {:.0} м", total / 1000.0),
+    });
     let part = if p.has("fan") { "fan" } else { "fan_generic cooling_fan" };
     let fan = p.num(part, "speed").map_or("—".to_string(), |v| format!("{:.0}", v * 100.0));
-    let aux =
-        p.num("fan_generic auxiliary_cooling_fan", "speed").map_or(String::new(), |v| format!("Aux {:.0}%", v * 100.0));
+    let aux = p
+        .num("fan_generic auxiliary_cooling_fan", "speed")
+        .map_or(String::new(), |v| format!("{} {:.0}%", crate::data::i18n::text(s.language(), "Aux"), v * 100.0));
     [
-        ("Speed".into(), format!("{speed:.0}"), String::new(), "mm/s".into()),
-        ("Flow".into(), format!("{flow:.1}"), String::new(), "mm³/s".into()),
-        ("Filament".into(), used, "m".into(), of),
-        ("Part fan".into(), fan, "%".into(), aux),
+        (
+            crate::data::i18n::text(s.language(), "Speed").into(),
+            format!("{speed:.0}"),
+            String::new(),
+            crate::data::i18n::text(s.language(), "mm/s").into(),
+        ),
+        (
+            crate::data::i18n::text(s.language(), "Flow").into(),
+            format!("{flow:.1}"),
+            String::new(),
+            crate::data::i18n::text(s.language(), "mm³/s").into(),
+        ),
+        (
+            crate::data::i18n::text(s.language(), "Filament").into(),
+            used,
+            crate::data::i18n::text(s.language(), "m").into(),
+            of,
+        ),
+        (crate::data::i18n::text(s.language(), "Part fan").into(), fan, "%".into(), aux),
     ]
 }
 
@@ -339,7 +398,15 @@ fn spark_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     let free = (inner.h - 21.0 - 29.52 - 30.0).max(0.0) / 2.0;
 
     widgets::swatch(ui, inner.x, inner.y + 1.5, color);
-    widgets::text(ui, inner.x + 12.0, inner.y, lh(14.0), &h.name, TextStyle::new(14.0, SEMIBOLD), ink_2);
+    widgets::text(
+        ui,
+        inner.x + 12.0,
+        inner.y,
+        lh(14.0),
+        &crate::data::printer::heater_label(&h.object, s.language()),
+        TextStyle::new(14.0, SEMIBOLD),
+        ink_2,
+    );
     if let Some(power) = power.filter(|_| target > 0.0) {
         let bar = Rect::new(inner.right() - 30.0, inner.y + 8.5, 30.0, 4.0);
         ui.push(Step::Box { r: bar, radius: 2.0, fill: inset, ring: None });
@@ -362,8 +429,8 @@ fn spark_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     let row_y = inner.y + 21.0 + free;
     let base = baseline(row_y, 28.0, 28.0);
     let reading = temp.map_or("—".to_string(), |v| format!("{v:.0}°"));
-    let aim = if target > 0.0 { format!("→ {target:.0}") } else { "Off".to_string() };
-    widgets::text_runs(
+    let aim = if target > 0.0 { format!("→ {target:.0}") } else { ui.tr("Off").to_string() };
+    let reading_w = widgets::text_runs(
         ui,
         inner.x,
         base,
@@ -371,15 +438,18 @@ fn spark_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     );
     let log = p.logs.get(&h.object);
     let doing = match log.and_then(|l| trend(&l.temps, target)) {
-        Some(Trend::Holding) => "Holding".to_string(),
-        Some(Trend::Eta(secs)) => format::duration(secs),
+        Some(Trend::Holding) => ui.tr("Holding").to_string(),
+        Some(Trend::Eta(secs)) => format::duration(secs, s.language()),
         Some(Trend::Rate(r)) => crate::data::printer::rate_text(r),
-        Some(Trend::Steady) => "Steady".to_string(),
+        Some(Trend::Steady) => ui.tr("Steady").to_string(),
         None => String::new(),
     };
     let style = TextStyle::new(13.0, 400);
     let w = ui.measure(&doing, &style);
-    ui.push_text(inner.right() - w, base, doing, style, ink_3, w);
+    // A longer translation that would run into the reading is left out.
+    if reading_w + 8.0 + w <= inner.w {
+        ui.push_text(inner.right() - w, base, doing, style, ink_3, w);
+    }
     if let Some(log) = log {
         let spark = Rect::new(inner.x, inner.bottom() - 30.0, inner.w, 30.0);
         widgets::spark(ui, spark, log, color, (target > 0.0).then_some(target as f32), 10.0);

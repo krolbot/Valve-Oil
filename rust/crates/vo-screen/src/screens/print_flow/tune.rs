@@ -7,7 +7,7 @@ use super::{heater_range, next, objects, pause_layer, shown, value_text, Knob, P
 use super::{TEMP_STEPS, Z_STEPS};
 use crate::data::commands::print::tune_fans;
 use crate::data::heaters;
-use crate::data::printer::heater_name;
+use crate::data::printer::heater_label;
 use crate::data::state::State;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
@@ -34,14 +34,21 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     let series = p.heaters(false);
     let mut rows: Vec<(Knob, String, Option<String>, Option<Color>)> = Vec::new();
     for o in HEATERS.iter().filter(|o| p.has(o)) {
-        let now = p.num(o, "temperature").map(|t| format!("now {t:.0}°"));
+        let now = p.num(o, "temperature").map(|t| match s.language() {
+            crate::data::i18n::Language::English => format!("now {t:.0}°"),
+            crate::data::i18n::Language::Russian => format!("сейчас {t:.0}°"),
+        });
         let color = series.iter().find(|h| h.object == *o).map(|h| ui.theme.series(h.series));
-        rows.push((Knob::Heater(o.to_string()), heater_name(o), now, color));
+        rows.push((Knob::Heater(o.to_string()), heater_label(o, s.language()), now, color));
     }
-    rows.push((Knob::Speed, "Speed".into(), None, None));
-    rows.push((Knob::Flow, "Flow".into(), None, None));
+    rows.push((Knob::Speed, ui.tr("Speed").into(), None, None));
+    rows.push((Knob::Flow, ui.tr("Flow").into(), None, None));
     let z_step = Z_STEPS[view.z_step.min(Z_STEPS.len() - 1)];
-    rows.push((Knob::ZOffset, "Z offset".into(), Some(format!("step {z_step}")), None));
+    let step = match s.language() {
+        crate::data::i18n::Language::English => format!("step {z_step}"),
+        crate::data::i18n::Language::Russian => format!("шаг {z_step}"),
+    };
+    rows.push((Knob::ZOffset, ui.tr("Z offset").into(), Some(step), None));
     for (i, (knob, name, sub, color)) in rows.iter().enumerate() {
         let r = Rect::new(left.x, left.y + i as f32 * ROW, left.w, ROW);
         step_row(ui, r, s, view, knob, name, sub.as_deref(), *color, i > 0);
@@ -62,14 +69,15 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     let (count, left_out) = objects::count(p);
     let mut buttons: Vec<(&str, String, PrintAction)> = Vec::new();
     if count > 0 {
-        let sub = if left_out > 0 {
-            format!("{} of {count} left", count - left_out)
-        } else {
-            format!("{count} on the plate")
+        let sub = match (s.language(), left_out) {
+            (crate::data::i18n::Language::English, n) if n > 0 => format!("{} of {count} left", count - left_out),
+            (crate::data::i18n::Language::English, _) => format!("{count} on the plate"),
+            (crate::data::i18n::Language::Russian, n) if n > 0 => format!("Осталось {} из {count}", count - left_out),
+            (crate::data::i18n::Language::Russian, _) => format!("На столе: {count}"),
         };
         buttons.push(("Objects", sub, PrintAction::Objects));
     }
-    if let Some(armed) = pause_layer::armed(p) {
+    if let Some(armed) = pause_layer::armed(p, s.language()) {
         buttons.push(("Pause at layer", armed, PrintAction::PauseAtLayer));
     }
     let half = (right.w - GAP) / 2.0;
@@ -81,16 +89,17 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     // Two rows of chips, 48 tall and 8 apart, their chips starting after the longer label, as VO UI's Tune puts
     // Temp step beside Z step.
     let style = widgets::SECTION_LABEL;
-    let label_w = ui.measure("TEMP STEP", &style).max(ui.measure("Z STEP", &style));
+    let label_w =
+        ["Temp step", "Z step"].iter().map(|l| ui.measure(&ui.tr(l).to_uppercase(), &style)).fold(0.0, f32::max);
     let x0 = right.x + label_w + 8.0;
     let chips = |ui: &mut Ui<Action>,
                  y: f32,
-                 label: &str,
+                 label: &'static str,
                  texts: &[String],
                  chosen: usize,
                  act: &dyn Fn(usize) -> PrintAction| {
         let row = Rect::new(right.x, y, right.w, 48.0);
-        widgets::section_label(ui, row.x, row.center_y() - lh(11.0) / 2.0, label);
+        widgets::section_label(ui, row.x, row.center_y() - lh(11.0) / 2.0, ui.tr(label));
         let w = (row.right() - x0 - 8.0 * (Z_STEPS.len() as f32 - 1.0)) / Z_STEPS.len() as f32;
         for (i, text) in texts.iter().enumerate() {
             let kind = if i == chosen { ButtonKind::On } else { ButtonKind::Plain };
@@ -136,22 +145,38 @@ fn step_row(
     let name_style = TextStyle::new(15.0, SEMIBOLD);
     let width = minus.x - 8.0 - x;
     let (name_h, sub_h) = (15.0 * 1.25, 13.0 * 1.25);
-    let top = mid - (name_h + if sub.is_some() { sub_h } else { 0.0 }) / 2.0;
-    widgets::text_fit(ui, x, top, name_h, name, name_style, ink, width);
+    let translated = crate::data::i18n::text(s.language(), name);
+    let name_lines =
+        if sub.is_none() { widgets::wrap(ui, translated, &name_style, width, 2) } else { vec![translated.into()] };
+    let names_h = name_h * name_lines.len() as f32;
+    let top = mid - (names_h + if sub.is_some() { sub_h } else { 0.0 }) / 2.0;
+    for (line, text) in name_lines.iter().enumerate() {
+        widgets::text(ui, x, top + line as f32 * name_h, name_h, text, name_style, ink);
+    }
     if let Some(sub) = sub {
-        widgets::text_fit(ui, x, top + name_h, sub_h, sub, TextStyle::new(13.0, 400), ink_3, width);
+        widgets::text_fit(
+            ui,
+            x,
+            top + names_h,
+            sub_h,
+            crate::data::i18n::text(s.language(), sub),
+            TextStyle::new(13.0, 400),
+            ink_3,
+            width,
+        );
     }
 
     let down = next(s, view, knob, false);
     let up = next(s, view, knob, true);
     let step = |up: bool| Action::Print(PrintAction::Step(knob.clone(), up));
-    widgets::button(ui, minus, ButtonKind::Plain, Label::new("−", 22.0), step(false), down.is_some());
-    widgets::button(ui, plus, ButtonKind::Plain, Label::new("+", 22.0), step(true), up.is_some());
+    widgets::button(ui, minus, ButtonKind::Plain, Label::new(ui.tr("−"), 22.0), step(false), down.is_some());
+    widgets::button(ui, plus, ButtonKind::Plain, Label::new(ui.tr("+"), 22.0), step(true), up.is_some());
 
     let pending = view.pending.iter().any(|p| p.knob == *knob);
     let ring = pending.then(|| Ring::inset(accent, 1.5));
     ui.push(Step::Box { r: value, radius: 12.0, fill: inset, ring });
     let text = value_text(knob, shown(s, view, knob));
+    let text = crate::data::i18n::text(s.language(), &text).to_string();
     let style = TextStyle::new(20.0, BOLD);
     let w = ui.measure(&text, &style);
     ui.push(Step::Text {
@@ -168,11 +193,12 @@ fn step_row(
 
 /// A 56 tall button with its name in 15 px over a 12 px line in the third ink.
 fn two_line_button(ui: &mut Ui<Action>, r: Rect, title: &str, sub: &str, action: Action) {
-    widgets::button(ui, r, ButtonKind::Plain, Label::new("", 15.0), action, true);
+    widgets::button(ui, r, ButtonKind::Plain, Label::new(ui.tr(""), 15.0), action, true);
     let t = ui.theme;
     let (ink, ink_3) = (t.ink, t.ink_3);
     let (title_style, sub_style) = (TextStyle::new(15.0, CONTROL), TextStyle::new(12.0, CONTROL));
     let top = r.center_y() - (lh(15.0) + lh(12.0)) / 2.0;
+    let title = crate::data::i18n::text(ui.locale(), title);
     let fitted = ui.fit(title, &title_style, r.w - 16.0);
     let w = ui.measure(&fitted, &title_style);
     widgets::text(ui, r.center_x() - w / 2.0, top, lh(15.0), &fitted, title_style, ink);
@@ -186,14 +212,25 @@ pub fn keypad_state(s: &State, heater: &str, entry: &str) -> (String, String, bo
     let p = &s.printer;
     let target = p.num(heater, "target").unwrap_or(0.0);
     let range = heater_range(p, heater, target);
-    let title = format!("{} target", heater_name(heater));
+    let name = heater_label(heater, s.language());
+    let title = match s.language() {
+        crate::data::i18n::Language::English => format!("{name} target"),
+        crate::data::i18n::Language::Russian => format!("Цель: {name}"),
+    };
     let span = if range.locked || range.max <= 0.0 {
-        "Off only".to_string()
+        crate::data::i18n::text(s.language(), "Off only").to_string()
     } else {
-        format!("{:.0} to {:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
+        match s.language() {
+            crate::data::i18n::Language::English => {
+                format!("{:.0} to {:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
+            }
+            crate::data::i18n::Language::Russian => {
+                format!("{:.0}–{:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
+            }
+        }
     };
     let value = entry.parse::<f64>().ok();
-    let error = value.is_some_and(|v| heaters::target_error(v, range).is_some());
+    let error = value.is_some_and(|v| heaters::target_error(v, range, s.language()).is_some());
     (title, span, error, value.is_some() && !error)
 }
 

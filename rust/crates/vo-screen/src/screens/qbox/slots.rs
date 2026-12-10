@@ -75,9 +75,19 @@ fn top_row(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, unit: usize, s
     if let Some(c) = climate.filter(|c| c.heater.is_some()) {
         let target = c.target.filter(|t| *t > 0.0);
         let text = match (target, heat_left(Some(c), s.now).filter(|l| *l > 0.0)) {
-            (Some(t), Some(left)) => format!("Heating {} °C · {}", gnum(t), format::duration(left)),
-            (Some(t), None) => format!("Heating {} °C", gnum(t)),
-            (None, _) => "Heat".into(),
+            (Some(t), Some(left)) => match s.language() {
+                crate::data::i18n::Language::English => {
+                    format!("Heating {} °C · {}", gnum(t), format::duration(left, s.language()))
+                }
+                crate::data::i18n::Language::Russian => {
+                    format!("Нагрев до {} °C · {}", gnum(t), format::duration(left, s.language()))
+                }
+            },
+            (Some(t), None) => match s.language() {
+                crate::data::i18n::Language::English => format!("Heating {} °C", gnum(t)),
+                crate::data::i18n::Language::Russian => format!("Нагрев до {} °C", gnum(t)),
+            },
+            (None, _) => ui.tr("Heat").into(),
         };
         let style = TextStyle::new(15.0, CONTROL);
         let w = 16.0 + 18.0 + 7.0 + ui.measure(&text, &style) + 16.0;
@@ -144,16 +154,16 @@ fn external_chip(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, ext: &Slot, on: boo
     }
     let top = r.center_y() - (lh(11.0) + 14.0 * 1.25) / 2.0;
     let label = if loaded {
-        "External · loaded"
+        ui.tr("External · loaded")
     } else if idle {
-        "External · not loaded"
+        ui.tr("External · not loaded")
     } else {
-        "External spool"
+        ui.tr("External spool")
     };
     let fitted = ui.fit(&label.to_uppercase(), &widgets::SECTION_LABEL, tw);
     widgets::text(ui, tx, top, lh(11.0), &fitted, widgets::SECTION_LABEL, t.ink_3);
     let (name, color) = match (&ext.name, &ext.kind) {
-        (None, None) => ("Not set".to_string(), t.ink_3),
+        (None, None) => (ui.tr("Not set").to_string(), t.ink_3),
         (name, kind) => {
             let n = name.clone().or(kind.clone()).unwrap_or_default();
             let ink = if idle { t.ink_3 } else { t.ink };
@@ -180,7 +190,8 @@ fn tile(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot, on: bool) {
     slot_spool(ui, cx, inner.y + 34.0, 62.0, slot, loaded, true);
     let mut y = inner.y + 68.0 + 4.0;
     // The material with the tag mark, centred.
-    let kind = if slot.present { slot.kind.clone().unwrap_or_else(|| "Unknown".into()) } else { "Empty".into() };
+    let kind =
+        if slot.present { slot.kind.clone().unwrap_or_else(|| ui.tr("Unknown").into()) } else { ui.tr("Empty").into() };
     let style = TextStyle::new(16.0, BOLD);
     let tag = b.from_tag.contains_key(&slot.index);
     let mark = if tag { 4.0 + 14.0 } else { 0.0 };
@@ -208,9 +219,9 @@ fn tile(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot, on: bool) {
     y += 18.0 + 4.0;
     // Tool badges and the slot's state, centred on one line.
     let status = match model::slot_status(b, slot) {
-        SlotStatus::Loaded => Some(("Loaded", t.accent_tint, t.accent_ink)),
-        SlotStatus::Hub => Some(("At hub", t.warn_tint, t.warn)),
-        SlotStatus::Reading => Some(("Reading tag", t.accent_tint, t.accent_ink)),
+        SlotStatus::Loaded => Some((ui.tr("Loaded"), t.accent_tint, t.accent_ink)),
+        SlotStatus::Hub => Some((ui.tr("At hub"), t.warn_tint, t.warn)),
+        SlotStatus::Reading => Some((ui.tr("Reading tag"), t.accent_tint, t.accent_ink)),
         _ => None,
     };
     let status_w = status.map_or(0.0, |(s, _, _)| pill_width(ui, s, 12.0));
@@ -274,23 +285,23 @@ fn hints(ui: &Ui<Action>, b: &BoxModel, slot: &Slot) -> Vec<(String, Color)> {
     let shown = model::shown_buttons(b, slot);
     let loads = shown.load || shown.unload;
     let mut out = Vec::new();
-    if let Some(h) = a.hint {
-        out.push((h, t.warn));
+    if a.hint.is_some() {
+        out.push((model::stranded_hint(b, slot, ui.locale()), t.warn));
     }
     if !b.flow_paused {
         out.extend(b.warnings.iter().map(|w| (w.clone(), t.warn)));
     }
     if slot.index == EXTERNAL_SLOT && model::external_spool_loads(b) && !b.busy && b.toolhead_filament.is_none() {
         out.push((
-            "Loading and unloading need the toolhead filament sensor, which Klipper isn’t reporting.".into(),
+            ui.tr("Loading and unloading need the toolhead filament sensor, which Klipper isn’t reporting.").into(),
             t.ink_3,
         ));
     }
     if b.print_state == "printing" && loads {
-        out.push(("Loading and unloading are unavailable while printing.".into(), t.ink_3));
+        out.push((ui.tr("Loading and unloading are unavailable while printing.").into(), t.ink_3));
     }
     if !b.can_edit_filament && b.filament_database_invalid {
-        out.push(("The filament list qidi_filament_config/filament-0.4.json lists no filaments. Check it is valid JSON, then restart the printer.".into(), t.bad));
+        out.push((ui.tr("The filament list qidi_filament_config/filament-0.4.json lists no filaments. Check it is valid JSON, then restart the printer.").into(), t.bad));
     }
     out
 }
@@ -346,7 +357,7 @@ fn slot_panel(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
         let br = Rect::new(buttons.x + k as f32 * (w + 8.0), buttons.y, w, 52.0);
         // Load is the primary button while it can run, as VO UI's `btn-primary`.
         let kind = if (failed && k == 0) || (label == "Load" && on) { ButtonKind::Primary } else { ButtonKind::Plain };
-        widgets::button(ui, br, kind, Label::new(label, 15.0).icon(icon, 18.0), action, on);
+        widgets::button(ui, br, kind, Label::new(ui.tr(label), 15.0).icon(icon, 18.0), action, on);
     }
 }
 
@@ -354,15 +365,15 @@ fn slot_panel(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
 fn slot_text(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
     let t = ui.theme;
     let (ink, ink_2, ink_3) = (t.ink, t.ink_2, t.ink_3);
-    let label = model::overline(b, slot).to_uppercase();
+    let label = model::overline(b, slot, ui.locale()).to_uppercase();
     let fitted = ui.fit(&label, &widgets::SECTION_LABEL, r.w);
     widgets::text(ui, r.x, r.y, lh(11.0), &fitted, widgets::SECTION_LABEL, ink_3);
     let mut y = r.y + lh(11.0);
-    let name = model::filament_name(slot);
+    let name = if slot.present { model::filament_name(slot, ui.locale()) } else { Some(ui.tr("Empty").into()) };
     let (name, color) = match name {
         Some(n) if slot.present && !model::external_idle(b, slot) => (n, ink),
         Some(n) => (n, ink_3),
-        None => ("Unknown filament".into(), ink_3),
+        None => (ui.tr("Unknown filament").into(), ink_3),
     };
     let style = TextStyle::new(19.0, BOLD);
     let editable = b.can_edit_filament && slot.present;
@@ -381,7 +392,7 @@ fn slot_text(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
     }
     y += lh(19.0);
     let hints = hints(ui, b, slot);
-    let details = model::details(b, slot).join(" · ");
+    let details = model::details(b, slot, ui.locale()).join(" · ");
     let room = r.bottom() - y;
     let line14 = lh(14.0);
     let mut lines: Vec<(String, TextStyle, Color, f32)> = Vec::new();
@@ -395,12 +406,11 @@ fn slot_text(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
         }
         other => {
             if !details.is_empty() {
-                lines.push((
-                    ui.fit(&details, &TextStyle::new(14.0, REGULAR), r.w),
-                    TextStyle::new(14.0, REGULAR),
-                    ink_2,
-                    line14,
-                ));
+                let style = TextStyle::new(14.0, REGULAR);
+                let max_lines = if other.is_some() { 1 } else { ((room / line14).floor() as usize).clamp(1, 2) };
+                for line in widgets::wrap(ui, &details, &style, r.w, max_lines) {
+                    lines.push((line, style, ink_2, line14));
+                }
             }
             if let Some((h, c)) = other {
                 let st = TextStyle::new(13.0, REGULAR);
@@ -423,7 +433,7 @@ fn operation(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
     let (ink, ink_2, ink_3) = (t.ink, t.ink_2, t.ink_3);
     let failed = b.flow_paused && !b.waiting_for_filament;
     let (title, icon, icon_color) = if b.waiting_for_filament {
-        ("Waiting for filament at the toolhead".to_string(), Icon::LoaderCircle, t.accent_ink)
+        (ui.tr("Waiting for filament at the toolhead").to_string(), Icon::LoaderCircle, t.accent_ink)
     } else if failed {
         (b.task_text.clone().unwrap_or_default(), Icon::CircleAlert, t.bad)
     } else {
@@ -432,7 +442,7 @@ fn operation(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
     let mut y = r.y;
     // Only a running flow has the label over it, as in VO UI's Operation.
     if !failed && !b.waiting_for_filament && b.base.box_count > 0 {
-        widgets::text(ui, r.x, y, lh(11.0), "BOX IS WORKING", widgets::SECTION_LABEL, ink_3);
+        widgets::text(ui, r.x, y, lh(11.0), ui.tr("BOX IS WORKING"), widgets::SECTION_LABEL, ink_3);
         y += lh(11.0);
     }
     ui.push(Step::Icon { icon, x: r.x, y: y + (lh(19.0) - 18.0) / 2.0, size: 18.0, color: icon_color });
@@ -441,7 +451,7 @@ fn operation(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
     let mut lines: Vec<(String, TextStyle, Color)> = Vec::new();
     if b.waiting_for_filament {
         let st = TextStyle::new(13.0, REGULAR);
-        let hint = "Push the external spool's filament into the toolhead until the extruder grips it. Loading carries on by itself once the toolhead sensor detects it.";
+        let hint = ui.tr("Push the external spool's filament into the toolhead until the extruder grips it. Loading carries on by itself once the toolhead sensor detects it.");
         for l in widgets::wrap(ui, hint, &st, r.w, 2) {
             lines.push((l, st, ink_2));
         }
@@ -451,9 +461,9 @@ fn operation(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
             lines.push((ui.fit(p, &st, r.w), st, ink_2));
         }
         let hint = if b.base.box_count > 0 {
-            "Retry runs the step again; Stop ends the Box operation."
+            ui.tr("Retry runs the step again; Stop ends the Box operation.")
         } else {
-            "Retry runs the step again; Stop ends the operation."
+            ui.tr("Retry runs the step again; Stop ends the operation.")
         };
         let st = TextStyle::new(13.0, REGULAR);
         // The hint after the problems when there's room for it.
@@ -464,7 +474,7 @@ fn operation(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
     } else {
         // What the panel was showing, so the operator sees which slot.
         let st = TextStyle::new(14.0, REGULAR);
-        let what = [Some(model::overline(b, slot)), model::filament_name(slot)]
+        let what = [Some(model::overline(b, slot, ui.locale())), model::filament_name(slot, ui.locale())]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
@@ -489,12 +499,12 @@ fn external_card(ui: &mut Ui<Action>, b: &BoxModel) {
     let inner = c.inset(16.0);
     let Some(slot) = b.slot(EXTERNAL_SLOT).filter(|_| b.has_controller) else {
         let style = TextStyle::new(16.0, SEMIBOLD);
-        let msg = "No QIDI Box is connected.";
+        let msg = ui.tr("No QIDI Box is connected.");
         let w = ui.measure(msg, &style);
         widgets::text(ui, c.center_x() - w / 2.0, c.center_y() - lh(16.0) / 2.0, lh(16.0), msg, style, t.ink_3);
         return;
     };
-    widgets::section_label(ui, inner.x, inner.y, "External spool");
+    widgets::section_label(ui, inner.x, inner.y, ui.tr("External spool"));
     let body = Rect::new(inner.x, inner.y + lh(11.0) + 12.0, inner.w, inner.h - lh(11.0) - 12.0);
     let loaded = b.base.loaded == Some(EXTERNAL_SLOT);
     if model::external_idle(b, slot) {
@@ -534,6 +544,6 @@ fn external_card(ui: &mut Ui<Action>, b: &BoxModel) {
         let br = Rect::new(buttons.x + k as f32 * (w + 8.0), buttons.y, w, 52.0);
         // Load is the primary button while it can run, as VO UI's `btn-primary`.
         let kind = if (failed && k == 0) || (label == "Load" && on) { ButtonKind::Primary } else { ButtonKind::Plain };
-        widgets::button(ui, br, kind, Label::new(label, 15.0).icon(icon, 18.0), action, on);
+        widgets::button(ui, br, kind, Label::new(ui.tr(label), 15.0).icon(icon, 18.0), action, on);
     }
 }

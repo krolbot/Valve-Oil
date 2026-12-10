@@ -26,7 +26,7 @@ Switching isn't possible while a print is running, paused, or starting, while Va
 
 ## Brightness and sleep
 
-Set the VO screen's brightness, from 50% to 100%, **Sleep when idle**, **Sleep during prints**, and **Turn off case light on sleep** in Valve Oil UI's **Settings → Touchscreen**. On the VO screen, the first three are on **Settings → Screen** and the case light one is on **Control → Lights**. A change on either shows on the other. They don't change QIDI's app.
+Set the VO screen's brightness, from 50% to 100%, **Sleep when idle**, **Sleep during prints**, and **Turn off case light on sleep** in Valve Oil UI's **Settings → Touchscreen**. On the VO screen, **Settings → Screen** also selects **Language** (English or Russian); its other controls match Valve Oil UI, while the case-light setting is on **Control → Lights**. They don't change QIDI's app.
 
 After the time chosen in **Sleep when idle** without a touch (10 minutes unless you change it), the VO screen shows its screensaver. It only sleeps between prints unless **Sleep during prints** is on, and a paused print wakes it either way. A touch wakes it and does nothing else, so the touch that wakes it can't press a button. **Never** keeps it awake.
 
@@ -54,6 +54,10 @@ Control's **Move** tab moves only homed axes, unless you turn on **No homing**, 
 
 The VO screen's clock is in the printer's [time zone](settings.md#time-zone). **Settings → About** shows it with the printer's time, and tapping it lists the zones by region, each with its time now. Tapping one sets the printer's zone, and the clock follows. Under it, **Clock** picks the printer's [clock](settings.md#clock), 12-hour or 24-hour, or the one the time zone gives, for the VO screen, Valve Oil UI, and Fluidd.
 
+## Printer settings
+
+The VO screen's **Settings → Printer** has **Motors off when idle**, the [load alert](qidi-box.md#load-alert)'s tune with **Play** and its RGB light, and **Timelapse**. **Timelapse** opens the [timelapse](https://github.com/mainsail-crew/moonraker-timelapse) settings that Valve Oil UI's Settings → Timelapse and Fluidd's timelapse settings have, in three tabs: **Capture**, **Parking**, and **Render**. Drag a tab's list to see the rest of it. A setting your `moonraker.conf` sets is shown but can't be changed. A change on any of them shows on the others.
+
 ## If the VO screen keeps stopping
 
 When the VO screen stops again and again, or doesn't support the printer's touchscreen, QIDI's app takes the touchscreen until the printer restarts. **Settings → Touchscreen** in Valve Oil UI says so, with the VO screen's last message. **Try the VO screen again** starts it once more, and restarting the printer does too. The VO screen stays your choice.
@@ -62,7 +66,11 @@ If it keeps happening, [report it](troubleshooting.md#reporting-a-problem) with 
 
 ## Installing from a USB drive
 
-The [USB installer](install.md#install-from-a-usb-drive) starts from QIDI's **Firmware → Offline Update**, which only QIDI's app has. With the VO screen on the touchscreen, switch to QIDI's app in **Settings → Touchscreen** first, or [uninstall](install.md#uninstall). When the USB install ends, the touchscreen shows the app you chose.
+Plug in a drive with the [USB installer](install.md#install-from-a-usb-drive) on it, and **Settings → Updates** shows the drive's Valve Oil release beside the installed one. **Install from USB drive** opens the installer on the touchscreen. When the install ends, or you quit, the VO screen comes back.
+
+The VO screen starts a drive with the installed release or a newer one. An older release says so instead. A drive that says it mixes Valve Oil releases has an older `QD_Update` zip beside a newer download. Empty its `QD_Update` folder and extract the download again. The button doesn't show while a print is running or another update is under way, and the screen says why.
+
+QIDI's own firmware packages still install only from QIDI's **Firmware → Offline Update**. Switch to QIDI's app in **Settings → Screen** first.
 
 ## Uninstalling
 

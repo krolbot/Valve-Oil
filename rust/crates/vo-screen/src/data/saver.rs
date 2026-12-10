@@ -3,6 +3,7 @@
 //! goes to sleep with a screensaver that needs them, from Moonraker's history and the printer's own files.
 
 use super::format;
+use super::i18n::Language;
 use super::job::FileMeta;
 use crate::gfx::color::Color;
 use crate::gfx::image::{image_id, Image};
@@ -148,8 +149,11 @@ pub fn local_day(epoch: f64) -> i64 {
 }
 
 /// The weekday's letter for a day since 1970-01-01, a Thursday.
-pub fn weekday_letter(day: i64) -> &'static str {
-    ["T", "F", "S", "S", "M", "T", "W"][day.rem_euclid(7) as usize]
+pub fn weekday_letter(day: i64, language: Language) -> &'static str {
+    (match language {
+        Language::English => ["T", "F", "S", "S", "M", "T", "W"],
+        Language::Russian => ["Ч", "П", "С", "В", "П", "В", "С"],
+    })[day.rem_euclid(7) as usize]
 }
 
 /// Seconds printed on each of the seven local days up to `now`'s, today last, from `server.history.list` (each job's
@@ -168,8 +172,8 @@ pub fn week(result: &Value, now: f64) -> [f64; 7] {
 }
 
 /// The month and year an epoch time falls in: "March 2026".
-pub fn month_year(epoch: f64) -> String {
-    const MONTHS: [&str; 12] = [
+pub fn month_year(epoch: f64, language: Language) -> String {
+    const ENGLISH: [&str; 12] = [
         "January",
         "February",
         "March",
@@ -183,8 +187,26 @@ pub fn month_year(epoch: f64) -> String {
         "November",
         "December",
     ];
+    const RUSSIAN: [&str; 12] = [
+        "января",
+        "февраля",
+        "марта",
+        "апреля",
+        "мая",
+        "июня",
+        "июля",
+        "августа",
+        "сентября",
+        "октября",
+        "ноября",
+        "декабря",
+    ];
     let (y, m, _, _, _) = format::local_time(epoch);
-    format!("{} {y}", MONTHS[(m.clamp(1, 12) - 1) as usize])
+    let months = match language {
+        Language::English => ENGLISH,
+        Language::Russian => RUSSIAN,
+    };
+    format!("{} {y}", months[(m.clamp(1, 12) - 1) as usize])
 }
 
 /// The lines Rain shows from a piece of G-code: moves, the slicer's feature and layer comments, and fan and
@@ -462,8 +484,9 @@ mod tests {
     fn days_and_letters() {
         assert_eq!(days_from_civil(1970, 1, 1), 0);
         assert_eq!(days_from_civil(2026, 12, 7), 20794);
-        assert_eq!(weekday_letter(0), "T");
-        assert_eq!(weekday_letter(days_from_civil(2026, 12, 7)), "M");
+        assert_eq!(weekday_letter(0, Language::English), "T");
+        assert_eq!(weekday_letter(days_from_civil(2026, 12, 7), Language::English), "M");
+        assert_eq!(weekday_letter(days_from_civil(2026, 12, 7), Language::Russian), "П");
     }
 
     #[test]

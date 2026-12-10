@@ -1084,7 +1084,8 @@ Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for eac
 
 #### Scenario: No slot spools are assigned
 - **WHEN** no slot and no tag has a spool
-- **THEN** the active spool is never changed, and tag reads print nothing to the console
+- **THEN** the active spool is left alone, and tag reads print nothing to the console
+- **AND** clearing the last spool or tag, or `RESET=1`, clears the spool this feature made active, so extrusion stops being charged to a spool no slot has
 
 #### Scenario: Moonraker is unavailable
 - **WHEN** Moonraker is not connected or has no Spoolman section
@@ -1350,6 +1351,11 @@ QIDI's `SAVE_CONFIG_QD`, which QIDI's calibration macros and touchscreen use, SH
 #### Scenario: Save refused
 - **WHEN** `SAVE_CONFIG_QD` runs with a pending value that an included file also sets
 - **THEN** it stops with QIDI's error and `printer.cfg` is unchanged
+
+#### Scenario: SAVE_CONFIG without a restart
+- **WHEN** `SAVE_CONFIG RESTART=0` runs, in either Klipper
+- **THEN** it saves as `SAVE_CONFIG_QD` does, Klipper doesn't restart, and the console says that values Klipper reads only at start take effect at the next restart
+- **AND** with nothing pending it writes nothing and says so, and `RESTART=1` or no `RESTART` saves and restarts as `SAVE_CONFIG` does
 
 ### Requirement: QIDI RS-485 code stays off Klipper MCU ports
 Valve Oil's configuration SHALL keep QIDI's RS-485 code from opening a serial port that belongs to a Klipper MCU, and SHALL say in the console how to fix `[box485] serial_port`.
@@ -1642,8 +1648,9 @@ While the toolhead moves, Valve Oil's Klipper SHALL send the boards motor steps 
 - **THEN** the boards can run out of steps, and the underrun is reported as for any other
 
 #### Scenario: Catching up after a block
-- **WHEN** Klipper's main loop was held while the toolhead moves on Valve Oil's Klipper, and steps are now less than 1.7 s ahead of the boards
+- **WHEN** Klipper's main loop was held while the toolhead moves on Valve Oil's Klipper, or the toolhead starts moving after it was still, and steps are now less than 1.7 s ahead of the boards
 - **THEN** Klipper's next step generation sends steps up to 2.2 s ahead, or to the end of the planned moves if sooner, instead of a quarter second at a time
+- **AND** when steps are less than 0.7 s ahead, it sends the steps up to 0.7 s ahead to the boards before it generates the rest
 
 #### Scenario: Pause, cancel, or speed change during a print
 - **WHEN** a print is paused or cancelled, or its speed or flow is changed
@@ -2411,3 +2418,18 @@ The saved variable `vo_motors_off_minutes` SHALL be `0`, `5` (the default), `10`
 #### Scenario: A value the settings don't offer
 - **WHEN** `vo_motors_off_minutes` is `15`
 - **THEN** the motors turn off after 5 minutes, and Valve Oil UI and the VO screen show 5 minutes
+
+### Requirement: Valve Oil's Klipper keeps Klipper's timer order
+On Valve Oil's Klipper, the reactor SHALL run the timers due at each wake in the order they were registered, each at most once a wake and judged by its due time when its turn comes, and SHALL wake at the times Klipper's scan of every timer would, however it stores the timers.
+
+#### Scenario: A timer yields until now
+- **WHEN** a timer's callback pauses until now, as the toolhead does when it may be falling behind and the print file's reader does every 25 ms
+- **THEN** every other timer already due runs before the callback carries on
+
+#### Scenario: A callback changes timers
+- **WHEN** a timer's callback reschedules, registers, or unregisters timers
+- **THEN** a timer registered after it runs in the same wake if it is due by its turn, and one registered before it, or during the wake, waits for the next wake
+
+#### Scenario: Same print
+- **WHEN** a print file runs through Valve Oil's Klipper in batch mode on a fixed clock
+- **THEN** every timer runs in the same order and at the same times, and every planned move and step is the same, as with Klipper's scan

@@ -86,11 +86,15 @@ The VO screen SHALL read and control the printer only through what VO UI uses, S
 - **THEN** the printer gets the same commands as when the preset is applied from VO UI
 
 ### Requirement: System actions go through Valve Oil's status service
-The VO screen SHALL offer Valve Oil updates, update checks, uninstall, the touchscreen switch, and Wi-Fi only through the status-service actions VO UI uses, with the same refusals and progress. The VO screen SHALL run no system commands itself and SHALL NOT run as root. Settings SHALL stop asking the status service for Valve Oil's status once the VO screen has gone its sleep time without a touch, whether it slept or a print kept it lit, and SHALL ask again at the next touch.
+The VO screen SHALL offer Valve Oil updates, update checks, uninstall, the touchscreen switch, Wi-Fi, and the USB installer only through status-service actions, with VO UI's refusals and progress. The VO screen SHALL run no system commands itself and SHALL NOT run as root. Settings SHALL stop asking the status service for Valve Oil's status once the VO screen has gone its sleep time without a touch, whether it slept or a print kept it lit, and SHALL ask again at the next touch.
 
 #### Scenario: Update from the VO screen
 - **WHEN** an operator starts a Valve Oil update from the VO screen
 - **THEN** the update runs as it would from VO UI, and both show its progress and result
+
+#### Scenario: USB install from the VO screen
+- **WHEN** an operator starts the USB installer from the VO screen
+- **THEN** the status service starts it, and VO UI shows the install's progress and result as for an install started from QIDI's offline update
 
 #### Scenario: Settings left open through a print
 - **WHEN** Settings is left open during a print and nobody touches the VO screen for longer than its sleep time
@@ -318,3 +322,59 @@ When the printer has `output_pin caselight` or `gcode_macro VO_LIGHT_EFFECT`, Co
 #### Scenario: Toggling case light and sleep behavior on the touchscreen
 - **WHEN** an operator toggles the case light or its sleep setting on Control → Lights
 - **THEN** the VO screen sends `SET_PIN PIN=caselight` for live control and saves `vo_screen.caselight_sleep` to Moonraker's database so VO UI reflects the same choice
+
+### Requirement: The VO screen starts the USB installer
+While the mounted USB drive holds a Valve Oil USB image for the printer, the VO screen's Settings → Updates SHALL show the drive's release beside the installed one and offer to start the USB installer from it, after a confirmation. It SHALL hide the offer while no such drive is in, and SHALL give the status service's reasons when the installer can't start, without stopping anything.
+
+#### Scenario: Drive with a newer release
+- **WHEN** a drive holding a newer Valve Oil release than the installed one is in an idle printer and the operator taps Install from USB drive and confirms
+- **THEN** the VO screen stops and the USB installer's screens take the touchscreen, as when it starts from QIDI's offline update
+
+#### Scenario: Drive with the installed release
+- **WHEN** the drive holds the installed release
+- **THEN** the offer is shown, and the installer offers Change settings, Install again, and Restore a backup, as it does from QIDI's offline update
+
+#### Scenario: Drive with an older release
+- **WHEN** the drive holds a release older than the installed one
+- **THEN** the VO screen shows the drive's release and says it is older than the installed one, and doesn't start the installer
+
+#### Scenario: Printer busy
+- **WHEN** a print is running, paused, or starting, a heater has a target, or an install, update, update check, QIDI firmware update, or board recovery is unfinished
+- **THEN** the installer doesn't start, the VO screen keeps running, and it shows each reason
+
+#### Scenario: No Valve Oil image on the drive
+- **WHEN** no drive is in, or the drive has no Valve Oil USB image for this printer
+- **THEN** Settings → Updates shows no USB install offer
+
+### Requirement: Load alert settings on the touchscreen
+Settings → Printer on the VO screen SHALL offer the load alert's tune, with Play, and its RGB light on the printers where VO UI's Settings → Printer offers them, saved and played with VO UI's commands.
+
+#### Scenario: Choosing a tune
+- **WHEN** an operator picks Sonar for the load alert on the VO screen
+- **THEN** the printer saves the same variable as from VO UI, and VO UI shows Sonar
+
+### Requirement: Timelapse settings on the touchscreen
+While Moonraker has its timelapse component, Settings → Printer on the VO screen SHALL offer the timelapse settings VO UI's Settings → Timelapse offers, with the same rows under the same conditions and VO UI's steps and limits, each change saved at once. A setting the Moonraker configuration sets SHALL be shown and SHALL NOT be changeable.
+
+#### Scenario: Timelapse turned on at the printer
+- **WHEN** an operator turns the timelapse on in Settings → Printer → Timelapse on the VO screen
+- **THEN** moonraker-timelapse saves it as from VO UI, and VO UI and Fluidd show it on
+
+#### Scenario: A setting from moonraker.conf
+- **WHEN** the printer's `moonraker.conf` sets the timelapse camera
+- **THEN** the VO screen shows the camera with a note that the Moonraker configuration manages it, and offers no way to change it
+
+### Requirement: Interface language on the VO screen
+The VO screen SHALL offer English and Russian as its interface languages, default to English when no valid selection is stored, and retain the selection across restarts and updates. Russian SHALL cover all Valve Oil-owned screen, dialog, confirmation, setting, empty, waiting, error, and screensaver text while preserving user-provided names and filenames, protocol identifiers, and unknown external error text.
+
+#### Scenario: Operator selects Russian
+- **WHEN** an operator selects Russian in the VO screen settings
+- **THEN** the selected screen and subsequent VO screen views render their Valve Oil-owned text in Russian
+
+#### Scenario: Language survives a restart
+- **WHEN** Russian is selected and the VO screen restarts
+- **THEN** the VO screen reads the persisted Russian selection and renders its owned interface in Russian
+
+#### Scenario: External text is displayed
+- **WHEN** the VO screen displays a printer name, filename, SSID, user-entered text, protocol identifier, or unknown external error
+- **THEN** it preserves that text rather than translating or changing it

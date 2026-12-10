@@ -1128,6 +1128,15 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 - **THEN** it runs the package tree only when the choice is Valve Oil's Klipper, no QIDI firmware update is pending, and the firmware, QIDI's compiled modules, and the tree's files still match the tree's marker, and fewer than three starts in a row on it went without a ready acknowledgement
 - **AND** otherwise, or on any error in the launcher, it runs QIDI's original command unchanged and records why in a status file the operator sees
 
+#### Scenario: Macros reload without a restart
+- **WHEN** `RELOAD_GCODE_MACROS` runs on Valve Oil's Klipper after macro files changed
+- **THEN** every loaded macro whose G-code changed runs its new G-code from then on, keeping its variables' current values, and the console names those macros and any macros added or removed, which take a restart
+- **AND** when a changed macro's template doesn't compile, the command fails naming it and no macro changes
+
+#### Scenario: Resonance tests name running fans
+- **WHEN** `SHAPER_CALIBRATE` or `TEST_RESONANCES` starts on Valve Oil's Klipper with a part, generic, heater, or temperature fan running
+- **THEN** the console names those fans before the test moves, leaving out controller fans, which run whenever the motors are on
+
 #### Scenario: Modules added to QIDI's Klipper load in Valve Oil's
 - **WHEN** Valve Oil's Klipper loads a config section whose module its tree doesn't have, and QIDI's `~/klipper/klippy/extras` has a Python module or package of that name, linked or copied there by the operator or a third-party installer
 - **THEN** it loads that module as one of its own extras, so the section loads as it does on QIDI's Klipper, across updates that replace the tree
@@ -1715,7 +1724,7 @@ The installer SHALL admit QIDI Smart 5 firmware `01.01.02.01` as the Smart 5, un
 - **THEN** no Box motion release default is saved
 
 ### Requirement: Install from a USB drive on the touchscreen
-Each release SHALL publish one USB drive image that an operator extracts to a USB drive and starts from the touchscreen of any supported printer, without SSH or a network. It SHALL run the package's install on the touchscreen with the same firmware gate, printer-state checks, backup, rollback, and firmware safeguards as an install started over SSH, and SHALL return the touchscreen to QIDI's app when the operator quits.
+Each release SHALL publish one USB drive image that an operator extracts to a USB drive and starts from the touchscreen of any supported printer, without SSH or a network, from QIDI's app's offline update or from the VO screen. It SHALL run the package's install on the touchscreen with the same firmware gate, printer-state checks, backup, rollback, and firmware safeguards as an install started over SSH, and SHALL return the touchscreen to the app the operator chose when the operator quits.
 
 #### Scenario: First install from USB
 - **WHEN** an operator starts the USB installer on a supported printer without Valve Oil and confirms the summary
@@ -1726,9 +1735,15 @@ Each release SHALL publish one USB drive image that an operator extracts to a US
 - **THEN** the touchscreen shows Valve Oil's starting screen within seconds, before the bundle is unpacked or Klipper is ready, and keeps showing Valve Oil's screens until the operator quits or the run ends
 - **AND** QIDI's app starts again when the starting screen can't be drawn, or when the installer ends or never starts without having taken the app over
 
+#### Scenario: Started from the VO screen
+- **WHEN** an operator starts the USB installer from the VO screen
+- **THEN** the drive's release runs the installer without QIDI's app or its package install, and QIDI's update folder is left as it was
+- **AND** the touchscreen shows Valve Oil's starting screen from the moment the VO screen stops until the installer draws its own
+- **AND** when the drive's bundle doesn't match its zip's pin, or the installer never takes the touchscreen over, nothing is installed, the VO screen starts again and says why, and the log is on the drive
+
 #### Scenario: One drive for every printer
 - **WHEN** the same drive is plugged into a Max 4, a Plus 5, or a Smart 5
-- **THEN** that printer's offline update page lists only the Valve Oil package for that printer
+- **THEN** that printer's offline update page, and its VO screen, offer only the Valve Oil package for that printer
 
 #### Scenario: Printer already has Valve Oil
 - **WHEN** an operator starts the USB installer on a printer with Valve Oil installed
@@ -1736,12 +1751,12 @@ Each release SHALL publish one USB drive image that an operator extracts to a US
 
 #### Scenario: Unsupported firmware or busy printer
 - **WHEN** the printer's firmware is unsupported, a print is running or paused, or a heater has a target
-- **THEN** the installer changes nothing in the package's managed state, says why on the touchscreen, and returns the touchscreen to QIDI's app when the operator quits
+- **THEN** the installer changes nothing in the package's managed state, says why on the touchscreen, and returns the touchscreen to the app the operator chose when the operator quits
 
 #### Scenario: Install finishes
 - **WHEN** a USB install finishes
 - **THEN** the log is on the drive before the finish screen shows, and the printer restarts when the drive is taken out or the operator chooses to restart with it in
-- **AND** when the printer wouldn't start again, the touchscreen says it wasn't restarted and what was found, checks again when the operator taps Try again, and returns the touchscreen to QIDI's app without restarting when the operator quits
+- **AND** when the printer wouldn't start again, the touchscreen says it wasn't restarted and what was found, checks again when the operator taps Try again, and returns the touchscreen to the app the operator chose without restarting when the operator quits
 
 #### Scenario: Install stops
 - **WHEN** a USB install stops with an error

@@ -59,7 +59,7 @@ Each step that would end a print asks Klipper again right before it runs. Those 
 
 | What | Change | Restarts |
 |---|---|---|
-| `~/vo-klipper` | Valve Oil's Klipper, with a copy of QIDI's compiled modules checked against the copy reviewed for the printer's firmware. When QIDI's modules don't match, it isn't installed. A `~/vo-klipper` the installer didn't create is left alone. | Klipper, when Valve Oil's Klipper is chosen and changed |
+| `~/vo-klipper` | Valve Oil's Klipper, with a copy of QIDI's compiled modules checked against the copy reviewed for the printer's firmware. When QIDI's modules don't match, it isn't installed. A `~/vo-klipper` the installer didn't create is left alone. Each update replaces it, so [add your own modules](klipper.md#modules-you-added-to-klipper) to QIDI's `~/klipper/klippy/extras` instead. | Klipper, when Valve Oil's Klipper is chosen and changed |
 | `/usr/local/lib/vo_klipper_launch.py` and `/etc/systemd/system/klipper.service.d/vo-klipper.conf` | Starts Valve Oil's Klipper when it's chosen and everything [checks out](klipper.md#if-it-doesnt-start), and QIDI's otherwise. It writes what it chose, and why, to `~/printer_data/.vo_klipper_status.json`. | None |
 | `~/printer_data/.vo_klipper.json` | Which Klipper runs, set by the switch in Valve Oil UI or `VO_KLIPPER`. Without it, QIDI's Klipper runs. | Klipper, on each switch |
 | `~/printer_data/.vo_klipper_ready.json` and `.vo_klipper_hold.json` | Valve Oil's Klipper writes the first once it's ready, so the launcher knows it started. An installer run writes the second to start QIDI's Klipper while Valve Oil's isn't ready, since the run may be what repairs it. | None |
@@ -155,10 +155,13 @@ Each release publishes `valve-oil-usb-<version>.zip` for a FAT32 drive. It holds
 
 QIDI's app installs the printer's zip as a firmware update. The package in it installs no files. It puts QIDI's own update files back in `~/update`, copies the bundle from the drive, and starts the installer in the background, which takes the touchscreen over.
 
+The VO screen's **Install from USB drive** asks `vo-status` to run the installed release's `bootstrap.py usb-start`. It checks the zip, copies the bundle from the drive the same way, and starts the same installer, without QIDI's app or `dpkg`, and leaves `~/update` alone.
+
 | What | Change |
 |---|---|
 | `valve-oil-usb-handoff` | The hand-off package. The installer removes its `dpkg` record afterwards. |
 | `~/.cache/valve-oil/usb/` | The bundle while it's unpacked, and what the hand-off did with `~/update`. |
+| `/run/valve-oil-usb/` | The launcher and its starting screen while the USB installer starts. Removed when it stops. |
 | `/etc/sudoers.d/valve-oil-usb-install` and `/etc/tmpfiles.d/valve-oil-usb-install.conf` | Passwordless `sudo` for `qidi` while the USB installer runs. Removed when it stops, or at the next boot if the power is lost first. |
 | `~/printer_data/logs/valve-oil-usb-<time>.log` and `valve-oil-install.log` on the drive | The USB installer session's log, copied to the drive before the finish or failure screen shows. |
 | `~/printer_data/logs/valve-oil-usb-handoff.log` | What the hand-off did. When it fails before the installer starts, it's copied to the drive as `valve-oil/logs/valve-oil-usb-handoff-<time>.log`. |

@@ -13,7 +13,7 @@ use crate::ui::step::Step;
 use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, SEMIBOLD};
 use std::rc::Rc;
 
-const WIDTH: f32 = 660.0;
+const WIDTH: f32 = 720.0;
 const HEIGHT: f32 = 338.0;
 const CHART_W: f32 = 600.0;
 const CHART_H: f32 = 190.0;
@@ -53,10 +53,15 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, screen: Rect) {
     let head = Rect::new(inner.x, inner.y, inner.w, 44.0);
     let base = baseline(head.center_y() - lh(18.0) / 2.0, lh(18.0), 18.0);
     let title_style = TextStyle::new(18.0, BOLD);
-    let w = widgets::text_runs(ui, head.x, base, &[("Temperatures", title_style, ink, 0.0)]);
-    widgets::text_runs(ui, head.x + w + 12.0, base, &[("Last 10 minutes", TextStyle::new(13.0, 400), ink_3, 0.0)]);
+    let w = widgets::text_runs(ui, head.x, base, &[(ui.tr("Temperatures"), title_style, ink, 0.0)]);
+    widgets::text_runs(
+        ui,
+        head.x + w + 12.0,
+        base,
+        &[(ui.tr("Last 10 minutes"), TextStyle::new(13.0, 400), ink_3, 0.0)],
+    );
     let x_button = Rect::new(head.right() - 44.0, head.y, 44.0, 44.0);
-    widgets::button(ui, x_button, ButtonKind::Plain, Label::new("", 16.0).icon(Icon::X, 20.0), close, true);
+    widgets::button(ui, x_button, ButtonKind::Plain, Label::new(ui.tr(""), 16.0).icon(Icon::X, 20.0), close, true);
 
     // The chart.
     let heaters: Vec<Heater> = s.printer.heaters(false).into_iter().take(4).collect();
@@ -126,25 +131,36 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, screen: Rect) {
         let tx = inner.x + 4.0 + 6.0;
         let now = p.num(&h.object, "temperature").map_or("—".to_string(), |v| format!("{v:.0}°"));
         // The name and reading keep their width and − target + give way, as the mockup's flex row shrinks them.
-        let text_w =
-            ui.measure(&h.name, &TextStyle::new(13.0, SEMIBOLD)).max(ui.measure(&now, &TextStyle::new(16.0, BOLD)));
+        let text_w = ui
+            .measure(&crate::data::printer::heater_label(&h.object, s.language()), &TextStyle::new(13.0, SEMIBOLD))
+            .max(ui.measure(&now, &TextStyle::new(16.0, BOLD)));
         let k = ((inner.right() - tx - text_w - 6.0 - 12.0) / 122.0).clamp(0.6, 1.0);
-        let (bw, vw) = (40.0 * k, 42.0 * k);
+        let (bw, vw) = (40.0 * k, 48.0 * k);
         let plus = Rect::new(inner.right() - bw, inner.y, bw, 44.0);
         let target_box = Rect::new(plus.x - 6.0 - vw, inner.y, vw, 44.0);
         let minus = Rect::new(target_box.x - 6.0 - bw, inner.y, bw, 44.0);
         let (h1, h2) = (13.0 * 1.25, 16.0 * 1.25);
         let top_y = inner.center_y() - (h1 + h2) / 2.0;
         let name_w = minus.x - 6.0 - tx;
-        widgets::text_fit(ui, tx, top_y, h1, &h.name, TextStyle::new(13.0, SEMIBOLD), ink_2, name_w);
+        widgets::text_fit(
+            ui,
+            tx,
+            top_y,
+            h1,
+            &crate::data::printer::heater_label(&h.object, s.language()),
+            TextStyle::new(13.0, SEMIBOLD),
+            ink_2,
+            name_w,
+        );
         widgets::text_fit(ui, tx, top_y + h1, h2, &now, TextStyle::new(16.0, BOLD), ink, name_w);
         let step = |up: bool| Action::Print(PrintAction::Step(knob.clone(), up));
         let (down, up) = (next(s, view, &knob, false), next(s, view, &knob, true));
-        widgets::button(ui, minus, ButtonKind::Plain, Label::new("−", 20.0), step(false), down.is_some());
-        widgets::button(ui, plus, ButtonKind::Plain, Label::new("+", 20.0), step(true), up.is_some());
+        widgets::button(ui, minus, ButtonKind::Plain, Label::new(ui.tr("−"), 20.0), step(false), down.is_some());
+        widgets::button(ui, plus, ButtonKind::Plain, Label::new(ui.tr("+"), 20.0), step(true), up.is_some());
         let text = value_text(&knob, shown(s, view, &knob));
+        let text = crate::data::i18n::text(s.language(), &text);
         let style = TextStyle::new(15.0, BOLD);
-        let fitted = ui.fit(&text, &style, target_box.w + 6.0);
+        let fitted = ui.fit(text, &style, target_box.w);
         let w = ui.measure(&fitted, &style);
         let color = if view.pending.iter().any(|p| p.knob == knob) { t.accent_ink } else { ink };
         widgets::text(

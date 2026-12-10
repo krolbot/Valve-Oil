@@ -42,7 +42,7 @@ pub struct Bar {
 
 /// The top bar's title area, left of the clock, which a screen with its own title draws in.
 pub fn title_area(ui: &Ui<Action>, s: &State) -> Rect {
-    let clock_w = ui.measure(&format::clock(s.now, s.twelve_hour), &TextStyle::new(15.0, SEMIBOLD));
+    let clock_w = ui.measure(&format::clock(s.now, s.twelve_hour, s.language()), &TextStyle::new(15.0, SEMIBOLD));
     let title_x = RAIL + 16.0;
     Rect::new(title_x, 0.0, clock_right(ui, s) - clock_w - 12.0 - title_x, BAR - 1.0)
 }
@@ -56,7 +56,7 @@ fn show_stop(s: &State) -> bool {
 /// Where the clock's right edge goes, left of Stop when Stop shows.
 fn clock_right(ui: &Ui<Action>, s: &State) -> f32 {
     if show_stop(s) {
-        800.0 - 16.0 - widgets::estop_width(ui, "Stop", 15.0) - 12.0
+        800.0 - 16.0 - widgets::estop_width(ui, ui.tr("Stop"), 15.0) - 12.0
     } else {
         800.0 - 16.0
     }
@@ -78,7 +78,12 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
     }
     for (i, (tab, icon, name)) in TABS.iter().enumerate() {
         let r = Rect::new(6.0, 64.0 + i as f32 * 72.0, 71.0, 68.0);
-        widgets::rail_item(ui, r, *icon, name, view.tab == *tab, Action::Tab(*tab));
+        let label = match ui.tr(name) {
+            "Управление" => "Управ-\nление",
+            "Настройки" => "Настрой-\nки",
+            label => label,
+        };
+        widgets::rail_item(ui, r, *icon, label, view.tab == *tab, Action::Tab(*tab));
     }
 
     // The top bar: 56 tall with its 1 px border, 16 px padding, 12 px gaps, on the page over anything scrolled
@@ -88,11 +93,11 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
     ui.push(Step::Box { r: Rect::new(RAIL, BAR - 1.0, 800.0 - RAIL, 1.0), radius: 0.0, fill: line, ring: None });
     let mid = (BAR - 1.0) / 2.0;
     if show_stop(s) {
-        let stop_w = widgets::estop_width(ui, "Stop", 15.0);
+        let stop_w = widgets::estop_width(ui, ui.tr("Stop"), 15.0);
         let stop = Rect::new(800.0 - 16.0 - stop_w, mid - 20.0, stop_w, 40.0);
-        widgets::estop(ui, stop, "Stop", 15.0, Action::Stop);
+        widgets::estop(ui, stop, ui.tr("Stop"), 15.0, Action::Stop);
     }
-    let clock = format::clock(s.now, s.twelve_hour);
+    let clock = format::clock(s.now, s.twelve_hour, s.language());
     let clock_style = TextStyle::new(15.0, SEMIBOLD);
     let clock_x =
         widgets::text_right(ui, clock_right(ui, s), mid - lh(15.0) / 2.0, lh(15.0), &clock, clock_style, ink_2);
@@ -124,7 +129,7 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
     if let Some((title, action)) = &bar.back {
         // A 44 by 38 button with the arrow, 8 px, and the title in 18 px bold.
         let button = Rect::new(title_x, mid - 19.0, 44.0, 38.0);
-        let label = widgets::Label::new("", 18.0).icon(Icon::ArrowLeft, 20.0);
+        let label = widgets::Label::new(ui.tr(""), 18.0).icon(Icon::ArrowLeft, 20.0);
         widgets::button(ui, button, widgets::ButtonKind::Plain, label, action.clone(), true);
         let x = button.right() + 8.0;
         let style = TextStyle::new(18.0, BOLD);

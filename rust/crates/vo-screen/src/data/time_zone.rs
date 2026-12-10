@@ -90,12 +90,12 @@ impl TimeZone {
     }
 
     /// The time at `epoch` in the zone `name`, as the clock shows it, or None when the printer doesn't know it.
-    pub fn clock(&self, name: &str, epoch: f64, twelve: bool) -> Option<String> {
+    pub fn clock(&self, name: &str, epoch: f64, twelve: bool, language: super::i18n::Language) -> Option<String> {
         let mut read = self.read.borrow_mut();
         let zone = read.entry(name.to_string()).or_insert_with(|| tz::zone(name)).as_ref()?;
         let time = epoch.floor() as i64;
         let (_, _, _, hour, minute, _) = tz::civil(time + zone.offset(time));
-        Some(super::format::hour_minute(hour, minute, twelve))
+        Some(super::format::hour_minute(hour, minute, twelve, language))
     }
 }
 

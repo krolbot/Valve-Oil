@@ -5,6 +5,7 @@
 //!
 //! The wording is VO UI's English (`ui/src/i18n/locales/en/updates.json` and `settings.json`).
 
+use super::i18n::Language;
 use serde_json::Value;
 
 /// The status schema VO UI understands; another means the status isn't available.
@@ -101,6 +102,35 @@ pub struct Screen {
     pub switch: Allowed,
 }
 
+/// A USB drive with Valve Oil for this printer (`usb_drive`, vo-services status/usb_drive.rs), and whether
+/// POST api/usb-install would start its installer now.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct UsbDrive {
+    pub zip: String,
+    /// The drive's release, as its package names it.
+    pub release: String,
+    /// `newer`, `same`, or `older` than the installed release; None when either can't be read.
+    pub compared: Option<String>,
+    /// `ready`, `checking`, `busy`, `mixed`, or `older`.
+    pub state: String,
+    pub start: Allowed,
+}
+
+/// The service's `usb_drive`, or None without a drive (or from a service without it).
+pub fn parse_usb_drive(v: &Value) -> Option<UsbDrive> {
+    let zip = opt_text(&v["zip"])?;
+    let state = v["state"].as_str().filter(|s| ["ready", "checking", "busy", "mixed", "older"].contains(s))?;
+    let compared = v["compared"].as_str().filter(|c| ["newer", "same", "older"].contains(c)).map(String::from);
+    let blocked_by = blockers(&v["blocked_by"]);
+    Some(UsbDrive {
+        zip,
+        release: text(&v["release"]),
+        compared,
+        state: state.into(),
+        start: Allowed { allowed: v["allowed"] == Value::Bool(true) && blocked_by.is_empty(), blocked_by },
+    })
+}
+
 /// The printer's clock as the status service says it (`clock` in `GET api/status`, vo-services status/clock.rs).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Clock {
@@ -158,6 +188,7 @@ pub struct Status {
     pub update_now: Option<Allowed>,
     pub uninstall: Option<Allowed>,
     pub screen: Option<Screen>,
+    pub usb_drive: Option<UsbDrive>,
     pub clock: Option<Clock>,
 }
 
@@ -218,7 +249,8 @@ fn parse_run(v: &Value) -> Option<Run> {
 pub fn parse_job(v: &Value) -> Option<Job> {
     let id = opt_text(&v["id"])?;
     let state = v["state"].as_str().filter(|s| ["running", "succeeded", "failed"].contains(s))?;
-    let kind = v["kind"].as_str().filter(|k| *k == "uninstall" || *k == "screen").unwrap_or("update_now");
+    let kind =
+        v["kind"].as_str().filter(|k| ["uninstall", "screen", "usb_install"].contains(k)).unwrap_or("update_now");
     Some(Job {
         id,
         kind: kind.into(),
@@ -333,6 +365,7 @@ pub fn parse(v: &Value) -> Option<Status> {
         update_now: allowed(&v["update_now"]),
         uninstall: allowed(&v["uninstall"]),
         screen: parse_screen(&v["screen"]),
+        usb_drive: parse_usb_drive(&v["usb_drive"]),
         clock: parse_clock(&v["clock"]),
     })
 }
@@ -528,69 +561,103 @@ impl Status {
     }
 
     /// What's waiting, one line each, as VO UI's `waitingText`.
-    pub fn waiting_lines(&self) -> Vec<String> {
+    pub fn waiting_lines(&self, language: Language) -> Vec<String> {
         self.pending
             .iter()
             .map(|p| match p.kind.as_str() {
-                "release" if p.reinstall => {
-                    "Valve Oil needs to be installed again (its files on the printer are missing or changed)".into()
-                }
+                "release" if p.reinstall => language
+                    .select(
+                        "Valve Oil needs to be installed again (its files on the printer are missing or changed)",
+                        "Valve Oil нужно установить заново: его файлы на принтере отсутствуют или изменены",
+                    )
+                    .into(),
                 "release" => match (&p.version, &p.current) {
-                    (None, _) => "A new Valve Oil release".into(),
-                    (Some(v), Some(c)) => format!("Valve Oil {v} (this printer has {c})"),
+                    (None, _) => language.select("A new Valve Oil release", "Новая версия Valve Oil").into(),
+                    (Some(v), Some(c)) => match language {
+                        Language::English => format!("Valve Oil {v} (this printer has {c})"),
+                        Language::Russian => format!("Valve Oil {v} (на принтере установлена {c})"),
+                    },
                     (Some(v), None) => format!("Valve Oil {v}"),
                 },
                 "firmware" => match (&p.version, &p.current) {
-                    (None, _) => "A QIDI firmware update".into(),
-                    (Some(v), Some(c)) => format!("QIDI firmware {v} (this printer has {c})"),
-                    (Some(v), None) => format!("QIDI firmware {v}"),
+                    (None, _) => language.select("A QIDI firmware update", "Обновление прошивки QIDI").into(),
+                    (Some(v), Some(c)) => match language {
+                        Language::English => format!("QIDI firmware {v} (this printer has {c})"),
+                        Language::Russian => format!("Прошивка QIDI {v} (на принтере установлена {c})"),
+                    },
+                    (Some(v), None) => match language {
+                        Language::English => format!("QIDI firmware {v}"),
+                        Language::Russian => format!("Прошивка QIDI {v}"),
+                    },
                 },
-                _ => match board_name(p.board.as_deref()) {
-                    Some(name) => format!("New firmware for {name}"),
-                    None => "New firmware for a board".into(),
+                _ => match board_name(p.board.as_deref(), language) {
+                    Some(name) => match language {
+                        Language::English => format!("New firmware for {name}"),
+                        Language::Russian => format!("Новая прошивка для {name}"),
+                    },
+                    None => language.select("New firmware for a board", "Новая прошивка для платы").into(),
                 },
             })
             .collect()
     }
 
     /// The confirmation Update now asks, and whether it's a strong one (VO UI's `confirmText`).
-    pub fn confirm_text(&self) -> (String, bool) {
+    pub fn confirm_text(&self, language: Language) -> (String, bool) {
         let view = self.update_now_view();
         let release = self.pending.iter().find(|p| p.kind == "release");
         let firmware_waiting = self.pending.iter().any(|p| p.kind != "release");
         match view.action {
-            UpdateAction::Continue => (CONFIRM_CONTINUE.into(), true),
-            UpdateAction::Finish => (CONFIRM_FINISH.into(), true),
-            _ if firmware_waiting => (CONFIRM_FIRMWARE.into(), true),
+            UpdateAction::Continue => (language.select(CONFIRM_CONTINUE, CONFIRM_CONTINUE_RU).into(), true),
+            UpdateAction::Finish => (language.select(CONFIRM_FINISH, CONFIRM_FINISH_RU).into(), true),
+            _ if firmware_waiting => (language.select(CONFIRM_FIRMWARE, CONFIRM_FIRMWARE_RU).into(), true),
             _ => match release {
-                Some(Pending { reinstall: true, version: Some(v), .. }) => (
-                    format!("Install Valve Oil {v} again now? Its files on the printer are missing or changed. Klipper restarts while it installs, so the printer can't be used for a few minutes."),
-                    false,
-                ),
-                Some(Pending { reinstall: false, version: Some(v), .. }) => (
-                    format!("Install Valve Oil {v} now? Klipper restarts while it installs, so the printer can't be used for a few minutes."),
-                    false,
-                ),
-                _ => ("Install the latest Valve Oil release now? Klipper restarts while it installs, so the printer can't be used for a few minutes.".into(), false),
+                Some(Pending { reinstall: true, version: Some(v), .. }) => (match language {
+                    Language::English => format!("Install Valve Oil {v} again now? Its files on the printer are missing or changed. Klipper restarts while it installs, so the printer can't be used for a few minutes."),
+                    Language::Russian => format!("Установить Valve Oil {v} заново? Его файлы на принтере отсутствуют или изменены. Во время установки Klipper перезапустится, поэтому принтер будет недоступен несколько минут."),
+                }, false),
+                Some(Pending { reinstall: false, version: Some(v), .. }) => (match language {
+                    Language::English => format!("Install Valve Oil {v} now? Klipper restarts while it installs, so the printer can't be used for a few minutes."),
+                    Language::Russian => format!("Установить Valve Oil {v} сейчас? Во время установки Klipper перезапустится, поэтому принтер будет недоступен несколько минут."),
+                }, false),
+                _ => (language.select(
+                    "Install the latest Valve Oil release now? Klipper restarts while it installs, so the printer can't be used for a few minutes.",
+                    "Установить последнюю версию Valve Oil сейчас? Во время установки Klipper перезапустится, поэтому принтер будет недоступен несколько минут.",
+                ).into(), false),
             },
         }
     }
 }
 
 const CONFIRM_CONTINUE: &str = "Continue the QIDI firmware update that stopped? The printer can't be used until the update finishes, which can take a while. Don't turn the printer off until the update finishes.";
+const CONFIRM_CONTINUE_RU: &str = "Продолжить остановившееся обновление прошивки QIDI? До завершения обновления принтер будет недоступен. Это может занять некоторое время. Не выключайте принтер до завершения обновления.";
 const CONFIRM_FINISH: &str = "Finish the update that stopped? The printer can't be used until it finishes, which can take a while. Don't turn the printer off until the update finishes.";
+const CONFIRM_FINISH_RU: &str = "Завершить остановившееся обновление? До его завершения принтер будет недоступен. Это может занять некоторое время. Не выключайте принтер до завершения обновления.";
 const CONFIRM_FIRMWARE: &str = "Install everything that's waiting now, including QIDI firmware and board firmware? The printer can't be used until the update finishes, which can take a while. Don't turn the printer off until the update finishes.";
+const CONFIRM_FIRMWARE_RU: &str = "Установить все ожидающие обновления, включая прошивку QIDI и прошивки плат? До завершения обновления принтер будет недоступен. Это может занять некоторое время. Не выключайте принтер до завершения обновления.";
 
 /// VO UI's names for the boards it knows.
-pub fn board_name(id: Option<&str>) -> Option<String> {
+pub fn board_name(id: Option<&str>, language: Language) -> Option<String> {
     let id = id?;
     Some(match id {
         "thr" => "THR".into(),
-        "mcu" => "the mainboard".into(),
-        "closed_loop" => "the closed-loop motor drivers".into(),
+        "mcu" => language.select("the mainboard", "основной платы").into(),
+        "closed_loop" => {
+            language.select("the closed-loop motor drivers", "драйверов двигателей с обратной связью").into()
+        }
         b if b.starts_with("box") && b[3..].parse::<u32>().is_ok() => format!("Box {}", &b[3..]),
         b => b.into(),
     })
+}
+
+/// A known installer-owned job message in the selected language. Unknown service text stays untouched.
+pub fn job_message(message: &str, language: Language) -> &str {
+    match (language, message) {
+        (
+            Language::Russian,
+            "This drive mixes Valve Oil releases. Empty its QD_Update folder and extract the USB download to the drive again.",
+        ) => "На накопителе смешаны версии. Очистите QD_Update и снова распакуйте загрузку.",
+        _ => message,
+    }
 }
 
 /// The printer's text as a sentence: capitalized, ending in a full stop (VO UI's `voSentence`).
@@ -605,65 +672,195 @@ pub fn sentence(s: &str) -> String {
     out
 }
 
-/// Update now's and Check now's reasons in VO UI's words (`updates.blocked`).
-pub fn update_blocked_text(blocked_by: &[Blocker]) -> String {
-    reasons(blocked_by, "Not available right now.", |b| {
-        Some(match b.code.as_str() {
-            "run_in_progress" => "Available once the running update finishes.",
-            "installer_busy" => "Valve Oil is checking for updates or installing. Available once it finishes.",
-            "check_running" => "Valve Oil is checking for updates. Available once the check finishes.",
-            "printing" => "A print is running or paused. Available once it finishes.",
-            "heaters_on" => "A heater is on. Available once every heater is off.",
-            "printer_state_unknown" => "Klipper hasn't said whether the printer is idle. Available once it's ready.",
-            "installer_missing" => {
-                "Valve Oil's installer is missing from the printer. Install Valve Oil again to use Update now."
+/// Why the USB drive's installer can't start now, as the approved mockup words it; None while it can, or while the
+/// drive is still being checked (the card says so itself).
+pub fn usb_reason(st: &Status, d: &UsbDrive, language: Language) -> Option<String> {
+    match d.state.as_str() {
+        "older" => {
+            return Some(match &st.release {
+                Some(installed) => match language {
+                    Language::English => format!("Older than the installed {installed}"),
+                    Language::Russian => format!("Старее установленной версии {installed}"),
+                },
+                None => language.select("Older than the installed release", "Старее установленной версии").into(),
+            })
+        }
+        "mixed" => return Some(
+            language
+                .select(
+                    "This drive mixes Valve Oil releases. Empty its QD_Update folder and extract the download again.",
+                    "На накопителе смешаны версии. Очистите QD_Update и снова распакуйте загрузку.",
+                )
+                .into(),
+        ),
+        _ => {}
+    }
+    let shown: Vec<&Blocker> = d.start.blocked_by.iter().filter(|b| b.code != "usb_checking").collect();
+    if shown.is_empty() {
+        return None;
+    }
+    let texts: Vec<String> = shown
+        .iter()
+        .map(|b| match (language, b.code.as_str()) {
+            (Language::English, "printing") => "A print is running".to_string(),
+            (Language::Russian, "printing") => "Идёт печать".to_string(),
+            (Language::English, "heaters_on") => "A heater is on".to_string(),
+            (Language::Russian, "heaters_on") => "Включён нагреватель".to_string(),
+            (Language::English, "run_in_progress" | "installer_busy") => "Another update is running".to_string(),
+            (Language::Russian, "run_in_progress" | "installer_busy") => "Выполняется другое обновление".to_string(),
+            (Language::English, "check_running") => "Valve Oil is checking for updates".to_string(),
+            (Language::Russian, "check_running") => "Valve Oil проверяет обновления".to_string(),
+            (Language::English, "usb_installer_running") => "The USB installer is already running".to_string(),
+            (Language::Russian, "usb_installer_running") => "Установщик с USB-накопителя уже запущен".to_string(),
+            (Language::English, "firmware_update_pending") => {
+                "A QIDI firmware update hasn't finished. Finish it with Update now first".into()
             }
-            _ => return None,
+            (Language::Russian, "firmware_update_pending") => {
+                "Обновление прошивки QIDI не завершено. Сначала завершите его через «Обновить сейчас»".into()
+            }
+            (Language::English, "printer_state_unknown") => {
+                "Klipper hasn't said whether the printer is idle".to_string()
+            }
+            (Language::Russian, "printer_state_unknown") => "Klipper не сообщил, свободен ли принтер".to_string(),
+            (Language::English, "installer_missing") => "Valve Oil's installer is missing from the printer".to_string(),
+            (Language::Russian, "installer_missing") => "На принтере отсутствует установщик Valve Oil".to_string(),
+            _ => sentence(&b.message).trim_end_matches('.').to_string(),
         })
+        .collect();
+    let mut seen = Vec::new();
+    for t in texts {
+        if !seen.contains(&t) {
+            seen.push(t);
+        }
+    }
+    Some(seen.join(". "))
+}
+
+/// Update now's and Check now's reasons in VO UI's words (`updates.blocked`).
+pub fn update_blocked_text(blocked_by: &[Blocker], language: Language) -> String {
+    let none = language.select("Not available right now.", "Сейчас недоступно.");
+    let unknown = language.select("Not available now", "Сейчас недоступно");
+    reasons(blocked_by, none, unknown, |b| match (language, b.code.as_str()) {
+        (Language::English, "run_in_progress") => Some("Available once the running update finishes."),
+        (Language::Russian, "run_in_progress") => Some("Станет доступно после завершения текущего обновления."),
+        (Language::English, "installer_busy") => {
+            Some("Valve Oil is checking for updates or installing. Available once it finishes.")
+        }
+        (Language::Russian, "installer_busy") => {
+            Some("Valve Oil проверяет или устанавливает обновления. Станет доступно после завершения.")
+        }
+        (Language::English, "check_running") => {
+            Some("Valve Oil is checking for updates. Available once the check finishes.")
+        }
+        (Language::Russian, "check_running") => {
+            Some("Valve Oil проверяет обновления. Станет доступно после завершения проверки.")
+        }
+        (Language::English, "printing") => Some("A print is running or paused. Available once it finishes."),
+        (Language::Russian, "printing") => Some("Идёт или приостановлена печать. Станет доступно после её завершения."),
+        (Language::English, "heaters_on") => Some("A heater is on. Available once every heater is off."),
+        (Language::Russian, "heaters_on") => {
+            Some("Включён нагреватель. Станет доступно после выключения всех нагревателей.")
+        }
+        (Language::English, "printer_state_unknown") => {
+            Some("Klipper hasn't said whether the printer is idle. Available once it's ready.")
+        }
+        (Language::Russian, "printer_state_unknown") => {
+            Some("Klipper не сообщил, свободен ли принтер. Станет доступно после получения состояния.")
+        }
+        (Language::English, "installer_missing") => {
+            Some("Valve Oil's installer is missing from the printer. Install Valve Oil again to use Update now.")
+        }
+        (Language::Russian, "installer_missing") => Some(
+            "На принтере отсутствует установщик Valve Oil. Установите Valve Oil заново, чтобы обновлять его отсюда.",
+        ),
+        _ => None,
     })
 }
 
 /// Uninstall's reasons (`updates.uninstall.blocked`, then Update now's).
-pub fn uninstall_blocked_text(blocked_by: &[Blocker]) -> String {
-    let own = |b: &Blocker| match b.code.as_str() {
-        "firmware_update_pending" => Some("A QIDI firmware update hasn't finished. Finish it with Update now first."),
-        "installer_missing" => Some("Valve Oil's installer is missing from the printer. Uninstall over SSH instead."),
+pub fn uninstall_blocked_text(blocked_by: &[Blocker], language: Language) -> String {
+    let own = |b: &Blocker| match (language, b.code.as_str()) {
+        (Language::English, "firmware_update_pending") => {
+            Some("A QIDI firmware update hasn't finished. Finish it with Update now first.")
+        }
+        (Language::Russian, "firmware_update_pending") => {
+            Some("Обновление прошивки QIDI не завершено. Сначала завершите его через «Обновить сейчас».")
+        }
+        (Language::English, "installer_missing") => {
+            Some("Valve Oil's installer is missing from the printer. Uninstall over SSH instead.")
+        }
+        (Language::Russian, "installer_missing") => {
+            Some("На принтере отсутствует установщик Valve Oil. Удалите Valve Oil через SSH.")
+        }
         _ => None,
     };
     if blocked_by.is_empty() {
-        return "Not available right now.".into();
+        return language.select("Not available right now.", "Сейчас недоступно.").into();
     }
     blocked_by
         .iter()
         .map(|b| match own(b) {
             Some(t) => t.to_string(),
-            None => update_blocked_text(std::slice::from_ref(b)),
+            None => update_blocked_text(std::slice::from_ref(b), language),
         })
         .collect::<Vec<_>>()
         .join(" ")
 }
 
 /// The touchscreen switch's reasons (`settings.touchscreen.blocked`).
-pub fn screen_blocked_text(blocked_by: &[Blocker]) -> String {
-    reasons(blocked_by, "Can't switch right now.", |b| {
-        Some(match b.code.as_str() {
-            "printing" => "A print is running, paused, or starting. Switch once it finishes.",
-            "printer_state_unknown" => "The printer didn't say whether a print is running. Try again in a moment.",
-            "run_in_progress" => "A Valve Oil update or uninstall is running. Switch once it finishes.",
-            "installer_busy" => "Valve Oil's installer is running. Switch once it finishes.",
-            "check_running" => "Valve Oil is checking for updates. Switch once it finishes.",
-            "firmware_update_pending" => {
-                "A QIDI firmware update hasn't finished. Finish it from Valve Oil's updates first."
+pub fn screen_blocked_text(blocked_by: &[Blocker], language: Language) -> String {
+    reasons(
+        blocked_by,
+        language.select("Can't switch right now.", "Сейчас переключить экран нельзя."),
+        language.select("Can't switch now", "Сейчас переключить нельзя"),
+        |b| match (language, b.code.as_str()) {
+            (Language::English, "printing") => {
+                Some("A print is running, paused, or starting. Switch once it finishes.")
             }
-            "vo_screen_unavailable" => "The VO screen isn't on this printer.",
-            "installer_missing" => "Valve Oil's installer is missing from the printer.",
-            _ => return None,
-        })
-    })
-    .replace("Not available now: ", "Can't switch now: ")
+            (Language::Russian, "printing") => {
+                Some("Печать идёт, приостановлена или запускается. Переключите экран после её завершения.")
+            }
+            (Language::English, "printer_state_unknown") => {
+                Some("The printer didn't say whether a print is running. Try again in a moment.")
+            }
+            (Language::Russian, "printer_state_unknown") => {
+                Some("Принтер не сообщил, идёт ли печать. Повторите попытку через несколько секунд.")
+            }
+            (Language::English, "run_in_progress") => {
+                Some("A Valve Oil update or uninstall is running. Switch once it finishes.")
+            }
+            (Language::Russian, "run_in_progress") => {
+                Some("Valve Oil обновляется или удаляется. Переключите экран после завершения.")
+            }
+            (Language::English, "installer_busy") => Some("Valve Oil's installer is running. Switch once it finishes."),
+            (Language::Russian, "installer_busy") => {
+                Some("Работает установщик Valve Oil. Переключите экран после завершения.")
+            }
+            (Language::English, "check_running") => Some("Valve Oil is checking for updates. Switch once it finishes."),
+            (Language::Russian, "check_running") => {
+                Some("Valve Oil проверяет обновления. Переключите экран после завершения проверки.")
+            }
+            (Language::English, "firmware_update_pending") => {
+                Some("A QIDI firmware update hasn't finished. Finish it from Valve Oil's updates first.")
+            }
+            (Language::Russian, "firmware_update_pending") => {
+                Some("Обновление прошивки QIDI не завершено. Сначала завершите его в обновлениях Valve Oil.")
+            }
+            (Language::English, "vo_screen_unavailable") => Some("The VO screen isn't on this printer."),
+            (Language::Russian, "vo_screen_unavailable") => Some("На этом принтере нет экрана VO."),
+            (Language::English, "installer_missing") => Some("Valve Oil's installer is missing from the printer."),
+            (Language::Russian, "installer_missing") => Some("На принтере отсутствует установщик Valve Oil."),
+            _ => None,
+        },
+    )
 }
 
-fn reasons(blocked_by: &[Blocker], none: &str, worded: impl Fn(&Blocker) -> Option<&'static str>) -> String {
+fn reasons(
+    blocked_by: &[Blocker],
+    none: &str,
+    unknown: &str,
+    worded: impl Fn(&Blocker) -> Option<&'static str>,
+) -> String {
     if blocked_by.is_empty() {
         return none.into();
     }
@@ -672,7 +869,7 @@ fn reasons(blocked_by: &[Blocker], none: &str, worded: impl Fn(&Blocker) -> Opti
         .map(|b| match worded(b) {
             Some(t) => t.to_string(),
             None if b.code == "recovery_required" => sentence(&b.message),
-            None => format!("Not available now: {}.", b.message),
+            None => format!("{unknown}: {}.", b.message),
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -683,25 +880,80 @@ pub fn error_text(status: u16, body: &Value) -> String {
     opt_text(&body["error"]).unwrap_or_else(|| if status == 0 { "No answer".into() } else { format!("{status}") })
 }
 
+/// A known installer progress step in the selected language. Unknown service text stays untouched.
+pub fn progress_step(step: &str, language: Language) -> String {
+    if language != Language::Russian {
+        return step.into();
+    }
+    match step {
+        "Check the printer" => "Проверка принтера".into(),
+        "Back up your configuration" => "Резервная копия настроек".into(),
+        "Macros and Klipper fixes" => "Макросы и правки Klipper".into(),
+        "System changes" => "Системные изменения".into(),
+        "Restart Klipper and verify" => "Перезапуск и проверка Klipper".into(),
+        "Toolhead and mainboard firmware" => "Прошивка головки и платы".into(),
+        "Finish" => "Завершение".into(),
+        "Remove Valve Oil's configuration" => "Удаление настроек Valve Oil".into(),
+        "Restore system changes" => "Откат системных изменений".into(),
+        "Continuing the firmware update" => "Продолжение обновления прошивки".into(),
+        "Checking that the printer is idle" => "Проверка готовности принтера".into(),
+        "Downloading the latest Valve Oil release" => "Загрузка последней версии Valve Oil".into(),
+        "Installing the latest Valve Oil release" => "Установка последней версии Valve Oil".into(),
+        "Checking that the printer can be updated" => "Проверка готовности принтера к обновлению".into(),
+        "Updating the closed-loop motor drivers" => "Обновление драйверов двигателей".into(),
+        "Stopping Klipper, Moonraker, and the touchscreen" => "Остановка Klipper, Moonraker и экрана".into(),
+        "Updating QIDI's update folder" => "Обновление папки обновлений QIDI".into(),
+        "Updating the board firmware" => "Обновление прошивки плат".into(),
+        "Starting the printer again" => "Повторный запуск принтера".into(),
+        _ => {
+            if let Some(target) = step.strip_prefix("QIDI firmware ") {
+                format!("Прошивка QIDI {target}")
+            } else if let Some(target) = step.strip_prefix("Unpacking QIDI firmware ") {
+                format!("Распаковка прошивки QIDI {target}")
+            } else if let Some(target) = step.strip_prefix("Installing QIDI firmware ") {
+                format!("Установка прошивки QIDI {target}")
+            } else if let Some(target) = step.strip_prefix("Installing Valve Oil for QIDI firmware ") {
+                format!("Установка Valve Oil для прошивки QIDI {target}")
+            } else if let Some(version) = step.strip_prefix("Installing Valve Oil ") {
+                format!("Установка Valve Oil {version}")
+            } else if step.starts_with("QIDI Box ") && step.ends_with(" firmware") {
+                format!("Прошивка {}", step.trim_end_matches(" firmware"))
+            } else {
+                step.into()
+            }
+        }
+    }
+}
+
 /// "Updating Valve Oil from 26.11.30.1 to 26.12.06.1" (VO UI's `installTitle`).
-pub fn install_title(p: &Progress) -> String {
-    match (&p.from_version, &p.to_version) {
-        (Some(f), Some(t)) if f != t => format!("Updating Valve Oil from {f} to {t}"),
-        (Some(_), Some(t)) => format!("Installing Valve Oil {t} again"),
-        (Some(_), None) => "Installing Valve Oil again".into(),
-        (None, Some(t)) => format!("Installing Valve Oil {t}"),
-        (None, None) => "Installing Valve Oil".into(),
+pub fn install_title(p: &Progress, language: Language) -> String {
+    match (language, &p.from_version, &p.to_version) {
+        (Language::English, Some(f), Some(t)) if f != t => format!("Updating Valve Oil from {f} to {t}"),
+        (Language::Russian, Some(f), Some(t)) if f != t => format!("Обновление Valve Oil с {f} до {t}"),
+        (Language::English, Some(_), Some(t)) => format!("Installing Valve Oil {t} again"),
+        (Language::Russian, Some(_), Some(t)) => format!("Повторная установка Valve Oil {t}"),
+        (Language::English, Some(_), None) => "Installing Valve Oil again".into(),
+        (Language::Russian, Some(_), None) => "Повторная установка Valve Oil".into(),
+        (Language::English, None, Some(t)) => format!("Installing Valve Oil {t}"),
+        (Language::Russian, None, Some(t)) => format!("Установка Valve Oil {t}"),
+        (Language::English, None, None) => "Installing Valve Oil".into(),
+        (Language::Russian, None, None) => "Установка Valve Oil".into(),
     }
 }
 
 /// How an install was started (`updates.install.origin`).
-pub fn origin_text(origin: Option<&str>) -> &'static str {
-    match origin {
-        Some("ssh") => "Started over SSH",
-        Some("usb") => "Started from a USB drive",
-        Some("automatic") => "Started by automatic updates",
-        Some("firmware_update") => "Continuing after the QIDI firmware update",
-        _ => "Valve Oil installer",
+pub fn origin_text(origin: Option<&str>, language: Language) -> &'static str {
+    match (language, origin) {
+        (Language::English, Some("ssh")) => "Started over SSH",
+        (Language::Russian, Some("ssh")) => "Запущено через SSH",
+        (Language::English, Some("usb")) => "Started from a USB drive",
+        (Language::Russian, Some("usb")) => "Запущено с USB-накопителя",
+        (Language::English, Some("automatic")) => "Started by automatic updates",
+        (Language::Russian, Some("automatic")) => "Запущено автоматическим обновлением",
+        (Language::English, Some("firmware_update")) => "Continuing after the QIDI firmware update",
+        (Language::Russian, Some("firmware_update")) => "Продолжение после обновления прошивки QIDI",
+        (Language::English, _) => "Valve Oil installer",
+        (Language::Russian, _) => "Установщик Valve Oil",
     }
 }
 
@@ -717,20 +969,31 @@ pub fn elapsed(secs: f64) -> String {
 }
 
 /// An update's result headline (`updates.progress.result`).
-pub fn result_title(u: &Update) -> String {
+pub fn result_title(u: &Update, language: Language) -> String {
     if u.state == "failed" && u.firmware {
-        return "The QIDI firmware update didn't finish".into();
+        return language
+            .select("The QIDI firmware update didn't finish", "Обновление прошивки QIDI не завершено")
+            .into();
     }
-    let what = match (u.state.as_str(), u.kind.as_str()) {
-        ("succeeded", "automatic") => "The automatic update finished",
-        ("succeeded", "install") => "The Valve Oil installer finished",
-        ("succeeded", _) => "The update finished",
-        ("failed", "automatic") => "The automatic update failed",
-        ("failed", "install") => "The Valve Oil installer failed",
-        ("failed", _) => "The update failed",
-        (_, "automatic") => "The automatic update stopped before it finished",
-        (_, "install") => "The Valve Oil installer stopped before it finished",
-        _ => "The update stopped before it finished",
+    let what = match (language, u.state.as_str(), u.kind.as_str()) {
+        (Language::English, "succeeded", "automatic") => "The automatic update finished",
+        (Language::Russian, "succeeded", "automatic") => "Автоматическое обновление завершено",
+        (Language::English, "succeeded", "install") => "The Valve Oil installer finished",
+        (Language::Russian, "succeeded", "install") => "Установщик Valve Oil завершил работу",
+        (Language::English, "succeeded", _) => "The update finished",
+        (Language::Russian, "succeeded", _) => "Обновление завершено",
+        (Language::English, "failed", "automatic") => "The automatic update failed",
+        (Language::Russian, "failed", "automatic") => "Автоматическое обновление завершилось ошибкой",
+        (Language::English, "failed", "install") => "The Valve Oil installer failed",
+        (Language::Russian, "failed", "install") => "Установщик Valve Oil завершился ошибкой",
+        (Language::English, "failed", _) => "The update failed",
+        (Language::Russian, "failed", _) => "Обновление завершилось ошибкой",
+        (Language::English, _, "automatic") => "The automatic update stopped before it finished",
+        (Language::Russian, _, "automatic") => "Автоматическое обновление остановилось до завершения",
+        (Language::English, _, "install") => "The Valve Oil installer stopped before it finished",
+        (Language::Russian, _, "install") => "Установщик Valve Oil остановился до завершения",
+        (Language::English, _, _) => "The update stopped before it finished",
+        (Language::Russian, _, _) => "Обновление остановилось до завершения",
     };
     what.into()
 }
@@ -738,6 +1001,55 @@ pub fn result_title(u: &Update) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_usb_drive_reads_as_vo_ui_would_and_says_why_it_cant_start() {
+        assert_eq!(parse_usb_drive(&Value::Null), None);
+        let v = serde_json::json!({"zip": "QD_MAX4_ValveOil_26.12.11.1.zip", "release": "26.12.11.1",
+            "version": "26.12.11.1", "compared": "newer", "state": "ready", "allowed": true, "blocked_by": []});
+        let d = parse_usb_drive(&v).unwrap();
+        assert!(d.start.allowed && d.compared.as_deref() == Some("newer"));
+        let st = Status { release: Some("26.12.10.1".into()), ..Status::default() };
+        assert_eq!(usb_reason(&st, &d, Language::English), None);
+        let older = UsbDrive { state: "older".into(), ..d.clone() };
+        assert_eq!(usb_reason(&st, &older, Language::English).as_deref(), Some("Older than the installed 26.12.10.1"));
+        let blocked = |codes: &[&str]| UsbDrive {
+            state: "ready".into(),
+            start: Allowed {
+                allowed: false,
+                blocked_by: codes
+                    .iter()
+                    .map(|c| Blocker { code: c.to_string(), message: format!("{c} here") })
+                    .collect(),
+            },
+            ..d.clone()
+        };
+        assert_eq!(
+            usb_reason(&st, &blocked(&["printing", "heaters_on"]), Language::English).as_deref(),
+            Some("A print is running. A heater is on")
+        );
+        assert_eq!(usb_reason(&st, &blocked(&["usb_checking"]), Language::English), None);
+        assert_eq!(
+            usb_reason(&st, &blocked(&["recovery_required"]), Language::English).as_deref(),
+            Some("Recovery_required here")
+        );
+        assert_eq!(
+            job_message(
+                "This drive mixes Valve Oil releases. Empty its QD_Update folder and extract the USB download to the drive again.",
+                Language::Russian,
+            ),
+            "На накопителе смешаны версии. Очистите QD_Update и снова распакуйте загрузку."
+        );
+        assert_eq!(job_message("Heat", Language::Russian), "Heat", "unknown external text stays raw");
+        // A refusal the service gives isn't hidden by an `allowed` that says otherwise.
+        let v = serde_json::json!({"zip": "z.zip", "state": "ready", "allowed": true,
+            "blocked_by": [{"code": "printing", "message": "a print"}]});
+        assert!(!parse_usb_drive(&v).unwrap().start.allowed);
+        assert_eq!(
+            parse_job(&serde_json::json!({"id": "a", "kind": "usb_install", "state": "failed"})).unwrap().kind,
+            "usb_install"
+        );
+    }
     use serde_json::json;
 
     fn status(extra: Value) -> Status {
@@ -769,6 +1081,21 @@ mod tests {
     }
 
     #[test]
+    fn installer_progress_translates_only_known_owned_labels() {
+        assert_eq!(progress_step("System changes", Language::Russian), "Системные изменения");
+        assert_eq!(
+            progress_step("Installing QIDI firmware 01.01.07.02", Language::Russian),
+            "Установка прошивки QIDI 01.01.07.02"
+        );
+        assert_eq!(
+            progress_step("Installing Valve Oil 26.12.11.1", Language::Russian),
+            "Установка Valve Oil 26.12.11.1"
+        );
+        assert_eq!(progress_step("Unknown status", Language::Russian), "Unknown status");
+        assert_eq!(progress_step("System changes", Language::English), "System changes");
+    }
+
+    #[test]
     fn times() {
         assert_eq!(parse_time("1970-01-01T00:00:00Z"), Some(0.0));
         assert_eq!(parse_time("2026-12-06T10:00:00+00:00"), Some(1796551200.0));
@@ -783,7 +1110,7 @@ mod tests {
         let view = s.update_now_view();
         assert!(view.offered);
         assert_eq!(view.action, UpdateAction::Continue);
-        assert!(s.confirm_text().1);
+        assert!(s.confirm_text(Language::English).1);
     }
 
     #[test]
@@ -795,10 +1122,20 @@ mod tests {
         let view = s.update_now_view();
         assert!(view.offered && !view.allowed);
         assert_eq!(
-            update_blocked_text(&view.blocked_by),
+            update_blocked_text(&view.blocked_by, Language::English),
             "A print is running or paused. Available once it finishes. Not available now: something."
         );
-        assert_eq!(s.waiting_lines(), vec!["Valve Oil 26.12.07.1 (this printer has 26.12.06.1)".to_string()]);
+        assert_eq!(
+            s.waiting_lines(Language::English),
+            vec!["Valve Oil 26.12.07.1 (this printer has 26.12.06.1)".to_string()]
+        );
+    }
+
+    #[test]
+    fn an_unknown_screen_blocker_says_the_switch_cant_happen_now() {
+        let blocked = vec![Blocker { code: "odd".into(), message: "something".into() }];
+        assert_eq!(screen_blocked_text(&blocked, Language::English), "Can't switch now: something.");
+        assert_eq!(screen_blocked_text(&blocked, Language::Russian), "Сейчас переключить нельзя: something.");
     }
 
     #[test]

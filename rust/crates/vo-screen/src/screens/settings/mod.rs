@@ -10,6 +10,7 @@ pub mod printer;
 pub mod saver;
 pub mod screen;
 pub mod time_zone;
+pub mod timelapse;
 pub mod updates;
 
 use super::{Action, Look};
@@ -59,6 +60,8 @@ pub enum Ask {
     Uninstall,
     /// Put this app on the touchscreen (`valve_oil` or `qidi`).
     Screen(String),
+    /// Open the USB installer from the drive's package with this name in its QD_Update folder.
+    UsbInstall(String),
 }
 
 /// About's Time zone page: the region shown, the first place shown, and that row when a drag began.
@@ -67,6 +70,25 @@ pub struct TimeZonePage {
     pub region: String,
     pub top: usize,
     pub drag_from: Option<usize>,
+}
+
+/// Printer's Timelapse page: its tab, the first row shown, and that row when a drag began.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct TimelapsePage {
+    pub group: crate::data::timelapse::Group,
+    pub top: usize,
+    pub drag_from: Option<usize>,
+}
+
+/// A list of choices open over Printer or its Timelapse page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choose {
+    /// The load alert's tune.
+    Tune,
+    /// The timelapse's camera.
+    Camera,
+    /// The timelapse's park position.
+    ParkPosition,
 }
 
 /// What Settings shows: its tab, the keyboard, the Time zone page, a question, and the page of networks.
@@ -81,6 +103,10 @@ pub struct Local {
     pub page: usize,
     /// The screensaver page is open, over Screen.
     pub picker: bool,
+    /// Printer's Timelapse page is open.
+    pub timelapse: Option<TimelapsePage>,
+    /// A list of choices is open.
+    pub choose: Option<Choose>,
 }
 
 impl Local {
@@ -109,6 +135,7 @@ impl Local {
         let ask = match v["ask"].as_str() {
             Some("update_now") => Some(Ask::UpdateNow),
             Some("uninstall") => Some(Ask::Uninstall),
+            Some("usb_install") => Some(Ask::UsbInstall(String::new())),
             Some(s) => s.strip_prefix("screen:").map(|app| Ask::Screen(app.to_string())),
             None => None,
         };
@@ -119,7 +146,34 @@ impl Local {
             top: t["top"].as_u64().unwrap_or(0) as usize,
             drag_from: None,
         });
-        Local { pane, edit, time_zone, ask, undo_os: true, page: 0, picker: v["picker"].as_bool().unwrap_or(false) }
+        // `timelapse`: `{"group": "parking", "top": 2}`; `choose`: `tune`, `camera`, or `park_position`.
+        let tl = &v["timelapse"];
+        let timelapse = tl.is_object().then(|| TimelapsePage {
+            group: match tl["group"].as_str() {
+                Some("parking") => crate::data::timelapse::Group::Parking,
+                Some("render") => crate::data::timelapse::Group::Render,
+                _ => crate::data::timelapse::Group::Capture,
+            },
+            top: tl["top"].as_u64().unwrap_or(0) as usize,
+            drag_from: None,
+        });
+        let choose = match v["choose"].as_str() {
+            Some("tune") => Some(Choose::Tune),
+            Some("camera") => Some(Choose::Camera),
+            Some("park_position") => Some(Choose::ParkPosition),
+            _ => None,
+        };
+        Local {
+            pane,
+            edit,
+            time_zone,
+            ask,
+            undo_os: true,
+            page: 0,
+            picker: v["picker"].as_bool().unwrap_or(false),
+            timelapse,
+            choose,
+        }
     }
 }
 
@@ -129,11 +183,30 @@ pub enum Act {
     Pane(Pane),
     /// The brightness slider; the app reads where along it from the touch.
     Brightness,
+    Language(crate::data::i18n::Language),
     Sleep(u32),
     SleepDuringPrint(bool),
     CaselightSleep(bool),
     /// Motors off when idle, in minutes; 0 for never.
     MotorsOff(u32),
+    /// Save the load alert's tune.
+    Tune(String),
+    /// Play the load alert's tune.
+    PlayTune,
+    /// The load alert's RGB light.
+    AlertLight(bool),
+    /// Open a list of choices, or close it.
+    Choose(Option<Choose>),
+    /// Open Printer's Timelapse page (Back closes it).
+    Timelapse,
+    /// Show a tab of the Timelapse page.
+    TimelapseGroup(crate::data::timelapse::Group),
+    /// Turn a timelapse switch on or off.
+    TimelapseSwitch(&'static str, bool),
+    /// − or + on a timelapse number.
+    TimelapseStep(&'static str, bool),
+    /// Save a timelapse choice: the mode, camera, or park position.
+    TimelapseChoice(&'static str, String),
     /// Open or close the screensaver page.
     SaverPicker(bool),
     /// Choose the screensaver.
@@ -149,6 +222,10 @@ pub enum Act {
     Experimental(bool),
     Uninstall,
     UndoOs,
+    /// Ask to open the USB installer from the drive.
+    UsbInstall,
+    /// Close a failed start of the USB installer.
+    CloseUsb,
     /// Close an update's result.
     DismissResult(String),
     /// Close a stopped uninstall.
@@ -207,21 +284,32 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local, title: R
         time_zone::draw(ui, s, page);
         return;
     }
+    if let Some(page) = &local.timelapse {
+        timelapse::title(ui, title, page);
+        timelapse::draw(ui, s, page);
+        timelapse::choices(ui, s, local.choose);
+        return;
+    }
     let tabs = PANES
         .iter()
         .map(|(pane, icon, name)| Segment {
-            label: Label::new(name, 15.0).icon(*icon, 17.0),
+            label: Label::new(ui.tr(name), 15.0).icon(*icon, 17.0),
             on: local.pane == *pane,
             action: Action::Settings(Act::Pane(*pane)),
             enabled: true,
         })
-        .collect();
-    segments::segments(ui, title.x, title.center_y() - 22.0, 38.0, 16.0, tabs);
+        .collect::<Vec<_>>();
+    // VO UI's 16 px either side, narrowed only when the names don't fit left of the clock, as Russian's don't.
+    let pad = if segments::width(ui, &tabs, 16.0) <= title.w { 16.0 } else { 8.0 };
+    segments::segments(ui, title.x, title.center_y() - 22.0, 38.0, pad, tabs);
     match local.pane {
         Pane::Screen => screen::draw(ui, s, look),
         Pane::Updates => updates::draw(ui, s),
         Pane::Network => network::draw(ui, s, local),
-        Pane::Printer => printer::draw(ui, s),
+        Pane::Printer => {
+            printer::draw(ui, s);
+            printer::choices(ui, s, local.choose);
+        }
         Pane::About => about::draw(ui, s),
     }
     if let Some(ask) = &local.ask {
@@ -231,7 +319,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local, title: R
 
 /// A row in a card (the mockups' `Row`): 16 px across, its name in 16 px semibold and an optional 13 px line under it,
 /// with a line above it unless it's the first. Returns the row's inner box, for its control at the right.
-pub fn row(ui: &mut Ui<Action>, r: Rect, name: &str, sub: Option<&str>, first: bool) -> Rect {
+pub fn row(ui: &mut Ui<Action>, r: Rect, name: &'static str, sub: Option<&str>, first: bool) -> Rect {
     let t = ui.theme;
     let (line, ink, ink_3) = (t.line, t.ink, t.ink_3);
     if !first {
@@ -243,13 +331,59 @@ pub fn row(ui: &mut Ui<Action>, r: Rect, name: &str, sub: Option<&str>, first: b
         sub.map(|s| widgets::wrap(ui, s, &TextStyle::new(13.0, 400), inner.w * 0.62, 2)).unwrap_or_default();
     let h = lh(16.0) + subs.len() as f32 * lh(13.0);
     let mut y = body.center_y() - h / 2.0;
-    widgets::text(ui, inner.x, y, lh(16.0), name, TextStyle::new(16.0, SEMIBOLD), ink);
+    widgets::text(ui, inner.x, y, lh(16.0), ui.tr(name), TextStyle::new(16.0, SEMIBOLD), ink);
     y += lh(16.0);
     for l in &subs {
         widgets::text(ui, inner.x, y, lh(13.0), l, TextStyle::new(13.0, 400), ink_3);
         y += lh(13.0);
     }
     inner
+}
+
+/// A button that opens a page or a list (VO UI's `<select>`), its right edge at `right`: what's chosen and a chevron,
+/// on the inset color. Returns its box.
+pub fn open_button(ui: &mut Ui<Action>, right: f32, cy: f32, text: &str, action: Action, enabled: bool) -> Rect {
+    let style = TextStyle::new(16.0, widgets::CONTROL);
+    let text = ui.fit(text, &style, 220.0);
+    let w = 16.0 + ui.measure(&text, &style) + 10.0 + 18.0 + 12.0;
+    let b = Rect::new(right - w, cy - 22.0, w, 44.0);
+    let t = ui.theme;
+    let fill = if enabled && ui.is_pressed(&action) { t.hover_2 } else { t.inset };
+    let fade = |c: crate::gfx::color::Color| if enabled { c } else { c.with_alpha(c.a as f32 / 255.0 * 0.45) };
+    let (ring, ink, ink_3) = (fade(t.line_strong), fade(t.ink), fade(t.ink_3));
+    ui.push(Step::Box { r: b, radius: 10.0, fill, ring: Some(crate::ui::step::Ring::outset(ring, 1.0)) });
+    widgets::text(ui, b.x + 16.0, b.center_y() - lh(16.0) / 2.0, lh(16.0), &text, style, ink);
+    ui.push(Step::Icon {
+        icon: Icon::ChevronRight,
+        x: b.right() - 12.0 - 18.0,
+        y: b.center_y() - 9.0,
+        size: 18.0,
+        color: ink_3,
+    });
+    if enabled {
+        ui.hit(b, action);
+    }
+    b
+}
+
+/// VO UI's `Stepper` at a row's right edge: −, the value on the inset color, and +, each enabled on its own.
+pub fn stepper(ui: &mut Ui<Action>, right: f32, cy: f32, value: &str, down: Option<Action>, up: Option<Action>) {
+    let (bw, fw, gap) = (48.0, 104.0, 6.0);
+    let plus = Rect::new(right - bw, cy - 22.0, bw, 44.0);
+    let field = Rect::new(plus.x - gap - fw, cy - 22.0, fw, 44.0);
+    let minus = Rect::new(field.x - gap - bw, cy - 22.0, bw, 44.0);
+    let none = Action::Settings(Act::Stay);
+    let (down_ok, up_ok) = (down.is_some(), up.is_some());
+    let icon = |i| Label::new("", 20.0).icon(i, 20.0);
+    widgets::button(ui, minus, ButtonKind::Plain, icon(Icon::Minus), down.unwrap_or(none.clone()), down_ok);
+    let t = ui.theme;
+    let (inset, ink) = (t.inset, t.ink);
+    ui.push(Step::Box { r: field, radius: 10.0, fill: inset, ring: None });
+    let style = TextStyle::new(16.0, BOLD);
+    let text = ui.fit(value, &style, fw - 12.0);
+    let w = ui.measure(&text, &style);
+    widgets::text(ui, field.center_x() - w / 2.0, cy - lh(16.0) / 2.0, lh(16.0), &text, style, ink);
+    widgets::button(ui, plus, ButtonKind::Plain, icon(Icon::Plus), up.unwrap_or(none), up_ok);
 }
 
 /// The height a row with `sub` needs: at least `min`, more when its sub takes two lines.
@@ -283,19 +417,29 @@ pub fn para(
 fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
     let u = &s.system.updates;
+    let mut act = Label::new(ui.tr(""), 16.0);
+    let mut cancel_label = "Cancel";
+    let mut w = 600.0;
     let (title, body, strong, act_label, kind): (String, String, bool, &str, ButtonKind) = match ask {
         Ask::UpdateNow => {
             let st = u.status.clone().unwrap_or_default();
-            let (text, strong) = st.confirm_text();
+            let (text, strong) = st.confirm_text(s.language());
             let label = if st.update_now_view().action == crate::data::vo_status::UpdateAction::Continue {
                 "Continue the update"
             } else {
                 "Update now"
             };
-            (label.into(), text, strong, label, ButtonKind::Primary)
+            (ui.tr(label).into(), text, strong, label, ButtonKind::Primary)
         }
         Ask::Uninstall => {
-            ("Uninstall Valve Oil".into(), UNINSTALL_CONFIRM.into(), true, "Uninstall", ButtonKind::Danger)
+            w = 680.0;
+            (
+                ui.tr("Uninstall Valve Oil").into(),
+                s.language().select(UNINSTALL_CONFIRM, UNINSTALL_CONFIRM_RU).into(),
+                true,
+                "Uninstall",
+                ButtonKind::Danger,
+            )
         }
         Ask::Screen(app) => {
             let selected = u.status.as_ref().and_then(|st| st.screen.as_ref()).map(|sc| sc.selected.clone());
@@ -312,21 +456,38 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
                     "The touchscreen goes blank for a few seconds while QIDI's app stops and the VO screen starts.",
                 )
             };
-            (title.into(), body.into(), false, "Switch", ButtonKind::Primary)
+            (ui.tr(title).into(), ui.tr(body).into(), false, "Switch", ButtonKind::Primary)
+        }
+        Ask::UsbInstall(_) => {
+            // The approved mockup's sheet (`usb-confirm`): narrower, Back, and the drive's icon on the action.
+            let release = u.status.as_ref().and_then(|st| st.usb_drive.as_ref()).map(|d| d.release.clone());
+            let release = release.unwrap_or_default();
+            let body = match s.language() {
+                crate::data::i18n::Language::English => {
+                    format!("Valve Oil {release} from the drive. Nothing changes until you tap Install.")
+                }
+                crate::data::i18n::Language::Russian => {
+                    format!("На накопителе находится Valve Oil {release}. Ничего не изменится, пока вы не нажмёте «Установить».")
+                }
+            };
+            act = act.icon(Icon::HardDrive, 20.0);
+            cancel_label = "Back";
+            w = 620.0;
+            (ui.tr("Open the USB installer?").into(), body, false, "Open installer", ButtonKind::Primary)
         }
     };
+    let act = Label { text: ui.tr(act_label), ..act };
     widgets::dim(ui, screen);
     ui.hit(screen, Action::Settings(Act::Cancel));
     let t = ui.theme;
     let (ink, ink_3, warn, warn_tint) = (t.ink, t.ink_3, t.warn, t.warn_tint);
-    let w = 600.0;
     let inner_w = w - 40.0;
     let body_style = TextStyle::new(15.0, 400);
     let body_w = if strong { inner_w - 24.0 - 26.0 } else { inner_w };
     let body_lines = widgets::wrap(ui, &body, &body_style, body_w, 12);
     let body_h = body_lines.len() as f32 * lh(15.0) + if strong { 20.0 } else { 0.0 };
     let undo = matches!(ask, Ask::Uninstall);
-    let undo_sub = "Puts back QIDI's settings for swap, the CPU, storage, package sources, and the services Valve Oil turned off. If that needs a restart, the printer restarts when the uninstall finishes.";
+    let undo_sub = ui.tr("Puts back QIDI's settings for swap, the CPU, storage, package sources, and the services Valve Oil turned off. If that needs a restart, the printer restarts when the uninstall finishes.");
     let undo_lines =
         if undo { widgets::wrap(ui, undo_sub, &TextStyle::new(13.0, 400), inner_w - 34.0, 3) } else { Vec::new() };
     let undo_h = if undo { 12.0 + lh(15.0) + undo_lines.len() as f32 * lh(13.0) } else { 0.0 };
@@ -361,7 +522,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
             inner.x + 34.0,
             y,
             lh(15.0),
-            "Also undo the OS optimizations",
+            ui.tr("Also undo the OS optimizations"),
             TextStyle::new(15.0, SEMIBOLD),
             ink,
         );
@@ -377,7 +538,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
         ui,
         Rect::new(buttons.x, buttons.y, half, buttons.h),
         ButtonKind::Plain,
-        Label::new("Cancel", 16.0),
+        Label::new(ui.tr(cancel_label), 16.0),
         Action::Settings(Act::Cancel),
         true,
     );
@@ -385,10 +546,11 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
         ui,
         Rect::new(buttons.x + half + 12.0, buttons.y, half, buttons.h),
         kind,
-        Label::new(act_label, 16.0),
+        act,
         Action::Settings(Act::Confirm),
         true,
     );
 }
 
 const UNINSTALL_CONFIRM: &str = "Uninstall Valve Oil from this printer? It puts back everything Valve Oil changed in QIDI's files: QIDI's Fluidd, Klipper and Moonraker files, and QIDI's touchscreen app, which offers QIDI's firmware updates again. It removes Valve Oil UI and this screen, and turns automatic updates off. It also puts QIDI's firmware back on the toolhead board (THR), the mainboard, and the USB Boxes that run Valve Oil's. The QIDI firmware version stays as it is. Klipper and Moonraker restart several times while it runs, so the printer can't be used for up to ten minutes. Keep it powered on until it finishes.";
+const UNINSTALL_CONFIRM_RU: &str = "Удалить Valve Oil с этого принтера? Будут восстановлены все изменённые Valve Oil файлы QIDI: Fluidd, файлы Klipper и Moonraker, а также сенсорное приложение QIDI, которое снова предложит обновления прошивки QIDI. Valve Oil UI и этот экран будут удалены, автоматические обновления отключены. На плату печатающей головки (THR), основную плату и USB Box с прошивкой Valve Oil вернётся прошивка QIDI. Версия прошивки QIDI не изменится. Во время удаления Klipper и Moonraker несколько раз перезапустятся, поэтому принтер будет недоступен до десяти минут. Не выключайте принтер до завершения.";

@@ -2,6 +2,7 @@
 //! service with the requests in flight and their refusals (as VO UI's `state/valve-oil.ts` and `state/uninstall.ts`
 //! keep them), the printer's Wi-Fi, the VO screen's own settings, and the versions and time zone About shows.
 
+use super::i18n::Language;
 use super::time_zone::TimeZone;
 use super::vo_status::{Blocker, Job, Status};
 use super::wifi::Wifi;
@@ -69,6 +70,8 @@ impl Saver {
 /// The VO screen's own settings, `vo_screen` in the `valve_oil_ui` namespace.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScreenPrefs {
+    /// English unless the operator selected Russian.
+    pub language: Language,
     /// Percent, 50 to 100.
     pub brightness: f64,
     /// 0 for never.
@@ -83,6 +86,7 @@ pub struct ScreenPrefs {
 impl Default for ScreenPrefs {
     fn default() -> Self {
         ScreenPrefs {
+            language: Language::English,
             brightness: BRIGHTNESS_DEFAULT,
             sleep_minutes: SLEEP_DEFAULT,
             sleep_during_print: SLEEP_DURING_PRINT_DEFAULT,
@@ -97,6 +101,7 @@ impl ScreenPrefs {
     /// range reads as VO UI reads it.
     pub fn from_value(v: &Value) -> ScreenPrefs {
         ScreenPrefs {
+            language: Language::from_value(&v["language"]),
             brightness: brightness(&v["brightness"]),
             sleep_minutes: sleep_minutes(&v["sleep_minutes"]),
             sleep_during_print: sleep_during_print(&v["sleep_during_print"]),
@@ -155,6 +160,12 @@ pub struct Updates {
     pub uninstall_job: Option<Job>,
     /// A stopped uninstall whose screen was closed.
     pub uninstall_closed: Option<String>,
+    /// The USB installer's start is being asked for.
+    pub usb_pending: bool,
+    /// The USB installer's start this screen asked for, or found running when it started.
+    pub usb_job: Option<Job>,
+    /// A failed start of the USB installer whose sheet was closed.
+    pub usb_closed: Option<String>,
 }
 
 impl Updates {
@@ -174,6 +185,31 @@ impl Updates {
             }
             _ => None,
         }
+    }
+
+    /// The USB installer's start to show over Updates: one running, or one that failed in the last
+    /// [`USB_FAILURE_SHOWN_SECS`] and hasn't been closed, whether this screen started it or one before a restart did.
+    pub fn usb(&self, now: f64) -> Option<Job> {
+        let from_status = self.status.as_ref().and_then(|s| s.job.clone()).filter(|j| j.kind == "usb_install");
+        let job = match (&self.usb_job, from_status) {
+            (Some(mine), Some(seen)) if seen.id == mine.id => seen,
+            (Some(mine), _) => mine.clone(),
+            (None, Some(seen)) => seen,
+            (None, None) => return None,
+        };
+        let shown = match job.state.as_str() {
+            "running" => true,
+            "failed" => job.finished_at.is_none_or(|f| now - f <= USB_FAILURE_SHOWN_SECS),
+            _ => false,
+        };
+        (shown && self.usb_closed.as_deref() != Some(job.id.as_str())).then_some(job)
+    }
+
+    /// The USB installer can't be started now.
+    pub fn usb_disabled(&self) -> bool {
+        self.status.as_ref().and_then(|s| s.usb_drive.as_ref()).is_none_or(|d| !d.start.allowed)
+            || self.usb_pending
+            || self.reconnecting_since.is_some()
     }
 
     /// Automatic and experimental updates can't be changed now.
@@ -220,6 +256,10 @@ impl Updates {
             || self.reconnecting_since.is_some()
     }
 }
+
+/// How long a failed start of the USB installer stays shown, from when it failed: the VO screen restarts when the
+/// launcher gives the touchscreen back, and says why when it does.
+pub const USB_FAILURE_SHOWN_SECS: f64 = 600.0;
 
 /// The printer's Wi-Fi as the Network screen has it.
 #[derive(Clone, Debug, Default)]
@@ -294,12 +334,26 @@ impl System {
     pub fn from_fixture(v: &Value) -> System {
         let status = super::vo_status::parse(&v["vo_status"]);
         let text = |k: &str| v["versions"][k].as_str().map(String::from);
+        let network = &v["network"];
         System {
-            updates: Updates { fresh: status.is_some(), status, ..Updates::default() },
+            updates: Updates {
+                fresh: status.is_some(),
+                unavailable: v["updates"]["unavailable"].as_bool().unwrap_or(false),
+                reconnecting_since: v["updates"]["reconnecting"].as_bool().filter(|v| *v).map(|_| 0.0),
+                screen_error: v["updates"]["screen_error"].as_str().unwrap_or("").to_string(),
+                uninstall_job: super::vo_status::parse_job(&v["updates"]["uninstall_job"]),
+                usb_job: super::vo_status::parse_job(&v["updates"]["usb_job"]),
+                status,
+                ..Updates::default()
+            },
             network: Network {
-                loaded: true,
+                loaded: network["loaded"].as_bool().unwrap_or(true),
                 wifi: super::wifi::parse(&v["wifi"]),
-                scanned_on_open: true,
+                absent: network["absent"].as_bool().unwrap_or(false),
+                error: network["error"].as_str().unwrap_or("").to_string(),
+                starting: network["starting"].as_bool().unwrap_or(false),
+                lost: network["lost"].as_bool().unwrap_or(false),
+                scanned_on_open: network["scanned_on_open"].as_bool().unwrap_or(true),
                 ..Network::default()
             },
             prefs: ScreenPrefs::from_value(&v["vo_screen"]),
@@ -332,10 +386,14 @@ mod tests {
 
     #[test]
     fn prefs_read_as_vo_ui_reads_them() {
+        assert_eq!(ScreenPrefs::from_value(&json!({"language": "ru"})).language, Language::Russian);
+        assert_eq!(ScreenPrefs::from_value(&json!({"language": "en"})).language, Language::English);
+        assert_eq!(ScreenPrefs::from_value(&json!({"language": "unknown"})).language, Language::English);
         let p = ScreenPrefs::from_value(&json!({"brightness": 20, "sleep_minutes": 7, "screensaver": "lava"}));
         assert_eq!(
             p,
             ScreenPrefs {
+                language: Language::English,
                 brightness: 50.0,
                 sleep_minutes: 10,
                 sleep_during_print: false,
@@ -347,6 +405,7 @@ mod tests {
         assert_eq!(
             p,
             ScreenPrefs {
+                language: Language::English,
                 brightness: 72.0,
                 sleep_minutes: 0,
                 sleep_during_print: false,
@@ -358,6 +417,7 @@ mod tests {
         assert_eq!(
             p,
             ScreenPrefs {
+                language: Language::English,
                 brightness: 100.0,
                 sleep_minutes: 10,
                 sleep_during_print: true,

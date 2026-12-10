@@ -124,6 +124,10 @@ pub fn screen_brightness(percent: f64) -> Call {
     post_item("valve_oil_ui", "vo_screen.brightness", json!(percent.round().clamp(50.0, 100.0) as u32))
 }
 
+pub fn screen_language(language: crate::data::i18n::Language) -> Call {
+    post_item("valve_oil_ui", "vo_screen.language", json!(language.id()))
+}
+
 pub fn screen_sleep(minutes: u32) -> Call {
     post_item("valve_oil_ui", "vo_screen.sleep_minutes", json!(minutes))
 }
@@ -135,6 +139,34 @@ pub fn screen_sleep_during_print(enabled: bool) -> Call {
 /// Settings → Printer's Motors off when idle (`state/vo-settings.ts` `voSettingCommand`), in minutes, 0 for never.
 pub fn motors_off_minutes(minutes: u32) -> Call {
     Call::gcode(format!("SAVE_VARIABLE VARIABLE=vo_motors_off_minutes VALUE={minutes}"))
+}
+
+/// A switch in Settings → Printer (`voSettingCommand`): 1 or 0.
+pub fn vo_switch(name: &str, on: bool) -> Call {
+    Call::gcode(format!("SAVE_VARIABLE VARIABLE={name} VALUE={}", u8::from(on)))
+}
+
+/// A choice in Settings → Printer (`voSettingCommand`), saved quoted.
+pub fn vo_choice(name: &str, value: &str) -> Call {
+    let value = value.replace('\\', "\\\\").replace('"', "\\\"");
+    Call::gcode(format!("SAVE_VARIABLE VARIABLE={name} VALUE='\"{value}\"'"))
+}
+
+/// The load alert's Play (`PrinterSettings.tsx` `Choice`): the tune chosen, once.
+pub fn load_alert_test(tune: &str) -> Call {
+    Call::gcode(format!("VO_LOAD_ALERT_TEST TUNE={tune}"))
+}
+
+/// One timelapse setting (`components/settings/Timelapse.tsx` `save`).
+pub fn timelapse_setting(key: &str, value: Value) -> Call {
+    let mut params = serde_json::Map::new();
+    params.insert(key.to_string(), value);
+    Call::new("machine.timelapse.post_settings", Value::Object(params))
+}
+
+/// The webcams for the timelapse's camera (`components/settings/Cameras.tsx` `useWebcams`).
+pub fn webcams() -> Call {
+    Call::new("server.webcams.list", Value::Null)
 }
 
 pub fn screensaver(saver: crate::data::system::Saver) -> Call {
@@ -195,13 +227,49 @@ mod tests {
         assert_eq!(accent(0x30a6a6).params["key"], json!("identity.color"));
         assert_eq!(screen_brightness(20.0).params["value"], json!(50));
         assert_eq!(
+            screen_language(crate::data::i18n::Language::Russian).params,
+            json!({"namespace": "valve_oil_ui", "key": "vo_screen.language", "value": "ru"})
+        );
+        assert_eq!(
+            screen_language(crate::data::i18n::Language::English).params,
+            json!({"namespace": "valve_oil_ui", "key": "vo_screen.language", "value": "en"})
+        );
+        assert_eq!(
             screen_sleep(30).params,
             json!({"namespace": "valve_oil_ui", "key": "vo_screen.sleep_minutes", "value": 30})
         );
         assert_eq!(motors_off_minutes(30), Call::gcode("SAVE_VARIABLE VARIABLE=vo_motors_off_minutes VALUE=30".into()));
         assert_eq!(motors_off_minutes(0), Call::gcode("SAVE_VARIABLE VARIABLE=vo_motors_off_minutes VALUE=0".into()));
+        assert_eq!(
+            vo_switch("vo_load_alert_light", false),
+            Call::gcode("SAVE_VARIABLE VARIABLE=vo_load_alert_light VALUE=0".into())
+        );
+        assert_eq!(
+            vo_choice("vo_load_alert_tune", "sonar"),
+            Call::gcode(r#"SAVE_VARIABLE VARIABLE=vo_load_alert_tune VALUE='"sonar"'"#.into())
+        );
+        assert_eq!(vo_choice("x", r#"a"b\"#), Call::gcode(r#"SAVE_VARIABLE VARIABLE=x VALUE='"a\"b\\"'"#.into()));
+        assert_eq!(load_alert_test("morse"), Call::gcode("VO_LOAD_ALERT_TEST TUNE=morse".into()));
+        assert_eq!(
+            timelapse_setting("park_time", json!(0.5)),
+            Call::new("machine.timelapse.post_settings", json!({"park_time": 0.5}))
+        );
+        assert_eq!(webcams().method, "server.webcams.list");
         assert_eq!(firmware_restart().method, "printer.firmware_restart");
         assert_eq!(restart_klipper().method, "printer.restart");
+    }
+
+    #[test]
+    fn screen_language_round_trips_through_the_saved_value() {
+        for language in [crate::data::i18n::Language::Russian, crate::data::i18n::Language::English] {
+            let call = screen_language(language);
+            assert_eq!(call.method, "server.database.post_item");
+            assert_eq!(call.params["namespace"], "valve_oil_ui");
+            assert_eq!(call.params["key"], "vo_screen.language");
+            let prefs =
+                crate::data::system::ScreenPrefs::from_value(&json!({"language": call.params["value"].clone()}));
+            assert_eq!(prefs.language, language);
+        }
     }
 
     #[test]
