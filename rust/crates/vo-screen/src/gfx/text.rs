@@ -17,9 +17,6 @@ pub const ASCENT: f32 = 0.968;
 pub const DESCENT: f32 = 0.251;
 /// CSS `line-height: normal` for Montserrat, in em.
 pub const LINE_NORMAL: f32 = ASCENT + DESCENT;
-/// How far glyphs can reach beyond the ascender and descender (Montserrat's Windows metrics), for damage bounds.
-const REACH_UP: f32 = 1.109;
-const REACH_DOWN: f32 = 0.453;
 /// Glyph positions are kept to a quarter pixel across.
 const SUBPIXEL: f32 = 4.0;
 /// Shaped lines and glyph bitmaps kept in each of a cache's two generations ([`Gens`]). Every test fixture's screen
@@ -73,10 +70,13 @@ pub struct PlacedGlyph {
     pub bitmap: Rc<GlyphBitmap>,
 }
 
-/// Shaped glyphs of one line: glyph ids with pen positions in pixels from the line's start.
+/// Shaped glyphs of one line: glyph ids with pen positions in pixels from the line's start, and how far its glyphs'
+/// outlines reach above and below the baseline in pixels.
 struct Shaped {
     glyphs: Vec<(u16, f32)>,
     width: f32,
+    up: f32,
+    down: f32,
 }
 
 type GlyphKey = (u16, u32, u16, u8);
@@ -205,6 +205,7 @@ impl Fonts {
         let scale = style.size / UNITS_PER_EM;
         let spacing = style.tracking * style.size;
         let mut pen = 0.0;
+        let (mut up, mut down) = (0.0f32, 0.0f32);
         let mut glyphs = Vec::with_capacity(out.len());
         for (info, pos) in out.glyph_infos().iter().zip(out.glyph_positions()) {
             let mut id = info.glyph_id as u16;
@@ -212,11 +213,16 @@ impl Fonts {
             if let Some(&(_, tabular)) = self.figures.iter().find(|(lining, _)| *lining == id) {
                 id = tabular;
             }
+            let mut extent = Extent::default();
+            if face.outline_glyph(GlyphId(id), &mut extent).is_some() {
+                up = up.max((extent.top + pos.y_offset as f32) * scale);
+                down = down.max(-(extent.bottom + pos.y_offset as f32) * scale);
+            }
             glyphs.push((id, pen + pos.x_offset as f32 * scale));
             pen += pos.x_advance as f32 * scale + spacing;
         }
         // CSS letter-spacing adds after every character, the last included.
-        Shaped { glyphs, width: pen }
+        Shaped { glyphs, width: pen, up, down }
     }
 
     /// The advance width of `text` on one line.
@@ -246,9 +252,15 @@ impl Fonts {
         chars[..lo].iter().collect::<String>().trim_end().to_string() + "…"
     }
 
-    /// The pixels text in `style` can cover above and below its baseline.
-    pub fn reach(style: &TextStyle) -> (f32, f32) {
-        (REACH_UP * style.size, REACH_DOWN * style.size)
+    /// The pixels `text` itself covers above and below its baseline, from its glyphs' outlines with their control
+    /// points, as [`Outline::rasterize`] bounds a glyph's bitmap. Digits don't reach as far as `Й` or `g`, so a
+    /// line's redraw is no taller than what it draws.
+    pub fn ink(&self, text: &str, style: &TextStyle) -> (f32, f32) {
+        if text.is_empty() {
+            return (0.0, 0.0);
+        }
+        let shaped = self.shaped(text, style);
+        (shaped.up, shaped.down)
     }
 
     /// The glyphs of `text` with their bitmaps placed for a line starting at `x` on `baseline`, one at a time, so
@@ -293,6 +305,44 @@ impl Fonts {
         self.glyphs.borrow_mut().insert(key, bitmap.clone());
         Some(bitmap)
     }
+}
+
+/// The highest and lowest points of a glyph's outline, control points included, in font units with y up. Starts at
+/// the baseline, so a glyph wholly above or below it still counts the baseline.
+#[derive(Default)]
+struct Extent {
+    top: f32,
+    bottom: f32,
+}
+
+impl Extent {
+    fn see(&mut self, y: f32) {
+        self.top = self.top.max(y);
+        self.bottom = self.bottom.min(y);
+    }
+}
+
+impl OutlineBuilder for Extent {
+    fn move_to(&mut self, _x: f32, y: f32) {
+        self.see(y);
+    }
+
+    fn line_to(&mut self, _x: f32, y: f32) {
+        self.see(y);
+    }
+
+    fn quad_to(&mut self, _x1: f32, y1: f32, _x: f32, y: f32) {
+        self.see(y1);
+        self.see(y);
+    }
+
+    fn curve_to(&mut self, _x1: f32, y1: f32, _x2: f32, y2: f32, _x: f32, y: f32) {
+        self.see(y1);
+        self.see(y2);
+        self.see(y);
+    }
+
+    fn close(&mut self) {}
 }
 
 enum Segment {

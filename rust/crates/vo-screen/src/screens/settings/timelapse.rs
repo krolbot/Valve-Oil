@@ -130,7 +130,7 @@ fn setting(ui: &mut Ui<Action>, s: &State, r: &'static Row, at: Rect, first: boo
                     .filter(|_| enabled)
                     .map(|_| Action::Settings(Act::TimelapseStep(r.key, up)))
             };
-            stepper(ui, right, cy, &timelapse::shown(r.kind, value), act(false), act(true));
+            stepper(ui, right, cy, &timelapse::shown(r.kind, value, s.language()), act(false), act(true));
         }
         Kind::Mode => {
             let mode = tl.text(r.key);

@@ -33,6 +33,10 @@
 - [x] 6.1 Reproduce the six reported surfaces with real-font geometry checks; correct contextual homing/repeat-print/status copy and localized button and fan-tile sizing without changing actions or safety gates.
 - [x] 6.2 Check English and Russian idle, printing, paused/resuming, homed/unhomed, Box and object states; render corrected native screenshots and run Rust tests, formatting, Clippy and strict OpenSpec validation.
 
-## Workflow follow-up
+## 7. Takeover review fixes
 
-- Keep PR #636 in Draft through wording and visual review; archive only after review requirements are satisfied.
+- [x] 7.1 Translate Timelapse units in Russian; keep `row_widths` cells inside the row when labels overflow; restore the main spec's language wording.
+- [x] 7.2 Read `total_jobs` as Moonraker sends it (`12.0`) so Stats shows; check each screensaver fixture shows its own screensaver.
+- [x] 7.3 Make `bench/measure.sh` enter standby through the control file, since the VO screen ignores a one-minute sleep.
+- [x] 7.4 Bound text redraws by their glyphs' outlines; test that text never draws outside its bounds.
+- [x] 7.5 Run Clock at 4 frames a second in 3 px steps; measure Clock, Logo, Stats, Home, and Printing on the Smart 5 against dev.

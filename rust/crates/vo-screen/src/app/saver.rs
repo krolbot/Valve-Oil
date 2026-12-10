@@ -43,7 +43,7 @@ impl App {
             if self.clock_frame_at.is_none_or(|at| now >= at) {
                 self.state.now = crate::data::format::now();
                 self.dirty = true;
-                self.clock_frame_at = Some(now + Duration::from_secs_f64(1.0 / draw::BOUNCE_FPS));
+                self.clock_frame_at = Some(now + Duration::from_secs_f64(1.0 / draw::CLOCK_FPS));
             }
         } else {
             self.clock_frame_at = None;
@@ -336,12 +336,12 @@ mod tests {
         app.dirty = false;
         app.clock_tick(now);
         assert!(app.dirty);
-        assert_eq!(app.clock_frame_at, Some(now + Duration::from_millis(100)));
-        assert!(app.wake_at() <= now + Duration::from_millis(100));
+        assert_eq!(app.clock_frame_at, Some(now + Duration::from_millis(250)));
+        assert!(app.wake_at() <= now + Duration::from_millis(250));
         app.dirty = false;
-        app.clock_tick(now + Duration::from_millis(99));
+        app.clock_tick(now + Duration::from_millis(249));
         assert!(!app.dirty);
-        app.clock_tick(now + Duration::from_millis(100));
+        app.clock_tick(now + Duration::from_millis(250));
         assert!(app.dirty);
         assert_eq!(app.sampler.due(), sample, "animation does not accelerate printer samples");
         app.handle(Event::Touch(crate::panel::touch::Touch::Down(400.0, 240.0), now));

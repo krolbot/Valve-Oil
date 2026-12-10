@@ -8,7 +8,7 @@ The VO screen already localizes only owned literals through `Ui::tr` and the `da
 
 **Goals:**
 - Localize the remaining owned Settings → Printer and Timelapse copy at its producer.
-- Preserve Moonraker keys, commands, numeric units, camera names, and unknown saved values.
+- Preserve Moonraker keys, commands, camera names, and unknown saved values. Units are owned text and follow the language, as `мм/с` does on the print card.
 - Exercise visible Russian states with normal fixtures and the native renderer.
 - Give Settings → Screen's language choice a full row without losing any Screen setting or warning below the 800×480 viewport.
 - Animate the existing Clock block with continuous diagonal travel and edge reflections, keeping all of it on screen.
@@ -26,7 +26,8 @@ The VO screen already localizes only owned literals through `Ui::tr` and the `da
 - When the localized printer row title and its measured controls do not fit side by side, place the title above the controls. Apply this to motors-off choices and load-alert tunes; retain the compact row where it fits. Check that later controls do not cover text, including the longest tune name.
 - Keep Screen's existing 52 px control rows, make Language the second full-width row, and scroll the Screen card only by its measured overflow. Reuse the local drag pattern used by Timelapse, draw the existing page mask over scrolled content, and copy only the visible portions of touch targets into the finished frame so controls under the bar or below the viewport cannot fire.
 
-- Reuse Logo's triangle-wave motion and frame cadence for Clock, with the measured standby bounds and existing edge padding. Add a Clock-only animation deadline to the event loop; do not increase printer polling or change the cadence of other screensavers. Use the selected language when recording screensaver previews too.
+- Reuse Logo's triangle-wave motion for Clock, with the measured standby bounds and existing edge padding, at 4 frames a second and 12 px a second, on whole pixels. Add a Clock-only animation deadline to the event loop; do not increase printer polling or change the cadence of other screensavers. Use the selected language when recording screensaver previews too.
+- Each Clock frame redraws the whole column, so the frame rate sets its CPU. At 10 frames a second it took 2.72% of a core in standby on the Smart 5, against the 1% budget. Text items' redraw bounds use their glyphs' outline extents instead of the typeface's tallest reach, which roughly halves a Clock frame's pixels and shrinks every screen's text redraws; 4 frames a second with 3 px steps keeps the motion a glide.
 
 - Measure localized button contents including icons and padding before dividing a row. Keep horizontal labels when they fit; stack icons above full labels in the narrow print action row. Allow the motors-off label to wrap where the unhomed controls share the row. Preserve all commands, enabled states and touch-target sizes.
 - Use a homing-specific catalog key rather than the navigation Home key. Name the repeat action «Повторить печать» and the current object «Печатается». Size live-stat tiles from their complete headings, values and sublabels; identify auxiliary cooling explicitly. Check text and icon bounds against buttons and neighboring controls using the actual font.

@@ -3,6 +3,7 @@
 //! and limits, and the rows each shows only when another setting makes it matter. Settings the printer's
 //! `moonraker.conf` sets are locked there and shown, but not changed.
 
+use crate::data::i18n::{text, Language};
 use serde_json::{json, Map, Value};
 
 /// What the VO screen knows of the timelapse: its settings once read, and the cameras to take frames from.
@@ -255,11 +256,11 @@ pub fn json_number(v: f64) -> Value {
     }
 }
 
-/// A number as its row shows it, with the row's places and unit.
-pub fn shown(kind: Kind, value: f64) -> String {
+/// A number as its row shows it, with the row's places and unit in `language`.
+pub fn shown(kind: Kind, value: f64, language: Language) -> String {
     match kind {
         Kind::Number { digits, unit: "", .. } => format!("{value:.digits$}"),
-        Kind::Number { digits, unit, .. } => format!("{value:.digits$} {unit}"),
+        Kind::Number { digits, unit, .. } => format!("{value:.digits$} {}", text(language, unit)),
         _ => String::new(),
     }
 }
@@ -334,8 +335,9 @@ mod tests {
         assert_eq!(step(find("enabled").unwrap().kind, 1.0, true), None);
         assert_eq!(json_number(30.0), json!(30));
         assert_eq!(json_number(0.06), json!(0.06));
-        assert_eq!(shown(hop, 0.4), "0.4 mm");
-        assert_eq!(shown(crf, 23.0), "23");
+        assert_eq!(shown(hop, 0.4, Language::English), "0.4 mm");
+        assert_eq!(shown(hop, 0.4, Language::Russian), "0.4 мм");
+        assert_eq!(shown(crf, 23.0, Language::English), "23");
     }
 
     #[test]
@@ -359,13 +361,15 @@ mod tests {
 
     #[test]
     fn all_owned_setting_labels_have_russian_copy() {
-        use crate::data::i18n::{text, Language};
-
         for label in ROWS
             .iter()
             .map(|row| row.title)
             .chain(PARK_POSITIONS.iter().map(|(_, label)| *label))
             .chain(MODES.iter().map(|(_, label)| *label))
+            .chain(ROWS.iter().filter_map(|row| match row.kind {
+                Kind::Number { unit, .. } if !unit.is_empty() => Some(unit),
+                _ => None,
+            }))
         {
             assert_ne!(text(Language::Russian, label), label, "{label}");
         }

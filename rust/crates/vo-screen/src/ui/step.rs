@@ -213,7 +213,7 @@ impl Step {
                 r.inset(-out).outer().grow(1)
             }
             Step::Text { x, baseline, text, style, .. } => {
-                text_bounds(*x, *baseline, fonts.measure(text, style), style)
+                text_bounds(*x, *baseline, fonts.measure(text, style), fonts.ink(text, style), style)
             }
             Step::Icon { x, y, size, .. } => Rect::new(x.round(), y.round(), size.round(), size.round()).outer(),
             Step::Image { clip, .. } => clip.outer().grow(1),
@@ -390,8 +390,9 @@ pub struct Item {
 }
 
 /// The pixels a line of text `width` wide from `x` on `baseline` can change, anti-aliasing included.
-fn text_bounds(x: f32, baseline: f32, width: f32, style: &TextStyle) -> IRect {
-    let (up, down) = Fonts::reach(style);
+/// Where a line of text draws: its advance with a tenth of an em either side for glyphs that overhang it, and its
+/// glyphs' own height ([`Fonts::ink`]), a pixel more each way for the baseline's rounding.
+fn text_bounds(x: f32, baseline: f32, width: f32, (up, down): (f32, f32), style: &TextStyle) -> IRect {
     Rect::new(x - style.size * 0.1, baseline - up, width + style.size * 0.2, up + down).outer().grow(1)
 }
 
@@ -402,8 +403,16 @@ impl Item {
     }
 
     /// A line of text whose width the caller measured already ([`Fonts::measure`]), so it isn't measured again.
-    pub fn text(x: f32, baseline: f32, text: String, style: TextStyle, color: Color, width: f32) -> Item {
-        let bounds = text_bounds(x, baseline, width, &style);
+    pub fn text(
+        x: f32,
+        baseline: f32,
+        text: String,
+        style: TextStyle,
+        color: Color,
+        width: f32,
+        ink: (f32, f32),
+    ) -> Item {
+        let bounds = text_bounds(x, baseline, width, ink, &style);
         Item::with_bounds(Step::Text { x, baseline, text, style, color }, bounds)
     }
 
@@ -434,6 +443,41 @@ pub fn rounded(r: Rect, radius: f32) -> Option<tiny_skia::Path> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_draws_only_inside_its_bounds() {
+        let fonts = Fonts::new();
+        let icons = crate::gfx::icons::Icons::default();
+        let screen = IRect::new(0, 0, 800, 480);
+        let texts = ["14:32", "ЙЁёй gjpqy", "Q|()[]{}", "…°%", "Ä Å Ç ÿ", "Базирование", "AM", "mm/s"];
+        for size in [11.0, 15.0, 20.0, 120.0] {
+            for weight in [400, 600, 700] {
+                for text in texts {
+                    // Quarter-pixel pens and half-pixel baselines, as moving text lands on.
+                    for (x, baseline) in [(40.0, 300.0), (40.25, 300.5), (40.75, 299.5)] {
+                        let step = Step::Text {
+                            x,
+                            baseline,
+                            text: text.to_string(),
+                            style: TextStyle::new(size, weight),
+                            color: Color::WHITE,
+                        };
+                        let bounds = step.bounds(&fonts);
+                        let mut data = vec![0u32; 800 * 480];
+                        step.draw(&mut crate::gfx::canvas::Canvas::new(&mut data, screen, &fonts, &icons));
+                        assert!(data.iter().any(|px| *px != 0), "{text:?} at {size} px drew nothing");
+                        for (i, px) in data.iter().enumerate() {
+                            let (px_x, px_y) = ((i % 800) as i32, (i / 800) as i32);
+                            assert!(
+                                *px == 0 || bounds.contains_rect(&IRect::new(px_x, px_y, 1, 1)),
+                                "{text:?} at {size} px weight {weight} drew ({px_x}, {px_y}) outside {bounds:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn flat_areas_avoid_corners_and_rings() {

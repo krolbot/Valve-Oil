@@ -230,7 +230,7 @@ fn clock_bounces_inside_the_panel_and_localizes_its_preview() {
             let mut last: Option<[i32; 2]> = None;
             let mut directions = [(false, false); 2];
             for tick in 0..900 {
-                state.now = start + tick as f64 / screens::saver::BOUNCE_FPS;
+                state.now = start + tick as f64 / screens::saver::CLOCK_FPS;
                 let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
                 for item in frame.items.iter().skip(1) {
                     let r = item.bounds;
@@ -266,7 +266,7 @@ fn clock_bounces_inside_the_panel_and_localizes_its_preview() {
             assert!(preview.items.iter().any(|item| matches!(&item.step,
                 Step::Text { text, .. } if text == wake)));
             let before = screens::saver::key(&state, &look);
-            state.now += 0.11;
+            state.now += 1.0 / screens::saver::CLOCK_FPS + 0.01;
             assert_ne!(before, screens::saver::key(&state, &look));
         }
     }
@@ -275,8 +275,9 @@ fn clock_bounces_inside_the_panel_and_localizes_its_preview() {
 #[test]
 fn screensavers_move_exactly_and_redraw_little() {
     for (name, every, limit) in [
-        ("standby-ru", 0.1, 100_000),
-        ("standby-12-hour-ru", 0.1, 110_000),
+        // The clock's column where it is and where it was, a step of its own lines apart.
+        ("standby-ru", 0.25, 60_000),
+        ("standby-12-hour-ru", 0.25, 65_000),
         // The logo's box and where it was.
         ("saver-logo", 0.1, 40_000),
         // The hubs turn, and each spool's rings go round its hub, so each spool is redrawn.

@@ -268,8 +268,11 @@ pub fn row_widths(available: f32, minimum: &[f32]) -> Vec<f32> {
         return vec![equal; minimum.len()];
     }
     let total: f32 = minimum.iter().sum();
-    debug_assert!(total <= available + 0.1, "row needs {total} px, has {available}");
-    let spare = (available - total).max(0.0) / minimum.len() as f32;
+    if total > available {
+        // A label too long for the row still keeps every cell inside it, each narrowed by the same share.
+        return minimum.iter().map(|w| w * available / total).collect();
+    }
+    let spare = (available - total) / minimum.len() as f32;
     minimum.iter().map(|w| w + spare).collect()
 }
 
@@ -586,6 +589,15 @@ mod tests {
     use super::*;
     use crate::gfx::color::Theme;
     use crate::gfx::text::Fonts;
+
+    #[test]
+    fn row_widths_stay_inside_the_row() {
+        assert_eq!(row_widths(300.0, &[50.0, 80.0, 90.0]), vec![100.0; 3]);
+        assert_eq!(row_widths(300.0, &[50.0, 150.0, 40.0]), vec![70.0, 170.0, 60.0]);
+        let tight = row_widths(300.0, &[100.0, 200.0, 100.0]);
+        assert_eq!(tight, vec![75.0, 150.0, 75.0]);
+        assert!(row_widths(300.0, &[]).is_empty());
+    }
 
     #[test]
     fn buttons_are_targets_only_when_enabled() {
