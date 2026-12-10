@@ -32,6 +32,7 @@ function box({
   const printer: PrinterState = {
     conn: 'open',
     connLost: false,
+    wasOpen: true,
     klippy,
     klippyMessage: '',
     objects,
