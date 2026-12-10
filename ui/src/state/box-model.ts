@@ -1,7 +1,8 @@
 // QIDI Box state and the commands the Box card sends, derived with the logic ported from the Fluidd fork
 // (src/qidi/). Nothing here touches Moonraker or the browser, so tests import it directly; box.ts adds the stores and
 // hooks and re-exports everything here.
-import type { PrinterState } from './printer'
+import type { ConsoleLine, PrinterState } from './printer'
+import { hasCommand } from './klipper-commands'
 import { gcode } from '../components/control/gcode'
 import { locale, t, type MessageKey } from '../i18n'
 import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxReloadGroups, qidiBoxSlotLabel, qidiBoxSlotNumber, qidiBoxSlots, qidiBoxToolButtons, type QidiBoxReloadGroups, type QidiBoxToolButton, type QidiBoxSlot, type QidiFilament, type QidiFilamentList } from '../qidi/qidi-box'
@@ -83,6 +84,13 @@ export type BoxState = {
 
 const num = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : null)
 
+// A failed Box step's console error, read once per console (300 lines, two patterns each).
+const lastErrors = new WeakMap<readonly ConsoleLine[], ReturnType<typeof qidiBoxLastError>>()
+function consoleLastError(console: readonly ConsoleLine[]) {
+  if (!lastErrors.has(console)) lastErrors.set(console, qidiBoxLastError(console.filter((l) => l.kind !== 'command').map((l) => l.text)))
+  return lastErrors.get(console)!
+}
+
 export function deriveBox(s: PrinterState, lists: Lists): BoxState {
   const st = s.status
   const variables = st.save_variables?.variables ?? {}
@@ -127,7 +135,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
   const text: QidiBoxStepText | null = qidiBoxTaskText(st)
   const commands = s.commands
   const flowPaused = task?.paused === true
-  const lastError = flowPaused ? qidiBoxLastError(s.console.filter((l) => l.kind !== 'command').map((l) => l.text)) : null
+  const lastError = flowPaused ? consoleLastError(s.console) : null
   const warnings = qidiBoxWarnings(st.multi_color_controller?.box_warning_info)
   const toolsBySlot: Record<number, string[]> = {}
   for (const [tool, slot] of Object.entries(toolMap)) (toolsBySlot[slot] ??= []).push(`T${tool}`)
@@ -145,7 +153,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     hasController,
     // QIDI's SET_ENABLE_RFID_READ saves auto_read_rfid and, without a USB Box, also sends it to the RS-485 Boxes online
     // through box485. Without a [box485] section that path stops Klipper with an internal error, so it needs box485.
-    rfidViaController: hasController && commands.includes('SET_ENABLE_RFID_READ') && s.objects.includes('box485'),
+    rfidViaController: hasController && hasCommand(commands, 'SET_ENABLE_RFID_READ') && s.objects.includes('box485'),
     enabled,
     autoReload: Number(variables.auto_reload_detect ?? 0) === 1,
     slots,
@@ -167,12 +175,12 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     strandedSlot: strandedRecovery ? hubPick : null,
     climates,
     printState,
-    canCold: commands.includes('VO_CUT_FILAMENT'),
-    canTimeHeat: s.objects.includes('vo_box_heat') && commands.includes('BOX_START_DRYING'),
-    canJog: commands.includes('VO_BOX_SLOT_JOG'),
+    canCold: hasCommand(commands, 'VO_CUT_FILAMENT'),
+    canTimeHeat: s.objects.includes('vo_box_heat') && hasCommand(commands, 'BOX_START_DRYING'),
+    canJog: hasCommand(commands, 'VO_BOX_SLOT_JOG'),
     jogFree: ready && printState !== 'printing' && !st.box_extras?.box_button_state && (task == null || task.paused),
-    canCut: commands.includes('VO_CUT_FILAMENT'),
-    canWriteTag: commands.includes('VO_BOX_RFID_WRITE') && hasController && !!lists.database?.length,
+    canCut: hasCommand(commands, 'VO_CUT_FILAMENT'),
+    canWriteTag: hasCommand(commands, 'VO_BOX_RFID_WRITE') && hasController && !!lists.database?.length,
     fromTag,
     toolsBySlot,
     managesTools: variables.box_count != null || hasController,
