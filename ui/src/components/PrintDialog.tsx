@@ -10,7 +10,7 @@ import { filamentLists, loadFilamentLists, useBox, QIDI_BOX_EXTERNAL_SLOT } from
 import { chooseSource, externalChosen, sourceCommands, sourcesOk, type PrintSources } from '../state/print-sources'
 import { matchQidiBoxSlots, qidiBoxFileTools, qidiBoxSlotsForTool, normalizeQidiColor, qidiTextColor, type QidiBoxFileMetadata } from '../qidi/qidi-box'
 import { displayName, fmtBytes, fmtDuration, fmtAgo } from '../lib/format'
-import { useJob, isActive } from '../state/job'
+import { useJobActive } from '../state/job'
 import { t } from '../i18n'
 
 // Upstream Moonraker reports filament_type as one ';'-separated string; the Box matcher wants one entry per filament.
@@ -27,14 +27,18 @@ const rescanned = new Set<string>()
  * first, or the external spool prints every filament for this print. With the Box off, every filament prints from the
  * external spool.
  */
+const NO_VARIABLES: Record<string, unknown> = {}
+
 export function PrintDialog({ filename, onClose }: { filename: string; onClose: () => void }) {
   const [meta, setMeta] = useState<FileMeta | null>(null)
   const box = useBox()
-  const job = useJob()
+  // Whether a print runs, and its file, rather than the whole job, whose numbers change with every status.
+  const busy = useJobActive()
+  const jobFile = usePrinter((s) => (s.status.print_stats?.filename ?? '') as string)
   const hasBox = box.boxCount > 0
   const [mapping, setMapping] = useState<PrintSources>({})
   const [starting, setStarting] = useState(false)
-  const variables = usePrinter((s) => s.status.save_variables?.variables ?? {})
+  const variables = usePrinter((s) => s.status.save_variables?.variables ?? NO_VARIABLES)
   const objects = usePrinter((s) => s.objects)
   const profiles = usePrinter((s) => Object.keys(s.status.bed_mesh?.profiles ?? {}))
   const offered = polarCoolerOffered(objects, variables)
@@ -81,15 +85,14 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
   const mappingOk = sourcesOk(sources)
   // The external spool prints every filament: chosen for this print, or the Box is off.
   const external = !useBoxForPrint || (fileTools != null && externalChosen(fileTools.tools, mapping))
-  const busy = isActive(job.state)
 
   const start = async () => {
     setStarting(true)
     try {
-      const lines = sourceCommands(sources)
-      if (lines.length) await runGcode(lines.join('\n'))
+      // The Box's sources and the print's choices go in one script, which stops at the first line that fails.
       const choice = printChoiceCommand(filename, chosen, defaults)
-      if (choice) await runGcode(choice)
+      const lines = [...sourceCommands(sources), ...(choice ? [choice] : [])]
+      if (lines.length) await runGcode(lines.join('\n'))
       try {
         await client.print('start', { filename })
       } catch (e) {
@@ -119,7 +122,7 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
       title={<span className="block truncate">{displayName(filename)}</span>}
       footer={
         <>
-          <HoldButton className="mr-auto" onHold={remove} disabled={busy && job.filename === filename}>
+          <HoldButton className="mr-auto" onHold={remove} disabled={busy && jobFile === filename}>
             <Trash2 size={14} /> {t('app.print.hold_delete')}
           </HoldButton>
           <button className="btn" onClick={onClose}>
