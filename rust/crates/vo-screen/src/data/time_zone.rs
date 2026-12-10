@@ -79,7 +79,7 @@ pub struct TimeZone {
     /// The clock being picked (`zone`, `12`, or `24`), and the printer's refusal of the last pick.
     pub clock_setting: Option<String>,
     pub clock_error: String,
-    /// Zones read for their clocks, kept while the screen runs.
+    /// Zones read for their clocks, kept while the Time zone page shows ([`TimeZone::forget_clocks`]).
     read: RefCell<HashMap<String, Option<Zone>>>,
 }
 
@@ -89,10 +89,22 @@ impl TimeZone {
         TimeZone { info: parse(v), loaded: true, ..TimeZone::default() }
     }
 
+    /// Lets go of the zones read for the Time zone page's clocks, all but the printer's own.
+    pub fn forget_clocks(&self) {
+        let mut read = self.read.borrow_mut();
+        if read.len() > 1 {
+            let own = self.info.as_ref().map(|i| i.zone.as_str());
+            read.retain(|name, _| Some(name.as_str()) == own);
+        }
+    }
+
     /// The time at `epoch` in the zone `name`, as the clock shows it, or None when the printer doesn't know it.
     pub fn clock(&self, name: &str, epoch: f64, twelve: bool, language: super::i18n::Language) -> Option<String> {
         let mut read = self.read.borrow_mut();
-        let zone = read.entry(name.to_string()).or_insert_with(|| tz::zone(name)).as_ref()?;
+        if !read.contains_key(name) {
+            read.insert(name.to_string(), tz::zone(name));
+        }
+        let zone = read.get(name)?.as_ref()?;
         let time = epoch.floor() as i64;
         let (_, _, _, hour, minute, _) = tz::civil(time + zone.offset(time));
         Some(super::format::hour_minute(hour, minute, twelve, language))

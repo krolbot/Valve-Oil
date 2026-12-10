@@ -1,7 +1,8 @@
 //! The G-code files the Files screen and the print setup show, as VO UI's file browser and print dialog read them
 //! (`ui/src/state/files.ts`, `components/files/fs.ts`, `components/FileCard.tsx`, `qidi/qidi-box.ts`): one folder of
-//! the gcodes root at a time, each file's slicer metadata asked for only while it's on the screen, its last result
-//! from print history, and its thumbnail decoded at the size it's drawn and dropped when it leaves the screen.
+//! the gcodes root at a time, each file's slicer metadata asked for only while it's on the screen (and its time, for
+//! sorting by time, kept for every file until the file changes), its last result from print history, and its
+//! thumbnail decoded at the size it's drawn and kept while it's on the screen or was a screen ago.
 
 use super::job::FileMeta;
 use super::qbox::{Slot, EXTERNAL_SLOT};
@@ -123,7 +124,16 @@ pub fn outcome(history: &[PastPrint], path: &str, modified: f64) -> Outcome {
     }
 }
 
-/// What the Files screen and the print setup hold while they're shown; dropped when the operator leaves them.
+/// A file's slicer time as Moonraker gave it for the file as it was last modified, kept across visits for sorting by
+/// time, so a folder's files are each asked once until they change.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Timed {
+    pub modified: f64,
+    pub estimated: Option<f64>,
+}
+
+/// What the Files screen and the print setup hold while they're shown. Leaving Files keeps the print history, the
+/// files' times, the metadata of the files that were on the screen, and a small folder's listing.
 #[derive(Default)]
 pub struct Files {
     pub listing: Option<Listing>,
@@ -137,6 +147,10 @@ pub struct Files {
     pub history: Vec<PastPrint>,
     /// Metadata by file path; None where Moonraker has none for the file.
     pub meta: HashMap<String, Option<FileMeta>>,
+    /// Slicer times by file path, for sorting by time.
+    pub times: HashMap<String, Timed>,
+    /// Each of the listing's files' place in name order, worked out once per listing.
+    name_rank: Vec<u32>,
     /// Thumbnails by file path and the size they were decoded at.
     pub thumbs: HashMap<(String, u32), Rc<Image>>,
     /// The bed mesh profiles Klipper has saved, once read.
@@ -152,33 +166,97 @@ impl Files {
         self.thumbs.get(&(path.to_string(), size))
     }
 
-    /// Sorts the listing's files; folders keep their name order (VO UI lists folders first).
+    /// Times kept for at most this many files, about 100 B each.
+    const TIMES_KEPT: usize = 5000;
+
+    /// The operator left Files: the pictures go, the metadata of the files in `shown` and the history stay, and the
+    /// listing stays when it holds at most `small` files and folders.
+    pub fn leave(&mut self, shown: &[String], small: usize) {
+        self.thumbs.clear();
+        self.error = None;
+        self.profiles = None;
+        self.meta.retain(|k, _| shown.contains(k));
+        if self.times.len() > Self::TIMES_KEPT {
+            let folder = self.listing.as_ref().map_or("", |l| l.path.as_str());
+            self.times.retain(|k, _| parent(k) == folder);
+            if self.times.len() > Self::TIMES_KEPT {
+                self.times.clear();
+            }
+        }
+        if self.listing.as_ref().is_some_and(|l| l.files.len() + l.dirs.len() > small) {
+            self.listing = None;
+            self.order = Vec::new();
+            self.sorted_by = None;
+            self.name_rank = Vec::new();
+        }
+    }
+
+    /// Shows `listing`. Times of its folder's files that are gone are forgotten.
+    pub fn set_listing(&mut self, listing: Listing) {
+        let names: std::collections::HashSet<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();
+        self.meta.retain(|k, _| names.contains(k.as_str()));
+        let folder = listing.path.as_str();
+        self.times.retain(|k, _| names.contains(k.as_str()) || parent(k) != folder);
+        self.listing = Some(listing);
+        self.name_rank.clear();
+        self.sorted_by = None;
+    }
+
+    /// The file's time while sorting by time: Moonraker's for the file as it is now, or None when it hasn't been
+    /// asked (`Some(None)` when it has no time).
+    pub fn time(&self, e: &Entry) -> Option<Option<f64>> {
+        match self.times.get(&e.path) {
+            Some(t) if t.modified == e.modified => Some(t.estimated),
+            _ => self.meta.get(&e.path).map(|m| m.as_ref().and_then(|m| m.estimated_time)),
+        }
+    }
+
+    /// Sorts the listing's files; folders keep their name order (VO UI lists folders first). Each file's key is
+    /// worked out once, so sorting thousands of files makes no lookups or allocations per comparison.
     pub fn sort(&mut self, by: Sort) {
         let Some(listing) = &self.listing else {
             self.order.clear();
             return;
         };
-        let mut order: Vec<usize> = (0..listing.files.len()).collect();
         let files = &listing.files;
-        let time = |i: usize| self.meta(&files[i].path).and_then(|m| m.estimated_time);
-        order.sort_by(|&a, &b| {
-            let (ea, eb) = (&files[a], &files[b]);
-            let by_value = match by {
-                Sort::Newest => eb.modified.partial_cmp(&ea.modified).unwrap_or(Ordering::Equal),
-                Sort::Name => Ordering::Equal,
-                // Shortest first, files without a time last.
-                Sort::Time => match (time(a), time(b)) {
-                    (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
-                    (Some(_), None) => Ordering::Less,
-                    (None, Some(_)) => Ordering::Greater,
-                    (None, None) => Ordering::Equal,
-                },
-            };
-            by_value.then_with(|| natural_cmp(&ea.name, &eb.name))
-        });
+        if self.name_rank.len() != files.len() {
+            let mut by_name: Vec<usize> = (0..files.len()).collect();
+            by_name.sort_by(|&a, &b| natural_cmp(&files[a].name, &files[b].name));
+            self.name_rank = vec![0; files.len()];
+            for (rank, i) in by_name.into_iter().enumerate() {
+                self.name_rank[i] = rank as u32;
+            }
+        }
+        let rank = &self.name_rank;
+        let mut order: Vec<usize> = (0..files.len()).collect();
+        match by {
+            Sort::Newest => order.sort_unstable_by(|&a, &b| {
+                let by_value = files[b].modified.partial_cmp(&files[a].modified).unwrap_or(Ordering::Equal);
+                by_value.then(rank[a].cmp(&rank[b]))
+            }),
+            Sort::Name => order.sort_unstable_by_key(|&i| rank[i]),
+            // Shortest first, files without a time last.
+            Sort::Time => {
+                let times: Vec<Option<f64>> = files.iter().map(|e| self.time(e).flatten()).collect();
+                order.sort_unstable_by(|&a, &b| {
+                    let by_value = match (times[a], times[b]) {
+                        (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
+                        (Some(_), None) => Ordering::Less,
+                        (None, Some(_)) => Ordering::Greater,
+                        (None, None) => Ordering::Equal,
+                    };
+                    by_value.then(rank[a].cmp(&rank[b]))
+                });
+            }
+        }
         self.order = order;
         self.sorted_by = Some(by);
     }
+}
+
+/// The folder a path is in, "" for the root.
+pub fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
 /// Reads `server.files.get_directory`'s answer for `path`: printable files and folders, without the ones VO UI always
@@ -219,36 +297,30 @@ pub fn is_printable(name: &str) -> bool {
 
 /// Names in the order VO UI's collator sorts them: letters without case, runs of digits by their value.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    let (mut i, mut j) = (0, 0);
     loop {
-        match (x.peek().copied(), y.peek().copied()) {
+        match (a[i..].chars().next(), b[j..].chars().next()) {
             (None, None) => return Ordering::Equal,
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
             (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let mut na = String::new();
-                while let Some(c) = x.peek().copied().filter(char::is_ascii_digit) {
-                    na.push(c);
-                    x.next();
-                }
-                let mut nb = String::new();
-                while let Some(d) = y.peek().copied().filter(char::is_ascii_digit) {
-                    nb.push(d);
-                    y.next();
-                }
-                let (ta, tb) = (na.trim_start_matches('0'), nb.trim_start_matches('0'));
+                // Digits are one byte each, so a run is a slice.
+                let end_a = i + a[i..].bytes().take_while(u8::is_ascii_digit).count();
+                let end_b = j + b[j..].bytes().take_while(u8::is_ascii_digit).count();
+                let (ta, tb) = (a[i..end_a].trim_start_matches('0'), b[j..end_b].trim_start_matches('0'));
                 let o = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb));
                 if o != Ordering::Equal {
                     return o;
                 }
+                (i, j) = (end_a, end_b);
             }
             (Some(c), Some(d)) => {
                 let o = c.to_lowercase().cmp(d.to_lowercase());
                 if o != Ordering::Equal {
                     return o;
                 }
-                x.next();
-                y.next();
+                i += c.len_utf8();
+                j += d.len_utf8();
             }
         }
     }
@@ -461,6 +533,131 @@ mod tests {
         f.meta.insert("Part2.gcode".into(), Some(FileMeta { estimated_time: Some(600.0), ..FileMeta::default() }));
         f.sort(Sort::Time);
         assert_eq!(f.order, vec![0, 1, 2], "shortest first, unknown last");
+    }
+
+    /// The comparison as it was before it stopped allocating, to check the two agree.
+    fn natural_cmp_allocating(a: &str, b: &str) -> Ordering {
+        let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+        loop {
+            match (x.peek().copied(), y.peek().copied()) {
+                (None, None) => return Ordering::Equal,
+                (None, Some(_)) => return Ordering::Less,
+                (Some(_), None) => return Ordering::Greater,
+                (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                    let mut na = String::new();
+                    while let Some(c) = x.peek().copied().filter(char::is_ascii_digit) {
+                        na.push(c);
+                        x.next();
+                    }
+                    let mut nb = String::new();
+                    while let Some(d) = y.peek().copied().filter(char::is_ascii_digit) {
+                        nb.push(d);
+                        y.next();
+                    }
+                    let (ta, tb) = (na.trim_start_matches('0'), nb.trim_start_matches('0'));
+                    let o = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb));
+                    if o != Ordering::Equal {
+                        return o;
+                    }
+                }
+                (Some(c), Some(d)) => {
+                    let o = c.to_lowercase().cmp(d.to_lowercase());
+                    if o != Ordering::Equal {
+                        return o;
+                    }
+                    x.next();
+                    y.next();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn name_order_and_sorts_match_the_comparison_they_replaced() {
+        let names = [
+            "",
+            "a",
+            "A",
+            "a1",
+            "a01",
+            "a001b",
+            "a1b",
+            "a10",
+            "a9",
+            "a09x",
+            "part 2.gcode",
+            "Part 10.gcode",
+            "Ölfilter",
+            "olfilter",
+            "Деталь 3",
+            "деталь 12",
+            "x٣",
+            "x3",
+            "1",
+            "01",
+            "0",
+            "00",
+            "10a",
+            "1a0",
+            "ǅ",
+            "ǆ",
+            "ß",
+            "SS",
+            "🐢2",
+            "🐢10",
+        ];
+        for a in names {
+            for b in names {
+                assert_eq!(natural_cmp(a, b), natural_cmp_allocating(a, b), "{a:?} {b:?}");
+            }
+        }
+        let files: Vec<Entry> = names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| Entry { name: n.to_string(), path: format!("{i}/{n}"), modified: (i % 7) as f64 })
+            .collect();
+        let mut f = Files::default();
+        for (i, e) in files.iter().enumerate().filter(|(i, _)| i % 3 != 0) {
+            f.meta
+                .insert(e.path.clone(), Some(FileMeta { estimated_time: Some((i % 5) as f64), ..FileMeta::default() }));
+        }
+        f.listing = Some(Listing { path: String::new(), dirs: vec![], files: files.clone() });
+        let time = |i: usize| f.meta(&files[i].path).and_then(|m| m.estimated_time);
+        for by in Sort::ALL {
+            let mut old: Vec<usize> = (0..files.len()).collect();
+            old.sort_by(|&a, &b| {
+                let (ea, eb) = (&files[a], &files[b]);
+                let by_value = match by {
+                    Sort::Newest => eb.modified.partial_cmp(&ea.modified).unwrap_or(Ordering::Equal),
+                    Sort::Name => Ordering::Equal,
+                    Sort::Time => match (time(a), time(b)) {
+                        (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
+                        (Some(_), None) => Ordering::Less,
+                        (None, Some(_)) => Ordering::Greater,
+                        (None, None) => Ordering::Equal,
+                    },
+                };
+                by_value.then_with(|| natural_cmp_allocating(&ea.name, &eb.name))
+            });
+            let mut g = Files { listing: f.listing.clone(), meta: f.meta.clone(), ..Files::default() };
+            g.sort(by);
+            assert_eq!(g.order, old, "{by:?}");
+        }
+    }
+
+    #[test]
+    fn a_files_time_holds_until_it_changes() {
+        let mut f = Files::default();
+        let e = Entry { name: "a.gcode".into(), path: "a.gcode".into(), modified: 5.0 };
+        f.times.insert(e.path.clone(), Timed { modified: 5.0, estimated: Some(60.0) });
+        assert_eq!(f.time(&e), Some(Some(60.0)));
+        assert_eq!(f.time(&Entry { modified: 6.0, ..e.clone() }), None, "asked again once modified");
+        f.times.insert("gone.gcode".into(), Timed { modified: 1.0, estimated: None });
+        f.times.insert("other/b.gcode".into(), Timed { modified: 1.0, estimated: None });
+        f.set_listing(Listing { path: String::new(), dirs: vec![], files: vec![e] });
+        let mut kept: Vec<&str> = f.times.keys().map(String::as_str).collect();
+        kept.sort();
+        assert_eq!(kept, ["a.gcode", "other/b.gcode"], "a file gone from its folder is forgotten");
     }
 
     #[test]

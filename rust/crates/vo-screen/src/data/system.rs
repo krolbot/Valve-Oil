@@ -130,7 +130,7 @@ pub fn caselight_sleep(v: &Value) -> bool {
 }
 
 /// Valve Oil's status and what's been asked of it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Updates {
     pub status: Option<Status>,
     /// The status was asked for since the screen showing it opened.
