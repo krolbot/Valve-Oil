@@ -107,6 +107,7 @@ const SUBSCRIBE: &[&str] = &[
     "vo_box_rfid",
     "vo_box_heat",
     super::lights::CASELIGHT_PIN,
+    super::control::POLAR_COOLER,
     super::lights::LIGHT_MACRO,
     crate::screens::probe_notice::OBJECT,
     "gcode_macro SET_PRINT_STATS_INFO",

@@ -27,7 +27,7 @@ function Back({ children }: { children: ReactNode }) {
   )
 }
 
-function Toggle({ on }: { on: boolean }) {
+export function Toggle({ on }: { on: boolean }) {
   return (
     <span className={`relative inline-block h-[32px] w-[56px] flex-none rounded-full ${on ? 'bg-accent' : 'bg-inset shadow-[inset_0_0_0_1px_var(--line-strong)]'}`}>
       <span className={`absolute top-[4px] h-[24px] w-[24px] rounded-full ${on ? 'left-[28px] bg-[#1b1407]' : 'left-[4px] bg-ink-3'}`} />
@@ -173,6 +173,10 @@ export function Tune() {
             <StepRow first name="Part fan" value="80%" />
             <StepRow name="Aux fan" value="40%" />
             <StepRow name="Exhaust fan" value="Off" />
+            <div className="flex h-[64px] items-center gap-2 border-t border-line px-3">
+              <span className="flex-1 text-[15px] font-semibold">Polar cooler</span>
+              <Toggle on />
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <button className="btn h-[56px] flex-col gap-0! text-[15px]!">Objects<span className="text-[12px] text-ink-3">3 on the plate</span></button>

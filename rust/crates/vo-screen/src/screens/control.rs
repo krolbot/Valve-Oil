@@ -17,7 +17,7 @@
 //!   the Box screen). − and + step as VO UI's do, show the new target at once, and send one command for a quick run of
 //!   taps; touching the target opens a keypad.
 //! - Fans: a slider for each fan Valve Oil sets (QIDI's part, auxiliary, and exhaust fans, or Klipper's part fan),
-//!   sent when the finger lifts, and All fans off.
+//!   sent when the finger lifts, the polar cooler's switch where it is offered (as on Tune), and All fans off.
 //!
 //! Every command is VO UI's (`src/data/control.rs` and `src/data/heaters.rs`).
 
@@ -41,6 +41,7 @@ use crate::ui::keypad::{self, Key, KeypadLook};
 use crate::ui::segments::{self, Segment};
 use crate::ui::slider::{self, slider_value, THUMB};
 use crate::ui::step::{Ring, Step};
+use crate::ui::toggle;
 use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL, SEMIBOLD};
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -99,6 +100,8 @@ pub enum Act {
     /// A fan's slider (an index into the fans), dragged.
     Fan(usize),
     FansOff,
+    /// The polar cooler's switch.
+    PolarCooler,
     CaselightToggle,
     CaselightSleep(bool),
     RgbPower,
@@ -480,6 +483,11 @@ pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call>
         // A slider changes only by dragging; a tap does nothing, as on VO UI's sliders.
         Act::Fan(_) | Act::RgbBrightness | Act::CaselightSleep(_) => {}
         Act::FansOff => return control::fans_off(p).into_iter().map(Call::gcode).collect(),
+        Act::PolarCooler => {
+            if let Some(on) = control::polar_cooler(p) {
+                return gcode(control::polar_cooler_switch(on));
+            }
+        }
         Act::CaselightToggle if lights::has_caselight(p) => return vec![lights::toggle_caselight(p)],
         Act::CaselightToggle => {}
         Act::RgbPower if lights::has_rgb(p) => {
@@ -614,7 +622,12 @@ fn keypad_key(
 
 // ---- fans: dragging ----
 
-/// The fan sliders' tracks, one per row, for the fans on screen.
+/// The Fans tab's rows: the fans, then the polar cooler where it is offered.
+fn fans_tab_rows(p: &Printer) -> usize {
+    control::fans(p).len() + control::polar_cooler(p).is_some() as usize
+}
+
+/// The rows and the fan sliders' tracks, one per row, for `n` rows.
 fn fan_rows(n: usize) -> Vec<(Rect, Rect)> {
     let (card, _) = fans_areas();
     let h = card.h / n.max(1) as f32;
@@ -637,7 +650,8 @@ pub fn drag(view: &mut ControlView, s: &State, a: &Act, from: (f32, f32), to: (f
     match *a {
         Act::Fan(i) => {
             let fans = control::fans(&s.printer);
-            let (Some(fan), Some((_, track))) = (fans.get(i), fan_rows(fans.len()).get(i).copied()) else {
+            let (Some(fan), Some((_, track))) = (fans.get(i), fan_rows(fans_tab_rows(&s.printer)).get(i).copied())
+            else {
                 return false;
             };
             let start = match view.dragging {
@@ -1280,13 +1294,27 @@ fn draw_fans(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let (card, off) = fans_areas();
     widgets::card(ui, card);
     let fans = control::fans(p);
-    if fans.is_empty() {
+    let polar = control::polar_cooler(p);
+    let rows = fan_rows(fans_tab_rows(p));
+    if fans.is_empty() && polar.is_none() {
         let msg = ui.tr("Klipper reports no fans Valve Oil sets.");
         let style = TextStyle::new(16.0, SEMIBOLD);
         let w = ui.measure(msg, &style);
         widgets::text(ui, card.center_x() - w / 2.0, card.center_y() - lh(16.0) / 2.0, lh(16.0), msg, style, ink_3);
     }
-    for (i, ((row, track), fan)) in fan_rows(fans.len()).into_iter().zip(&fans).enumerate() {
+    if let (Some(on), Some(&(row, _))) = (polar, rows.get(fans.len())) {
+        if !fans.is_empty() {
+            ui.push(Step::Box { r: Rect::new(row.x, row.y, row.w, 1.0), radius: 0.0, fill: line, ring: None });
+        }
+        let mid = row.center_y();
+        let icon_color = if on { accent_ink } else { ink_3 };
+        ui.push(Step::Icon { icon: Icon::Snowflake, x: row.x + 16.0, y: mid - 10.0, size: 20.0, color: icon_color });
+        let name = ui.tr("Polar cooler");
+        widgets::text(ui, row.x + 52.0, mid - lh(17.0) / 2.0, lh(17.0), name, TextStyle::new(17.0, SEMIBOLD), ink);
+        let x = row.right() - 16.0 - toggle::WIDTH;
+        toggle::toggle(ui, x, mid - toggle::HEIGHT / 2.0, on, row, ui_act(Act::PolarCooler), true);
+    }
+    for (i, ((row, track), fan)) in rows.into_iter().zip(&fans).enumerate() {
         if i > 0 {
             ui.push(Step::Box { r: Rect::new(row.x, row.y, row.w, 1.0), radius: 0.0, fill: line, ring: None });
         }
@@ -1933,6 +1961,23 @@ mod tests {
         assert!(release(&mut v, &s, now).is_empty());
         assert_eq!(v.fan_percent(&s.printer, 1, &control::fans(&s.printer)[1]), 41.0);
         assert!(act(&mut v, &s, Act::Fan(1), now).is_empty(), "a tap does nothing");
+    }
+
+    #[test]
+    fn fans_tab_switches_the_polar_cooler_where_offered() {
+        let mut s = State::default();
+        s.printer
+            .set_objects(&json!({"objects": ["fan_generic cooling_fan", "output_pin polar_cooler", "save_variables"]}));
+        s.printer.merge(&json!({"output_pin polar_cooler": {"value": 1.0}}));
+        let mut v = ControlView { sub: Sub::Fans, ..ControlView::default() };
+        let now = Instant::now();
+        assert!(act(&mut v, &s, Act::PolarCooler, now).is_empty(), "not offered until marked attached");
+        assert_eq!(fans_tab_rows(&s.printer), 1);
+        s.printer.merge(&json!({"save_variables": {"variables": {"vo_polar_cooler_attached": 1}}}));
+        assert_eq!(fans_tab_rows(&s.printer), 2);
+        assert_eq!(scripts(act(&mut v, &s, Act::PolarCooler, now)), ["SET_PIN PIN=polar_cooler VALUE=0"]);
+        s.printer.merge(&json!({"output_pin polar_cooler": {"value": 0.0}}));
+        assert_eq!(scripts(act(&mut v, &s, Act::PolarCooler, now)), ["SET_PIN PIN=polar_cooler VALUE=1"]);
     }
 
     #[test]

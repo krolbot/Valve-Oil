@@ -107,8 +107,10 @@ class MacroContractTests(unittest.TestCase):
     def test_printer_folders_define_the_same_sections(self):
         # Driver sections only add options to the printer's own stock driver sections, which differ by printer.
         # Bed screw positions are set up only for printers whose screws have been measured, and the mainboard
-        # temperature sensor only on the GD32F425 mainboards (not the Smart 5's).
+        # temperature sensor only on the GD32F425 mainboards (not the Smart 5's). The hotend fan pin and mainboard fan
+        # speed settings are the Max 4's only.
         mainboard_sensor = {"adc_temperature gd32f425", "temperature_sensor mainboard_mcu"}
+        max4_only = {"vo_max4_fans"}
         sections = {}
         for printer, stock_root in NEWEST_STOCK.items():
             stock = {
@@ -124,9 +126,10 @@ class MacroContractTests(unittest.TestCase):
             with self.subTest(printer=printer):
                 self.assertLessEqual(drivers, stock)
             sections[printer] = sorted(name for name in names if name not in drivers and name != "screws_tilt_adjust"
-                                       and name not in mainboard_sensor)
+                                       and name not in mainboard_sensor and name not in max4_only)
             with self.subTest(printer=printer):
                 self.assertEqual(mainboard_sensor <= set(names), printer != "smart5")
+                self.assertEqual(max4_only <= set(names), printer == "max4")
         self.assertEqual(sections["plus5"], sections["max4"])
         self.assertEqual(sections["smart5"], sections["max4"])
 

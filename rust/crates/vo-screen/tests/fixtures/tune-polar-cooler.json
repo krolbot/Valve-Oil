@@ -27,7 +27,8 @@
     "exclude_object",
     "gcode_macro SET_PAUSE_NEXT_LAYER",
     "gcode_macro SET_PAUSE_AT_LAYER",
-    "gcode_macro SET_PRINT_STATS_INFO"
+    "gcode_macro SET_PRINT_STATS_INFO",
+    "output_pin polar_cooler"
   ],
   "settings": {
     "extruder": {
@@ -78,8 +79,7 @@
   "view": {
     "tab": "home",
     "print": {
-      "page": "tune",
-      "temp_step": 1
+      "page": "tune"
     }
   },
   "status": {
@@ -145,7 +145,8 @@
         "enable_box": 1,
         "slot_sync": "slot1",
         "value_t1": "slot1",
-        "last_load_slot": "slot1"
+        "last_load_slot": "slot1",
+        "vo_polar_cooler_attached": 1
       }
     },
     "box_stepper slot0": {
@@ -321,6 +322,9 @@
         "layer": 0,
         "call": "PAUSE"
       }
+    },
+    "output_pin polar_cooler": {
+      "value": 1
     }
   },
   "metadata": {

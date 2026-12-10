@@ -402,6 +402,10 @@ install:
     - id: motors_off
       source: "klipper/extras/motors_off.py"
       destination: "klippy/extras/vo_motors_off.py"
+    # Its section is only in the Max 4's own macros (printers/max4/fans.cfg).
+    - id: max4_fans
+      source: "klipper/extras/max4_fans.py"
+      destination: "klippy/extras/vo_max4_fans.py"
     - id: load_alert
       source: "klipper/extras/load_alert.py"
       destination: "klippy/extras/vo_load_alert.py"
