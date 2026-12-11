@@ -9,6 +9,8 @@ from installer.tests.gcode_flow import checks, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import EMPTY_SLOT, BoxSetup
 
+# The Q2 has the Max 4 01.01.07.02 multi_color_controller.so, with its own box_extras.so and box_stepper.so.
+PRINTERS = (*FIRMWARE, "q2")
 LOADED = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0)
 CHUTE_WIPES = ("DROP_TRASH", "WIPE_NOZZLE_DROP")
 # How far an unload between prints drops the bed, mm, unless Z's travel ends sooner.
@@ -92,7 +94,7 @@ class BoxFlowTests(checks.FlowTestCase):
                  "eject, z homed, low": ("EJECT_FILAMENT_CONTROL SLOT=0", True, .2, 9.8),
                  "z homed at 10 mm": ("UNLOAD_FILAMENT_CONTROL SLOT=0", True, 10., 0.),
                  "z homed, high": ("UNLOAD_FILAMENT_CONTROL SLOT=0", True, 50., 0.)}
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             for case, (command, homed, z, drop) in cases.items():
                 with self.subTest(printer=printer_id, case=case):
                     printer = self.printer(printer_id, BoxSetup(**LOADED), at=(150., 150., z), homed=homed)
@@ -109,7 +111,7 @@ class BoxFlowTests(checks.FlowTestCase):
     def test_only_flows_that_cut_or_unload_drop_the_bed(self):
         """With Z not homed, a load that cuts first, as QIDI's load does, drops the bed like an unload; a flow
         without a cut or unload step, such as QIDI's plain load (flow 1), leaves it."""
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT)
                 printer = self.printer(printer_id, box, at=(150., 150., 20.), homed=False)
@@ -130,7 +132,7 @@ class BoxFlowTests(checks.FlowTestCase):
         because it heated. Nothing may be pushed out of the nozzle anywhere. The wipe runs with the part fan at full
         so the hot nozzle's ooze sets on the wiper (Plus 5, 2026-11-25: with the fan off it oozed), and the fan stays
         at full after the flow until the nozzle is below 170 °C, then goes back to its earlier speed."""
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = self.printer(printer_id, BoxSetup(**LOADED))
                 printer.command("SET_FAN_SPEED FAN=cooling_fan SPEED=0.4")
@@ -160,7 +162,7 @@ class BoxFlowTests(checks.FlowTestCase):
         the nozzle temperature, and its pull-backs pass Klipper's cold-extrusion check only while Valve Oil allows
         retracts. With no flow temperature QIDI's completion skips its wipe. Afterwards the printer has to be as
         before: a cold retract refused again, and M109, which the flow skipped, heating again."""
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             for cold in (" COLD=1", ""):
                 with self.subTest(printer=printer_id, command="UNLOAD_FILAMENT_CONTROL SLOT=0" + cold):
                     self.assert_cold_unload(printer_id, "UNLOAD_FILAMENT_CONTROL SLOT=0" + cold)
@@ -192,7 +194,7 @@ class BoxFlowTests(checks.FlowTestCase):
                   ("a Box motor error in the unload",
                    dict(unload_error="Error during homing b_endstop: Communication timeout during homing"),
                    "unload_error"))
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             for name, fault, cleared in faults:
                 with self.subTest(printer=printer_id, case=name):
                     printer = self.printer(printer_id, BoxSetup(**fault, **LOADED))
@@ -217,7 +219,7 @@ class BoxFlowTests(checks.FlowTestCase):
         external heat step sends a bare G28 O, which homed Z by probing the middle of the bed. The unload has to
         run cold like a Box slot's, whether it asks with COLD=1 or doesn't say, and home only X and Y, leaving Z
         not homed after the unload's 10 mm bed drop, even when COLD=0 heats it."""
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             for cold in (" COLD=1", "", " COLD=0"):
                 with self.subTest(printer=printer_id, command="UNLOAD_FILAMENT_CONTROL SLOT=16" + cold):
                     box = BoxSetup(boxes=1, enable_box=0, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT, hub=None)
@@ -243,7 +245,7 @@ class BoxFlowTests(checks.FlowTestCase):
         temperature for RESUME, so a cold unload is refused before anything moves, heats, or cuts. (A running
         print's refusal is test_cold_retracts.py's: here a console command can't arrive while QIDI's print loop
         runs.)"""
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = FlowPrinter(printer_id, box=BoxSetup(**LOADED))
                 printer.start_print(slicer.print_with_pause("orca", printer_id).text)
@@ -263,7 +265,7 @@ class BoxFlowTests(checks.FlowTestCase):
         """QIDI's MOVE_TO_TRASH sets no G90, so relative positioning left over from a script that stopped before its
         G90 sent every Box flow's moves off the bed with "Move out of range" until Klipper restarted. Valve Oil
         switches to absolute positioning for flows outside a print."""
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = self.printer(printer_id, BoxSetup(**LOADED))
                 printer.command("G91")
@@ -277,7 +279,7 @@ class BoxFlowTests(checks.FlowTestCase):
         pauses the flow saying what's wrong. FLOW_STOP from the console then has to clear the flow and turn the
         heater off: QIDI's stop takes the G-code lock the console command already holds, which hung Klipper
         (2026-10-31)."""
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = self.printer(printer_id, BoxSetup(caught=True, **LOADED))
                 with self.assertRaisesRegex(printer.command_error, "Something is holding the filament"):
@@ -304,7 +306,7 @@ class BoxFlowTests(checks.FlowTestCase):
     def test_flow_retry_finishes_an_unload_once_the_filament_is_free(self):
         """After the operator frees caught filament, FLOW_RETRY of a heated unload heats to the flow's temperature
         again and reruns the paused unload, which then finishes as an unload does."""
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = self.printer(printer_id, BoxSetup(caught=True, **LOADED))
                 with self.assertRaises(printer.command_error):
@@ -320,7 +322,7 @@ class BoxFlowTests(checks.FlowTestCase):
         """Ejecting a slot whose filament stops at the Box (flow 4) only pulls the slot back. With X and Y unhomed it
         homed them through MOVE_TO_TRASH, retracted the slot, parked, and turned the heater off without heating or
         cutting (runtime, 2026-10-28, two USB Boxes)."""
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = self.printer(printer_id, BoxSetup(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"},
                                                             loaded_slot=EMPTY_SLOT, hub=None), homed=False)
@@ -337,7 +339,7 @@ class BoxFlowTests(checks.FlowTestCase):
     def test_an_eject_of_the_loaded_slot_unloads_it_first(self):
         """Ejecting the loaded slot with filament at the toolhead (flow 5) heats, cuts, unloads, and then pulls the
         slot back out of the Box, parking with the heater off."""
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 printer = self.printer(printer_id, BoxSetup(**LOADED))
                 printer.command("EJECT_FILAMENT_CONTROL SLOT=0")
@@ -360,7 +362,7 @@ class BoxFlowTests(checks.FlowTestCase):
                                                 loaded_slot=EMPTY_SLOT, hub=None), False, 0),
             ("over another slot", BoxSetup(**dict(LOADED, tools={0: "slot0", 1: "slot1"})), True, 1),
         )
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             for name, box, toolhead, cuts in cases:
                 with self.subTest(printer=printer_id, case=name):
                     printer = self.printer(printer_id, box)
@@ -386,7 +388,7 @@ class BoxFlowTests(checks.FlowTestCase):
         print at once (user, 2026-11-25). An unload during it runs straight away and leaves the fan cooling; heating
         the nozzle puts the fan back; a speed set by anything else stays."""
         box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot=EMPTY_SLOT, hub=None)
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             with self.subTest(printer=printer_id, then="unload"):
                 printer = self.printer(printer_id, box)
                 printer.set_filament_detected(False)
@@ -398,8 +400,11 @@ class BoxFlowTests(checks.FlowTestCase):
                 self.assert_parked_off(printer)
                 self.assertEqual([t for t in printer.toolhead.extruder.heater.targets[targets:] if t > 0], [])
                 self.assertLess(printer.reactor.monotonic() - started, 60.)
-                self.assertGreaterEqual(printer.status("extruder")["temperature"], 170.)
-                self.assertEqual(part_fan(printer), 1.)
+                temperature = printer.status("extruder")["temperature"]
+                if printer_id in FIRMWARE:
+                    self.assertGreaterEqual(temperature, 170.)
+                # The Q2 loads cooler, so its unload ends below 170 °C, where the cooldown has already stopped.
+                self.assertEqual(part_fan(printer), 1. if temperature >= 170. else 0.)
                 cool_nozzle(printer)
                 self.assertEqual(part_fan(printer), 0.)
             for then, script, speed in (("heat", "M104 S200", 0.), ("fan set", "M106 S128", 128 / 255.)):
@@ -417,7 +422,7 @@ class BoxFlowTests(checks.FlowTestCase):
     def test_a_load_from_an_empty_slot_stops_and_flow_stop_turns_the_heater_off(self):
         """A load of a slot with nothing at its inlet stops with QDE_004_005 after the nozzle has heated, and nothing
         on the touchscreen or in Fluidd offered a way on (2026-10-31). FLOW_STOP has to end it with the heater off."""
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot1"}, loaded_slot=EMPTY_SLOT,
                                hub=None, inlets=frozenset({"slot0"}))
@@ -439,7 +444,7 @@ class BoxFlowTests(checks.FlowTestCase):
         printer until the operator's emergency stop (operator klippy.log, Plus 5, 2026-12-09). Off, a Box slot's load
         moves and heats nothing and says to turn the Box on; a slot loaded before the switch went off still unloads,
         and an eject still runs."""
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             with self.subTest(printer=printer_id, case="load"):
                 box = BoxSetup(boxes=1, enable_box=0, tools={0: "slot0", 1: "slot1"}, loaded_slot=EMPTY_SLOT,
                                hub=None)
@@ -474,7 +479,7 @@ class BoxFlowTests(checks.FlowTestCase):
         says, here a Box slot left from before the Box's tube came off. It heats, then checks for filament every
         5 s until it's pushed into the toolhead, pushes it through at the chute, wipes, and ends with the heater
         off and the external spool recorded as loaded. No Box slot moves, with Use QIDI Box on or off."""
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             for enabled in (0, 1):
                 with self.subTest(printer=printer_id, use_qidi_box=enabled):
                     box = BoxSetup(boxes=1, enable_box=enabled, tools={0: "slot0"}, loaded_slot="slot0", hub=None,
@@ -507,7 +512,7 @@ class BoxFlowTests(checks.FlowTestCase):
     def test_an_external_spool_unload_on_a_box_printer_cuts_and_parks(self):
         """With the external spool loaded (last_load_slot slot16) an unload runs QIDI's external flow 7: park at the
         chute, cut and pull 60 mm back, wipe, and park with the heater off."""
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 box = BoxSetup(boxes=1, enable_box=0, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT, hub=None)
                 printer = self.printer(printer_id, box)
@@ -523,7 +528,7 @@ class BoxFlowTests(checks.FlowTestCase):
         external spool was fed by hand: QIDI's decision runs no flow and says `传感器状态错误，请先清理耗材。`
         (operator klippy.log, issue 380, 2026-11-30). The filament can't be the Box's, so the unload records the
         external spool and runs QIDI's external flow 7."""
-        for printer_id in FIRMWARE:
+        for printer_id in PRINTERS:
             with self.subTest(printer=printer_id):
                 box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", hub=None,
                                inlets=frozenset({"slot0"}))

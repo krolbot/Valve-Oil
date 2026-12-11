@@ -7,12 +7,7 @@ The installer SHALL identify the printer from its detected supported firmware, s
 - **WHEN** installation starts on firmware declared for a printer in `installer/package.yaml`
 - **THEN** exactly one complete firmware-scoped variant is selected for every required target
 - **AND** configuration, managed-source expectations, and stock snapshots come from that printer's baseline
-- **AND** the managed macro tree is the common Valve Oil macros, less the common files the printer lists in `omit_common_macros`, plus that printer's macro folder, which provides the same macro names on every printer and no file that the common macros also provide
-
-#### Scenario: A printer omits common macro files
-- **WHEN** a printer lists common macro files in `omit_common_macros`
-- **THEN** install, update, drift detection, postflight, and the bundle builder neither install nor require those files on that printer
-- **AND** a manifest that omits a file the common macros don't require, or lists one twice, and a printer folder that provides an omitted file, are refused
+- **AND** the managed macro tree is the common Valve Oil macros plus that printer's macro folder, which provides the same macro names on every printer and no file that the common macros also provide
 
 #### Scenario: Preflight checks only what every printer has
 - **WHEN** preflight checks the stock configuration
@@ -331,13 +326,13 @@ The package SHALL let the operator install, update, and remove the add-ons pinne
 ## ADDED Requirements
 
 ### Requirement: QIDI Q2 support
-The installer SHALL admit QIDI Q2 firmware `01.01.03.04` as the Q2, under firmware key `q2-01.01.03.04`, with its stock snapshot, source-patch expectations, guarded-patch variants, and macro folder. It SHALL apply firmware and host fixes built for other printers to a Q2 only where that Q2's hardware, firmware image, bootloader, or kernel is recognized for them, and SHALL leave out of its tree the common macro files `installer/package.yaml` lists in its `omit_common_macros`.
+The installer SHALL admit QIDI Q2 firmware `01.01.03.04` as the Q2, under firmware key `q2-01.01.03.04`, with its stock snapshot, source-patch expectations, guarded-patch variants, and macro folder. It SHALL apply firmware and host fixes built for other printers to a Q2 only where that Q2's hardware, firmware image, bootloader, or kernel is recognized for them,.
 
 #### Scenario: Q2 firmware selects the Q2 baseline
 - **WHEN** installation starts on firmware `01.01.03.04` whose firmware manifest SOC file starts with `QD_Q2_SOC_`
 - **THEN** the Q2 stock snapshot, the Q2 variant of every guarded patch, the Q2 `homing.py` source patch, and `installer/klipper/printers/q2/` are used
 - **AND** a guarded patch with no Q2 variant leaves the Q2's value unchanged
-- **AND** QIDI's Q2 `RESUME`, `PAUSE`, `CANCEL_PRINT`, `CUT_FILAMENT_1`, `MOVE_TO_TRASH`, `M106`, `M107`, `M84`, `homing_override`, `_lazy_home_inner`, `save_zoffset`, `set_zoffset`, and `SHAPER_CALIBRATE` are removed from `gcode_macro.cfg` by guarded deletions and provided by Valve Oil's macros and the Q2 compatibility file, its `filament_switch_sensor` is removed from `printer.cfg` as on the other printers, and uninstall puts them back
+- **AND** QIDI's Q2 `RESUME`, `PAUSE`, `CANCEL_PRINT`, `CUT_FILAMENT_1`, `MOVE_TO_TRASH`, `M106`, `M107`, `M84`, `homing_override`, `_lazy_home_inner`, `save_zoffset`, `set_zoffset`, `SHAPER_CALIBRATE`, `M603`, and `M604` are removed from `gcode_macro.cfg` by guarded deletions and provided by Valve Oil's macros and the Q2 compatibility file, its `filament_switch_sensor` is removed from `printer.cfg` as on the other printers, and uninstall puts them back
 
 #### Scenario: The Q2's camera entry streams
 - **WHEN** Moonraker's camera entry on a Q2 is QIDI's, named `Qidi` where the other printers' is `qidi`, with QIDI's snapshot-polling viewer
@@ -352,10 +347,9 @@ The installer SHALL admit QIDI Q2 firmware `01.01.03.04` as the Q2, under firmwa
 - **WHEN** the common macros, the project's Q2 slicer packs, or QIDI's Q2 macros call a stock macro name that the Q2's stock configuration does not define
 - **THEN** the Q2 macro folder's compatibility file defines it, so no call reaches a name nothing defines
 
-#### Scenario: Q2 tree leaves out unchecked modules
+#### Scenario: Q2 tree holds every common macro file
 - **WHEN** install or update builds the Q2's managed macro tree
-- **THEN** it holds none of `box_flow_recovery.cfg`, `box_spool_roll.cfg`, or `cold_cut.cfg`
-- **AND** every other common macro file, the RFID and BOX485 modules included, is installed as on the other printers
+- **THEN** every common macro file, the RFID and BOX485 modules included, is installed as on the other printers
 
 #### Scenario: Q2 boards and host fixes
 - **WHEN** install, update, or a firmware tool runs on a Q2

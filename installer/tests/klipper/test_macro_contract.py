@@ -167,33 +167,66 @@ class MacroContractTests(unittest.TestCase):
 
     def test_cuts_press_the_cutter_only_through_the_strike(self):
         # _VO_CUTTER_STRIKE lets the pull-back through with the nozzle cold and leaves the cutter after an error,
-        # so neither can leave the toolhead pressed against the cutter. A printer whose tree leaves out vo_cold_cut,
-        # which runs the strike, keeps QIDI's cut, which never moves the extruder.
+        # so neither can leave the toolhead pressed against the cutter.
         for printer in NEWEST_STOCK:
-            strikes = 0 if "cold_cut.cfg" in _omitted_common_macros(printer) else 1
             for section in ("gcode_macro CUT_FILAMENT_1", "gcode_macro _VO_CUT_FILAMENT_MOTION"):
                 with self.subTest(printer=printer, section=section):
                     gcode = self._section_gcode(PRINTER_MACRO_ROOT / printer / "nozzle_motion.cfg", section)
                     self.assertEqual(len(re.findall(r"^\s*_VO_CUTTER_STRIKE EXIT_X=\S+ EXIT_F=\S+\s*$", gcode, re.M)),
-                                     strikes)
+                                     1)
                     self.assertNotRegex(gcode, r"(?m)^\s*G1\b.*\sE-?[\d.]")
 
     def test_q2_cut_keeps_qidis_presses_without_moving_the_extruder(self):
-        # A retract fails on a cold nozzle and stops the cut, and the Q2's _CG28 is a full home with a Z probe, so
-        # QIDI's Q2 cut has neither; both copies keep its moves.
+        # QIDI's Q2 cut moves no filament, and the Q2's _CG28 is a full home with a Z probe, so both copies keep its
+        # moves, speeds and holds, with the strike's presses and the move off the cutter at QIDI's 3000 mm/min.
         stock_cut = _commands(self._q2_stock("CUT_FILAMENT_1"))
         path = PRINTER_MACRO_ROOT / "q2/nozzle_motion.cfg"
         # QIDI's home when X and Y aren't both homed is a lazy home here, which also homes an axis whose position
         # a stopped home made up. The lazy home sets absolute moves only when it homes, so the copy sets them itself.
         self.assertEqual(stock_cut[:3], list(Q2_STOCK_XY_HOME))
         stock_cut = ["G28 O X Y", *stock_cut[3:]]
-        self.assertEqual(_commands(self._section_gcode(path, "gcode_macro CUT_FILAMENT_1")),
-                         [stock_cut[0], "G90", *stock_cut[1:]])
-        motion = _commands(self._section_gcode(path, "gcode_macro _VO_CUT_FILAMENT_MOTION"))
+        cut = _commands(self._expand_cutter_strike(path, self._section_gcode(path, "gcode_macro CUT_FILAMENT_1")))
+        self.assertEqual(cut, [stock_cut[0], "G90", *stock_cut[1:]])
+        motion = _commands(self._expand_cutter_strike(
+            path, self._section_gcode(path, "gcode_macro _VO_CUT_FILAMENT_MOTION")))
         start = motion.index(stock_cut[0])
         self.assertEqual(motion[start:start + len(stock_cut)], stock_cut)
         for cut in (stock_cut, motion):
             self.assertFalse([line for line in cut if re.search(r"\bE-?\d|_CG28|M8[23]\b", line)])
+
+    def test_q2_touchscreen_unload_and_load_never_home_z(self):
+        # QIDI's Q2 M603 and M604 start with _CG28, a full home that probes Z at the bed's centre, onto a print
+        # still on the plate. The unload goes through QIDI's Box flows, which Valve Oil runs cold between prints
+        # and lets home only X and Y; the load is QIDI's with its home only X and Y. E_UNLOAD and E_LOAD, which no
+        # Q2 module registers, are gone. The touchscreen's states and messages stay as QIDI sends them.
+        path = PRINTER_MACRO_ROOT / "q2/stock_compat.cfg"
+        stock_unload = _commands(self._q2_stock("M603"))
+        unload = _commands(self._section_gcode(path, "gcode_macro M603"))
+        self.assertEqual([line for line in unload if line.startswith(("SET_PRINT_", "M118"))],
+                         [line for line in stock_unload if line.startswith(("SET_PRINT_", "M118"))])
+        self.assertIn("UNLOAD_FILAMENT_CONTROL SLOT=16", unload)
+        self.assertFalse([line for line in unload
+                          if re.match(r"(G28|_CG28|G1|M10[49]|E_UNLOAD|CUT_FILAMENT)\b", line)])
+
+        stock_load = _commands(self._q2_stock("M604"))
+        self.assertEqual(stock_load.count("_CG28"), 1)
+        box = next(i for i, line in enumerate(stock_load) if line.startswith("{% if printer.save_variables"))
+        self.assertEqual(stock_load[box + 1:box + 4], ["M118 check box filament", "E_LOAD SLOT=16 S={hotendtemp}",
+                                                     "{% endif %}"])
+        expected = stock_load[:box] + stock_load[box + 4:]
+        expected[expected.index("_CG28")] = "G28 O X Y"
+
+        def squeeze(lines):
+            # Spacing only: QIDI writes `mode ==1`.
+            return [re.sub(r"\s+", " ", re.sub(r"\s*==\s*", " == ", line)) for line in lines]
+
+        load = _commands(self._section_gcode(path, "gcode_macro M604"))
+        # QIDI's two mode == 0 blocks, which nothing between them separates any more, are one here.
+        merged = squeeze(expected)
+        first_end = merged.index("{% endif %}")
+        self.assertEqual(merged[first_end + 1], "{% if mode == 0 %}")
+        del merged[first_end:first_end + 2]
+        self.assertEqual(squeeze(load), merged)
 
     def test_q2_chute_wiper_and_scrape_moves_follow_qidis_q2_macros(self):
         km = self._km_globals("q2")
@@ -814,10 +847,6 @@ class MacroContractTests(unittest.TestCase):
             if section_name.lower() == name.lower():
                 return "\n".join(line for _, line in extract_gcode_lines(lines, header_index + 1, end_index))
         self.fail(f"Missing section [{name}] in {path}")
-
-
-def _omitted_common_macros(printer):
-    return next(item for item in load_package_manifest().printers if item.id == printer).omit_common_macros
 
 
 class _MacroRun:

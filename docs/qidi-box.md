@@ -6,7 +6,7 @@ The **QIDI Box** card in [this project's Fluidd](fluidd.md) shows every Box's sl
 
 This page covers what Valve Oil changes for the Box.
 
-**On the Q2,** Valve Oil leaves out these modules: the recovery for [failed Box loads and unloads](#failed-box-loads-and-unloads), which also runs the [part fan during nozzle wipes](#nozzle-wipes-after-loads-and-unloads), [keeping tool changes to prints](#tool-changes-outside-a-print), [cold unloads and ejects](#unloading-and-ejecting-cold), [turning spools while the Box heats](#turning-spools-while-the-box-heats), and the [cold cut](#cutting-the-filament), which also moves the toolhead off the cutter when a cut stops with an error. Its USB Boxes keep QIDI's firmware; see [Board firmware](firmware.md#qidi-box-firmware).
+**On the Q2,** the USB Boxes keep QIDI's firmware. See [Board firmware](firmware.md#qidi-box-firmware).
 
 ## Tool mapping
 
@@ -220,11 +220,9 @@ EJECT_FILAMENT_CONTROL SLOT=1
 UNLOAD_FILAMENT_CONTROL SLOT=16
 ```
 
-Slot 16 is the external spool. You can unload while a finished print cools on the bed. QIDI's loads and unloads home only X and Y, never Z, so the nozzle doesn't come down onto the part.
+Slot 16 is the external spool. On the Q2, the touchscreen's unload runs `UNLOAD_FILAMENT_CONTROL SLOT=16`, which unloads the external spool or the Box slot loaded, and its load homes only X and Y. You can unload while a finished print cools on the bed. QIDI's loads and unloads home only X and Y, never Z, so the nozzle doesn't come down onto the part.
 
 Between prints, an unload or eject, and a load that cuts first, lowers the bed before the toolhead moves, so a nozzle left down on the bed or a part doesn't drag across it. With Z homed and the nozzle less than 10 mm above the bed, the bed drops to 10 mm. If Z isn't homed, as after a failed print start, the bed moves 10 mm down from wherever it is, and Z stays unhomed.
-
-On the Q2, which leaves out the module behind both, the bed isn't lowered before an unload, an eject, or a load that cuts first, and a home inside a Box load or unload isn't kept to X and Y.
 
 `COLD=1` asks for a cold unload and says why when it can't be one. `COLD=0` heats the nozzle as QIDI does. **Unload** and **Eject** on the QIDI Box card, and the external spool's **Unload**, send `COLD=1` unless a print is paused. With no heat there's no ooze, so QIDI's wait and nozzle wipe at the end of a Box unload are skipped.
 

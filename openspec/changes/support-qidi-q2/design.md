@@ -29,13 +29,14 @@ Evidence lives in `openspec/observations/qidi-platform.md` under QIDI Q2: QIDI's
 **Non-Goals:**
 
 - Faster Q2 homing, cuts, chute moves, or top speed. They stay QIDI's until measured on a Q2; probing travel, which was measured, runs at 500 mm/s.
-- Box features on the Q2. The common macro files the Q2's `omit_common_macros` lists stay out of its tree until checked against the Q2's Box code.
+- Valve Oil's Box load and unload motion settings (`VO_BOX_MOTION`) on the Q2. No load or unload has been traced on its `box_stepper.so` build, so the Q2 keeps QIDI's.
 - Installer screens laid out for the 480x272 panel. The 800x480 screens are shrunk to it instead.
 
 ## Decisions
 
 - **Compatibility file, not a second macro library.** The Q2 folder's `stock_compat.cfg` defines only the stock names that the common macros, the Q2 packs, and QIDI's own Q2 macros call. A call-graph test checks that every called name resolves on each printer.
-- **Per-printer omissions where the tree is assembled.** `omit_common_macros` drops files where the common and printer trees merge and subtracts them from the required files, so install, drift detection, postflight, and the bundle check agree.
+- **Every common macro file on every printer.** The Q2's `multi_color_controller.so` is the Max 4 `01.01.07.02` build, and the QIDI Klipper files the Box flow recovery checks or wraps (`virtual_sdcard.py`, `exclude_object.py`, `gcode_move.py`, `toolhead.py`) are the Plus 5 `01.01.02.02` ones. Its own `box_extras.so` and `box_stepper.so` keep every method the flow recovery, the cold cut, and spool turning use, except `sync_unbind_extruder`, so a stopped unload unties the slot through its extruder stepper as that method does. The Q2's `RESUME_PRINT` has no `saved_extruder_temp`, which QIDI's unload reads when a flow has no temperature, so a cold flow lends it the 0 the other printers' `RESUME_PRINT` starts with, for the `M109` it skips. The Q2 has no `box_autofeed`, so the auto-feed guards have nothing to act on there. QIDI's Q2 cut moves no filament, so its strike has no pull-back.
+- **The Q2's touchscreen unload and load home only X and Y.** QIDI's Q2 `M603` and `M604` start with `_CG28`, a full home that probes Z on the Q2, and with a Box call `E_UNLOAD` and `E_LOAD`, which no Q2 module registers. The replacements home only X and Y, and the unload runs `UNLOAD_FILAMENT_CONTROL SLOT=16`, as the VO screen's unload does, so it runs cold between prints.
 - **Shared preflight, per-printer patches.** Firmwares split their stock macros into different files, so the shared preflight checks only what every printer has, and the guarded patches, scoped by firmware, check each printer's macro files. Nothing Valve Oil installs calls stock `G29` or `PRINT_START`, so the checks dropped for them need no patch.
 - **Shake less hard rather than raise `max_accel`.** The Q2's `SHAPER_CALIBRATE` keeps QIDI's range at 130 mm/s² per Hz, 130 × 150 + 400 = 19900 mm/s², so the sweeping test runs within QIDI's `max_accel` instead of refusing QIDI's `FREQ_END`. The Q2 profile sets no `resonance_sweep_max_accel`: the sweeping test ran on one Q2 at 130 mm/s² per Hz without a skipped step.
 - **Profile values over printer checks.** `pause_state` and `chamber_max_temp` are printer profile values; printers without them behave as before.
@@ -50,6 +51,6 @@ Evidence lives in `openspec/observations/qidi-platform.md` under QIDI Q2: QIDI's
 
 ## Risks / Trade-offs
 
-- Some features are not yet verified on a Q2, among them the QIDI Studio pack, automatic updates, a boot logo write that fails and is undone or put back by the next run, the omitted Box modules, a Box change with the printer off under Valve Oil's Box monitor, `TEST_RESONANCES` on its own, `EXCITATE_AXIS_AT_FREQ`, `AXES_MAP_CALIBRATION`, `VO_SHAKETUNE_HOLD`, and joining a ZeroTier network.
+- Some features are not yet verified on a Q2, among them the QIDI Studio pack, automatic updates, a boot logo write that fails and is undone or put back by the next run, the Box flow recovery, cold cut, and spool turning with a USB Box, the touchscreen's cold unload without a Box, a Box change with the printer off under Valve Oil's Box monitor, `TEST_RESONANCES` on its own, `EXCITATE_AXIS_AT_FREQ`, `AXES_MAP_CALIBRATION`, `VO_SHAKETUNE_HOLD`, and joining a ZeroTier network.
 - The route through `mks` is chosen on `sudo`'s English refusal message, read with `LC_ALL=C`; a `sudo` whose C-locale messages differ leaves the run on `qidi`'s `sudo`, which then fails. The `mks` default is public, as `qidi`'s is.
 - The compatibility file stands in for vendor macros that QIDI's Q2 firmware lacks; the QIDI Studio pack has not yet run through them on a Q2.

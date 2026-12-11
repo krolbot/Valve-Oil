@@ -45,28 +45,19 @@ def collect_source_hashes(
 
 
 
-# The common macros and the printer's own macros install into one tree, so no file may come from both. Common files
-# the printer omits are neither installed nor required on it.
+# The common macros and the printer's own macros install into one tree, so no file may come from both.
 def managed_tree_source_files(installer_root: Path, manifest: Manifest, firmware_version: str) -> dict[Path, Path]:
     common_root, printer_root = (installer_root / source for source in manifest.managed_tree_sources(firmware_version))
-    printer = manifest.printer_for_firmware(firmware_version)
-    omitted = set(printer.omit_common_macros)
     files: dict[Path, Path] = {}
     for source_root in (common_root, printer_root):
         for item in validate_managed_tree_source(source_root):
             rel = item.relative_to(source_root)
-            if rel.as_posix() in omitted:
-                if source_root == printer_root:
-                    raise ManagedTreeSourceError(
-                        f"Printer {printer.id} omits common macro {rel.as_posix()}, which its own macros provide."
-                    )
-                continue
             if rel in files:
                 raise ManagedTreeSourceError(
                     f"Managed-tree sources both provide {rel.as_posix()}: {files[rel]} and {item}"
                 )
             files[rel] = item
-    missing_required = sorted(set(manifest.managed_tree.required_files) - omitted - {rel.as_posix() for rel in files})
+    missing_required = sorted(set(manifest.managed_tree.required_files) - {rel.as_posix() for rel in files})
     if missing_required:
         raise ManagedTreeSourceError(
             "Managed-tree source is missing required file(s): "

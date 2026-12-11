@@ -107,8 +107,12 @@ HOOKS = {
                     "multi_color_controller.TaskQueueManager.start_flow",
                     "multi_color_controller.MultiColorController.cmd_T_MANAGER",
                     "multi_color_controller.BoxAdapterV1.unload_filament",
-                    "box_extras.BoxExtras._pause_print_retry_flow"),
+                    "box_extras.BoxExtras._pause_print_retry_flow",
+                    "box_stepper.BoxExtruderStepper.extruder_unload_single_func",
+                    "box_stepper.BoxExtruderStepper.disable_stepper"),
         "status": TASK[:3] + ("print_stats.state", "save_variables.variables.last_load_slot"),
+        # A stopped unload only switches the slot's motor off here; 01.01.03.04's build lacks it too.
+        "missing": ("box_stepper.BoxExtruderStepper.sync_unbind_extruder",),
         "unproven": ("FLOW_MAP", "method_map", "is_cancelled"),
     },
     # It reads box_extras' b_endstop_state, which the Q2 build reports under this status key; the values it takes on

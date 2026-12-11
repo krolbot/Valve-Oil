@@ -4,7 +4,7 @@ import ast
 import re
 import tempfile
 import unittest
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
@@ -14,7 +14,6 @@ from installer.runtime.manifest import (
     select_patch_variant,
     source_patch_variants_for_firmware,
 )
-from installer.runtime.mirror import managed_tree_source_files
 from installer.tests.helpers import REPO_ROOT
 from scripts.check_slicer_macros import iter_commands as iter_slicer_commands
 from scripts.check_slicer_macros import iter_slicer_files
@@ -187,15 +186,13 @@ class MacroCallGraphTests(unittest.TestCase):
                 self.assertEqual(sorted({f"{relative(c.path)}:{c.line_number}: {c.name}" for c in calls}), [])
 
     def test_python_module_call_fails_when_its_macro_is_missing(self):
-        manifest = load_package_manifest()
-        q2 = next(printer for printer in manifest.printers if printer.id == "q2")
-        enabled = replace(q2, omit_common_macros=tuple(name for name in q2.omit_common_macros if name != "cold_cut.cfg"))
-        edited = replace(manifest, printers=tuple(enabled if printer is q2 else printer for printer in manifest.printers))
-        firmware = q2.firmware[0]
-        stock_files, deleted, texts = stock_and_installed_files("q2", firmware)
-        macro_files = managed_tree_source_files(REPO_ROOT / "installer", edited, firmware).values()
-        files = unique_paths((*stock_files, *(path for path in macro_files if path.suffix == ".cfg")))
-        calls = unresolved_module_calls(build_macro_tree(files, deleted, texts), firmware, known_names())
+        # vo_cold_cut presses the cutter through the printer's strike macro, so a printer folder without one would
+        # stop every cut at the cutter.
+        firmware = next(printer for printer in load_package_manifest().printers if printer.id == "q2").firmware[0]
+        files, deleted, texts = stock_and_installed_files("q2", firmware)
+        motion = (REPO_ROOT / "installer/klipper/printers/q2/nozzle_motion.cfg").resolve()
+        tree = build_macro_tree(files, deleted | {(motion, "gcode_macro _vo_cutter_strike_motion")}, texts)
+        calls = unresolved_module_calls(tree, firmware, known_names())
         self.assertEqual({call.name for call in calls} - set(BUILT_IN_COMMANDS["q2"]), {"_VO_CUTTER_STRIKE_MOTION"})
 
     def test_q2_motors_off_is_valve_oils_alone(self):

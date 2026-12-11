@@ -4,8 +4,6 @@
 
 These are installed whether or not you choose the optional OS optimizations, and uninstall puts QIDI's original behavior back.
 
-On the Q2, which leaves out the Box flow recovery, the fixes for `FLOW_STOP`, stranded Box filament, `Step EXT_WIPE failed`, failed filament changes, and cancelled parts after a power loss aren't installed; see [QIDI Box](qidi-box.md).
-
 ## The real error instead of `MCU shutdown`
 
 When Klipper stopped on an error, such as a heater or fan fault or a lost Box connection, QIDI's print status module could crash Klipper during the shutdown, so the screen, Fluidd, and slicers showed only `MCU shutdown`. Now the original reason stays on screen. `FIRMWARE_RESTART` recovers as usual.

@@ -200,15 +200,6 @@ def parse_manifest(raw: Any) -> Manifest:
         extra_modules=extra_modules,
     )
 
-    for printer in printers:
-        for name in sorted(set(printer.omit_common_macros)):
-            if name not in install.managed_tree.required_files or "/" in name:
-                raise ManifestValidationError(
-                    f"Printer {printer.id} omit_common_macros names {name}, which is not a required common macro file."
-                )
-            if printer.omit_common_macros.count(name) > 1:
-                raise ManifestValidationError(f"Printer {printer.id} omit_common_macros lists {name} twice.")
-
     patches_raw = _require_mapping(raw, "patches")
     patch_specs: list[PatchSpec] = []
     seen_patch_ids: set[str] = set()
@@ -377,7 +368,6 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
             firmware_key_prefix=key_prefix,
             restore_sets=_parse_restore_sets(item, printer_id, soc_file_prefix, firmware, key_prefix,
                                              target_firmware),
-            omit_common_macros=tuple(_optional_list_of_str(item, "omit_common_macros")),
             support=support,
             ethernet_port=_require_bool(item, "ethernet_port") if "ethernet_port" in item else True,
             vo_screen_default=vo_screen_default,

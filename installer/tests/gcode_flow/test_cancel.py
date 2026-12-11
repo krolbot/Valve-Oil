@@ -21,6 +21,7 @@ PRINT = "\n".join(["G1 X100 Y100 E1 F3000", "G1 X120 Y100 E1 F3000", "_TEST_STOP
 
 class CancelTests(checks.FlowTestCase):
     error_printers = FIRMWARE
+    box_unload_printers = FIRMWARE
 
     def printer(self, printer_id):
         # QIDI's _HOME_STATE flag (Plus 5 and Smart 5), which only QIDI's Z homing sets, stays 0 as after a power-loss
@@ -302,7 +303,7 @@ class CancelTests(checks.FlowTestCase):
         with SET_FAN_SPEED. Any part fan SET_FAN_SPEED ends the cancel's cooldown now, so without exempting the Box's
         own fan changes, unloading after a cancel put the fan back to the cooldown's full speed with nothing left to
         turn it off."""
-        for printer_id in FIRMWARE:
+        for printer_id in self.box_unload_printers:
             for unload in ("UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0", "UNLOAD_FILAMENT_CONTROL SLOT=0"):
                 with self.subTest(printer=printer_id, unload=unload):
                     printer = FlowPrinter(printer_id, box=BoxSetup(**LOADED))
@@ -320,6 +321,7 @@ class Q2CancelTests(CancelTests):
     behind the bed that the toolhead may enter and leave only straight along Y."""
 
     error_printers = ("q2",)
+    box_unload_printers = ("q2",)
 
     def single_axis(self, moves):
         for move in moves:

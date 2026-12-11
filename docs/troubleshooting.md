@@ -205,13 +205,13 @@ To check a log someone sent, run `python3 scripts/check_klippy_log.py klippy.log
 
 ### Box unload stopped inside a cancelled part
 
-A filament change ran inside a part you'd cancelled, and its moves were dropped, so the filament wasn't cut or pulled back. The current release lets a filament change's moves through a [cancelled part](qidi-box.md#filament-changes-inside-a-cancelled-part). If Diagnostics says it needs attention, update Valve Oil. On the Q2, which leaves out the Box flow recovery, these moves are still dropped, and updating doesn't change that. To free the filament, see [Filament caught at the toolhead](qidi-box.md#filament-caught-at-the-toolhead).
+A filament change ran inside a part you'd cancelled, and its moves were dropped, so the filament wasn't cut or pulled back. The current release lets a filament change's moves through a [cancelled part](qidi-box.md#filament-changes-inside-a-cancelled-part). If Diagnostics says it needs attention, update Valve Oil. To free the filament, see [Filament caught at the toolhead](qidi-box.md#filament-caught-at-the-toolhead).
 
 ### Box slot step clock
 
 The Box's slot motor timing got out of step with Klipper's, so an unload pulled that slot back late or in bursts and the toolhead sensor never cleared. Diagnostics names the slot and how far off it was. It also shows **A slot's step clock was reset during a Box feed** when a load or unload homed another slot while the Box was feeding.
 
-The current release lines the timing back up before each unload, so this needs nothing from you. If Diagnostics says it needs attention, update Valve Oil. Until then, restarting Klipper clears it until the next print start. On the Q2, which leaves out the Box flow recovery, nothing lines the timing up before an unload.
+The current release lines the timing back up before each unload, so this needs nothing from you. If Diagnostics says it needs attention, update Valve Oil. Until then, restarting Klipper clears it until the next print start. On the Q2, which has no QIDI Box auto-feed, nothing lines the timing up before an unload.
 
 ### The Box switched off a slot motor Klipper had on
 

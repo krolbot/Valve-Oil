@@ -260,8 +260,6 @@ def validate_source_payloads(manifest) -> None:
 
 # A printer's compatibility file supplies stock macros its own firmware lacks, so its sections are that printer's only.
 STOCK_COMPAT_FILE = "stock_compat.cfg"
-# The cutter strike runs only through vo_cold_cut, so a printer whose tree leaves that out has no strike.
-STRIKE_SECTION = "[gcode_macro _vo_cutter_strike_motion]"
 
 
 def printer_macro_sections(manifest, printer) -> set[str]:
@@ -269,8 +267,7 @@ def printer_macro_sections(manifest, printer) -> set[str]:
     left out: they add options to the printer's own stock driver sections, which differ by printer. So are bed screw
     positions, which only printers with measured screws have, the mainboard temperature sensor, which only the
     GD32F425 mainboards whose firmware has been checked have (not the Smart 5's or the Q2's), the Max 4's hotend fan
-    pin and mainboard fan speed settings ([vo_max4_fans]), and the compatibility file's sections. A printer that
-    leaves cold_cut.cfg out of its tree counts as defining the strike motion."""
+    pin and mainboard fan speed settings ([vo_max4_fans]), and the compatibility file's sections."""
     _, printer_source = manifest.managed_tree_sources(printer.firmware[0])
     sections = {
         line.strip().lower()
@@ -281,8 +278,6 @@ def printer_macro_sections(manifest, printer) -> set[str]:
             ("[tmc", "[screws_tilt_adjust]", "[adc_temperature gd32f425]", "[temperature_sensor mainboard_mcu]",
              "[vo_max4_fans]"))
     }
-    if "cold_cut.cfg" in printer.omit_common_macros:
-        sections.add(STRIKE_SECTION)
     return sections
 
 

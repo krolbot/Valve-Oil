@@ -250,8 +250,6 @@ class PrinterSpec:
     firmware_key_prefix: str = ""
     # QIDI's update folder for each package of each listed firmware, in name order (installer/usb/).
     restore_sets: tuple[RestoreSet, ...] = ()
-    # Common macro files this printer leaves out of its tree, so their Klipper modules never load on it.
-    omit_common_macros: tuple[str, ...] = ()
     # "official" or "community": releases may ship without being tested on a community printer; the installer
     # says so and the README lists it apart (docs/community-printers.md).
     support: str = "official"

@@ -989,6 +989,8 @@ class BoxFlowRecovery:
         fails itself."""
         for name in ("sync_unbind_extruder", "disable_stepper"):
             method = getattr(box_stepper, name, None)
+            if name == "sync_unbind_extruder" and not callable(method):
+                method = self._unbind_slot(box_stepper)
             if not callable(method):
                 continue
             try:
@@ -997,6 +999,15 @@ class BoxFlowRecovery:
                 logging.exception("vo_box_flow_recovery: %s of %s after the "
                                   "stopped unload failed", name,
                                   slot_label(slot))
+
+    @staticmethod
+    def _unbind_slot(box_stepper):
+        """The Q2's box_stepper build has no sync_unbind_extruder, so the
+        slot's extruder stepper is untied from the extruder directly, as that
+        method does on the other printers' builds; None without one."""
+        sync = getattr(getattr(box_stepper, "extruder_stepper", None),
+                       "sync_to_extruder", None)
+        return (lambda: sync("")) if callable(sync) else None
 
     def _reset_clock_before_sync(self, slot, box_stepper):
         """Reset the slot's step clock right before QIDI's unload ties the
@@ -1470,9 +1481,24 @@ class BoxFlowRecovery:
 
             if heat is not None:
                 self.gcode.register_command("M109", skip_heat)
+            resume = self.printer.lookup_object("gcode_macro RESUME_PRINT",
+                                                None)
+            # With the flow's temperature cleared, QIDI's unload step heats
+            # to RESUME_PRINT's saved_extruder_temp. The Q2's RESUME_PRINT
+            # has none, so a cold flow lends it the 0 the other printers'
+            # RESUME_PRINT starts with, for the M109 skipped here.
+            lent = resume is not None and \
+                "saved_extruder_temp" not in resume.variables
+            if lent:
+                resume.variables = dict(resume.variables,
+                                        saved_extruder_temp=0)
             try:
                 yield
             finally:
+                if lent:
+                    variables = dict(resume.variables)
+                    variables.pop("saved_extruder_temp", None)
+                    resume.variables = variables
                 if heat is not None:
                     self.gcode.register_command("M109", None)
                     self.gcode.register_command(

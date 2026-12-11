@@ -55,7 +55,6 @@ from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.compatibility import load_supported_upgrade_sources
 from installer.runtime.errors import (
     ActivePrintError,
-    ManagedTreeSourceError,
     PreflightTargetsError,
     PrinterStateError,
     UnsupportedFirmwareError,
@@ -637,6 +636,8 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 ("gcode_macro_m84", "gcode_macro M84"),
                 ("gcode_macro_lazy_home_inner", "gcode_macro _lazy_home_inner"),
                 ("gcode_macro_shaper_calibrate", "gcode_macro SHAPER_CALIBRATE"),
+                ("gcode_macro_m603", "gcode_macro M603"),
+                ("gcode_macro_m604", "gcode_macro M604"),
             )},
         }
 
@@ -668,13 +669,17 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         # No Q2 Box load has been traced, so no Box motion default is saved.
         self.assertNotRegex((config / "saved_variables.cfg").read_text(encoding="utf-8"),
                             r"(?m)^(vo|tltg)_box_\w+ =")
-        # Exactly the common files not yet checked on a Q2 are left out of its tree; every other one is installed.
+        # Every common file is installed on the Q2, as on the other printers.
         self.assertIn("switch_pin: !THR:PA1",
                       (config / "vo-macros/printer_profile.cfg").read_text(encoding="utf-8"))
         installed = set(os.listdir(config / "vo-macros"))
-        gated = {"box_flow_recovery.cfg", "box_spool_roll.cfg", "cold_cut.cfg"}
         common = {path.name for path in (REPO_ROOT / "installer" / self.manifest.managed_tree.source).iterdir()}
-        self.assertEqual(common - installed, gated)
+        self.assertEqual(common - installed, set())
+        # The touchscreen's unload and load home only X and Y.
+        compat = (config / "vo-macros/stock_compat.cfg").read_text(encoding="utf-8")
+        for section in ("gcode_macro M603", "gcode_macro M604"):
+            with self.subTest(section=section):
+                self.assertNotIn("_CG28", klipper_cfg.resolve_unique_section(compat, section).text)
         self.assertLessEqual({"box_rfid.cfg", "box485_monitor.cfg", "macro_status.cfg", "spoolman.cfg",
                               "klipper_fixes.cfg", "klipper_health.cfg",
                               "box_watch.cfg", "box_filament_guard.cfg", "box_eject.cfg", "box_heater_refresh.cfg",
@@ -685,7 +690,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         # stays within QIDI's max_accel.
         self.assertEqual(
             klipper_cfg.resolve_unique_section((config / "vo-macros/stock_compat.cfg").read_text(encoding="utf-8"),
-                                               "gcode_macro SHAPER_CALIBRATE").text.splitlines()[1:],
+                                               "gcode_macro SHAPER_CALIBRATE").text.split("\n\n")[0].splitlines()[1:],
             ["rename_existing: RESHAPER_CALIBRATE", "gcode:",
              "  # QIDI's own test, which runs where the sweeping test isn't installed, moves from a made-up position.",
              '  {% if printer["gcode_macro _vo_printer"].homing_positions_unknown %}',
@@ -781,60 +786,6 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 self.assertEqual([(item.section, item.reason) for item in raised.exception.report.patch_target_issues],
                                  [(section, "user_modified")])
                 self.assertEqual(snapshot_tree(printer_root / "config"), before)
-
-    def test_printer_can_leave_common_macros_out_of_its_tree(self):
-        # A common file left out never loads its [vo_...] section, so that module never hooks vendor code.
-        omitted = "box_slot_jog.cfg"
-        manifest = dataclasses.replace(self.manifest, printers=tuple(
-            dataclasses.replace(printer, omit_common_macros=(omitted,)) if printer.id == "plus5" else printer
-            for printer in self.manifest.printers
-        ))
-        printer_root, paths, _ = self._fixture("01.01.02.01", source_variant="sync-reset")
-        installed = printer_root / "config/vo-macros"
-        expected = {
-            path.name
-            for source in (manifest.managed_tree.source, "klipper/printers/plus5")
-            for path in (REPO_ROOT / "installer" / source).iterdir()
-        } - {omitted}
-
-        # An upgrade from a tree that had the file removes it without calling it drift.
-        self._run_install(paths)
-        self.assertTrue((installed / omitted).is_file())
-        for _ in range(2):
-            result = self._run_install(paths, manifest=manifest)
-            self.assertEqual(result.managed_tree_drift, ())
-            self.assertEqual({path.name for path in installed.iterdir()}, expected)
-        state = load_installed_state(printer_root / "config/vo_state.yaml")
-        self.assertEqual({Path(item.path).name for item in state.managed_tree.files}, expected)
-        self.assertTrue(all((paths.managed_klipper_root / module.destination).is_file()
-                            for module in manifest.install.extra_modules))
-
-        run_uninstall(
-            paths,
-            manifest,
-            self.compatibility,
-            PlainReporter(io.StringIO()),
-            input_stream=io.StringIO("Y\n"),
-            urlopen=self._fixture_urlopen(printer_root),
-        )
-        self.assertFalse(installed.exists())
-
-        # Other printers keep the file.
-        printer_root, paths, _ = self._fixture("01.01.07.01", source_variant="sync-reset")
-        self._run_install(paths, manifest=manifest)
-        self.assertTrue((printer_root / "config/vo-macros" / omitted).is_file())
-
-    def test_printer_cannot_leave_out_a_file_its_own_macros_provide(self):
-        manifest = dataclasses.replace(self.manifest, printers=tuple(
-            dataclasses.replace(printer, omit_common_macros=("homing.cfg",)) for printer in self.manifest.printers
-        ))
-        printer_root, paths, _ = self._fixture("01.01.02.01", source_variant="sync-reset")
-        before = snapshot_tree(printer_root / "config")
-
-        with self.assertRaisesRegex(ManagedTreeSourceError, "plus5.*homing.cfg"):
-            self._run_install(paths, manifest=manifest)
-
-        self.assertEqual(snapshot_tree(printer_root / "config"), before)
 
     def test_plus5_update_replaces_earlier_release_values_and_uninstall_restores_the_originals(self):
         firmware = "01.01.02.01"

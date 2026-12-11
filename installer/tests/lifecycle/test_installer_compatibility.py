@@ -83,11 +83,11 @@ class InstallerCompatibilityTests(unittest.TestCase):
             json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
         self.assertEqual(self.envelope.schema_version, 2)
-        self.assertEqual(len(self.envelope.allowed_patch_targets), 53)
+        self.assertEqual(len(self.envelope.allowed_patch_targets), 55)
         self.assertEqual(len(self.envelope.source_patches), 30)
         self.assertEqual(
             digest,
-            "24a1bb63c6ebcc949ee4f2623f896523d92cec8350551d250e3c76e442b8a6e6",
+            "3dfdd4d578d4f268883cf7f854df467103e5c02163430ac5001baba8325ecde4",
         )
 
     def test_json_twins_are_read_only_for_the_yaml_they_were_made_from(self) -> None:
@@ -163,39 +163,6 @@ class InstallerCompatibilityTests(unittest.TestCase):
                 broken["addons"]["catalog"] = [addon if item["id"] == "zerotier" else item for item in catalog]
                 with self.assertRaises(ManifestValidationError):
                     parse_manifest(broken)
-
-    def test_box_flow_recovery_is_installed_only_with_the_box_modules_it_needs(self) -> None:
-        needs = {"box_loaded_slot.cfg", "box_slot_jog.cfg", "cold_cut.cfg"}
-
-        def missing(omitted):
-            return set() if "box_flow_recovery.cfg" in omitted else needs & set(omitted)
-
-        raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text(encoding="utf-8"))
-        for printer in parse_manifest(raw).printers:
-            with self.subTest(printer=printer.id):
-                self.assertEqual(missing(printer.omit_common_macros), set())
-
-    def test_manifest_admits_only_known_common_macros_for_a_printer_to_leave_out(self) -> None:
-        raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text(encoding="utf-8"))
-        for omitted in (["box_feed_test.cfg"], ["../box_slot_jog.cfg"], ["box_slot_jog.cfg", "box_slot_jog.cfg"]):
-            with self.subTest(omitted=omitted):
-                printers = copy.deepcopy(raw["printers"])
-                printers[1]["omit_common_macros"] = omitted
-                with self.assertRaisesRegex(ManifestValidationError, f"plus5.*{omitted[0]}"):
-                    parse_manifest({**raw, "printers": printers})
-
-        printers = copy.deepcopy(raw["printers"])
-        printers[1]["omit_common_macros"] = ["box_slot_jog.cfg"]
-        self.assertEqual(parse_manifest({**raw, "printers": printers}).printers[1].omit_common_macros,
-                         ("box_slot_jog.cfg",))
-
-        omitted = {printer.id: printer.omit_common_macros for printer in parse_manifest(raw).printers}
-        self.assertEqual(omitted, {
-            "max4": (),
-            "plus5": (),
-            "smart5": (),
-            "q2": ("box_flow_recovery.cfg", "box_spool_roll.cfg", "cold_cut.cfg"),
-        })
 
     def test_preflight_checks_only_what_every_printer_has(self) -> None:
         # Each firmware splits its stock macros into different files; its guarded patches check those.
