@@ -358,15 +358,10 @@
     "delete_body": "Delete {{name}}? It can't be brought back.",
     "console_output": "Console output",
     "psd_sum": "Combined",
-    "apply_title": "Use this shaper on {{axis}}",
-    "apply_body": "Klipper uses {{type}} at {{freq}} Hz on {{axis}} at once. Save config keeps it in printer.cfg.",
-    "apply": "Use it",
-    "apply_shaper": "Use {{type}} {{freq}} Hz on {{axis}}",
     "for_performance": "For performance",
     "for_low_vibrations": "For low vibrations",
     "best_shaper": "Best shaper",
     "damping_ratio": "Damping ratio",
-    "main_resonance": "Main resonance",
     "chart_spectrum": "{{axis}} frequency response",
     "recommended_only": "Recommended shapers",
     "all_shapers": "All shapers",
@@ -462,13 +457,13 @@
     },
     "peaks": {
       "title": "Peaks and tap test",
-      "what": "The strongest resonances right now, each with its axis and damping ratio ζ. A lower ζ means the ringing lasts longer.",
+      "what": "The spectrum marks the strongest resonances right now with their frequency.",
       "use": "Tap test lists the resonances from one knock, without moving anything. Start it and tap the toolhead firmly once. Its main peaks should be close to what input shaper finds, and a new low peak after a change means something has loosened."
     },
     "input_shaper": {
       "title": "Input shaper",
       "what": "Sweeps X and Y through a range of frequencies, finds where the printer resonates, and picks the input shaper that cancels it with the least smoothing.",
-      "use": "Apply the recommended shaper, then save the config. Performance allows higher accelerations, and low vibrations gives the cleanest walls. Run it again after changing the toolhead, belts, or anything bolted to them."
+      "use": "Calibrate uses the low vibrations shaper on each axis and saves it to printer.cfg, so there's nothing else to do. Low vibrations gives the cleanest walls. Pick performance instead to allow higher accelerations, with a little more ringing. Run it again after changing the toolhead, belts, or anything bolted to them."
     },
     "belts": {
       "title": "Belts",
@@ -541,7 +536,6 @@
     "no_reports": "No reports yet.",
     "kind_calibration": "Calibration",
     "kind_verify": "Verification",
-    "open": "Open",
     "open_named": "Open {{name}}",
     "download_named": "Download {{name}}",
     "delete_named": "Delete {{name}}",

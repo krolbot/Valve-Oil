@@ -5,8 +5,9 @@
 // draws them: a sweep runs 8 times faster than on a printer. The results are
 // real ones the Rust analyzer wrote from synthetic captures, the UI's test fixtures
 // (src/components/tune/fixtures/shaketune/), whatever the command's parameters; the belts result gains an imbalance.
-// A result of each tool is there from the start. VO_SHAKETUNE_APPLY is answered by tune.mjs, which keeps the pending
-// SAVE_CONFIG items.
+// A result of each tool is there from the start. AXES_SHAPER_CALIBRATION then uses each axis's low vibrations shaper
+// and saves it, unless APPLY=0, and `shapers` names what each axis uses. VO_SHAKETUNE_APPLY is answered by tune.mjs,
+// which keeps the pending SAVE_CONFIG items and sets `shapers` through useShaper.
 import { readFileSync } from 'node:fs'
 
 const FOLDER = 'vo_shaketune'
@@ -38,15 +39,21 @@ const stamp = (d) => {
 export function install(fake) {
   const { set, pushConsole, rpcError } = fake
   const st = () => fake.state.status
-  let status = { active: false, tool: null, stage: null, phase: '', step: 0, steps: 0, hold: null, live: false, message: '', last_result: null, last_error: null }
+  // tune.mjs's [input_shaper].
+  const shapers = { x: { type: 'mzv', freq: 54.2, damping: 0.1 }, y: { type: 'mzv', freq: 41.0, damping: 0.1 } }
+  let status = { active: false, tool: null, stage: null, phase: '', step: 0, steps: 0, hold: null, live: false, message: '', last_result: null, last_error: null, shapers }
   const publish = (changes) => {
     status = { ...status, ...changes }
     set('vo_shaketune', status)
   }
-  fake.shaketune = { publish, status: () => status }
+  const useShaper = (axis, type, freq, damping) => {
+    status.shapers = { ...status.shapers, [axis]: { type, freq: Math.round(freq * 10) / 10, damping: damping ?? status.shapers[axis]?.damping ?? 0.1 } }
+    publish({ shapers: status.shapers })
+  }
+  fake.shaketune = { publish, status: () => status, useShaper }
 
-  const save = (result, label, ageDays = 0) => {
-    const when = new Date(Date.now() - ageDays * 86400e3)
+  const save = (result, label, ageDays = 0, at = null) => {
+    const when = at ?? new Date(Date.now() - ageDays * 86400e3)
     const name = `${stamp(when)}${label ? `-${label}` : ''}`
     const saved = { ...result, name, created: when.toISOString().slice(0, 19) }
     const path = `${FOLDER}/${result.tool}/${name}.json`
@@ -55,8 +62,9 @@ export function install(fake) {
   }
 
   // A result of each tool from the start, a few days old.
-  save(inputShaper('x'), 'X', 2)
-  save(inputShaper('y'), 'Y', 2)
+  const twoDaysAgo = new Date(Date.now() - 2 * 86400e3)
+  save(inputShaper('x'), 'x', 2, twoDaysAgo)
+  save(inputShaper('y'), 'y', 2, twoDaysAgo)
   save(belts(), null, 2)
   save(fixture('vibrations'), null, 3)
   save(fixture('axes_map'), null, 4)
@@ -75,7 +83,7 @@ export function install(fake) {
   const tester = () => ({ min_freq: 5, max_freq: 133.33, hz_per_sec: 1 })
 
   /** Each measure is [phase, run]; run() takes as long as the measurement does. */
-  async function run(tool, measures, analyze) {
+  async function run(tool, measures, analyze, after) {
     if (status.active) throw rpcError('A Shake&Tune test is already running')
     if (accel()?.holding) throw rpcError('A frequency hold is running')
     if (!homed()) throw rpcError('Must home axis first: 195.000 195.000 30.000 [0.000]')
@@ -91,11 +99,14 @@ export function install(fake) {
       pushConsole('// Analyzing the measurements')
       await sleep(1800)
       let last = null
-      for (const r of analyze()) {
-        const saved = save(...r)
+      const at = new Date()
+      const results = analyze()
+      for (const r of results) {
+        const saved = save(r[0], r[1], 0, at)
         for (const line of saved.summary) pushConsole(`// ${line}`)
         last = saved.path
       }
+      after?.(results.map((r) => r[0]))
       publish({ active: false, stage: null, phase: '', step: 0, steps: 0, message: '', last_result: last })
     } catch (e) {
       publish({ active: false, stage: null, phase: '', step: 0, steps: 0, message: '', last_error: e.message })
@@ -126,7 +137,18 @@ export function install(fake) {
       case 'AXES_SHAPER_CALIBRATION': {
         const axis = String(p.AXIS ?? 'all').toLowerCase()
         const axes = axis === 'all' ? ['x', 'y'] : [axis]
-        await run('input_shaper', axes.map((a) => sweep(a, p, a.toUpperCase())), () => axes.map((a) => [inputShaper(a), a.toUpperCase()]))
+        // Each axis's low vibrations shaper, or its best one, used and saved without a restart.
+        const apply = (results) => {
+          if (p.APPLY === '0') return
+          for (const r of results) {
+            const pick = r.data.recommended.find((x) => x.role === 'low_vibrations') ?? r.data.recommended.find((x) => x.role === 'best')
+            if (!pick) continue
+            useShaper(r.data.axis, pick.type, pick.freq, r.data.zeta)
+            pushConsole(`// Input shaper ${r.data.axis.toUpperCase()}: ${pick.type.toUpperCase()} at ${pick.freq.toFixed(1)} Hz, damping ${r.data.zeta.toFixed(3)}.`)
+          }
+          pushConsole('// Saved to printer.cfg.')
+        }
+        await run('input_shaper', axes.map((a) => sweep(a, p, a.toUpperCase())), () => axes.map((a) => [inputShaper(a), a]), apply)
         return true
       }
       case 'COMPARE_BELTS_RESPONSES':

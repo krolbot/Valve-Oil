@@ -58,12 +58,47 @@ Each tool run SHALL save one result per measured axis or test in `config/vo_shak
 - **WHEN** a vibrations profile finds no speed range to recommend
 - **THEN** the result says so, and still shows the measured energy
 
+### Requirement: Input shaper calibration uses and saves its shapers
+After `AXES_SHAPER_CALIBRATION` analyzes, each measured axis SHALL use its low vibrations shaper, or its best one where the analysis gives no performance choice, with the measured damping ratio, saved to `printer.cfg` without restarting Klipper. `VO_SHAKETUNE_APPLY` with `SAVE=1` SHALL save the same way. `vo_shaketune`'s status SHALL name the shaper type, frequency and damping ratio each of X and Y uses now.
+
+#### Scenario: Calibration ends
+- **WHEN** an input shaper calibration of X and Y ends with a recommendation for each axis
+- **THEN** each axis uses its low vibrations shaper at once, `printer.cfg` holds both, and Klipper doesn't restart
+
+#### Scenario: No recommendation for an axis
+- **WHEN** the analysis recommends no shaper for an axis
+- **THEN** that axis keeps its shaper, and the console names the axis
+
+#### Scenario: Calibration without applying
+- **WHEN** `AXES_SHAPER_CALIBRATION` runs with `APPLY=0`
+- **THEN** the shapers stay as they were
+
+#### Scenario: Klipper can't save without restarting
+- **WHEN** a shaper is used where Klipper has no way to save without restarting
+- **THEN** the shaper is in use and left for `SAVE_CONFIG`, and the console says so
+
 ### Requirement: Shake&Tune in Valve Oil UI
-Tune → Motion SHALL show Shake&Tune's tools on printers with a `[resonance_tester]` section. Each tool's row SHALL show its last result. Selecting a tool SHALL show its options, its saved values and its past results newest first, with open, download and delete. Running SHALL need a confirmation naming the moves. Starting SHALL be disabled while the printer prints or is busy. The tool that runs SHALL show its progress over the live accelerometer view.
+Tune → Motion SHALL show Shake&Tune's tools on printers with a `[resonance_tester]` section. Each tool's row SHALL show its last result, and the input shaper's row the shapers in use. Selecting a tool SHALL show its Run, its options closed under Advanced, its saved values and its past runs newest first, with open, download and delete. Running SHALL need a confirmation naming the moves. Starting SHALL be disabled while the printer prints or is busy.
+
+#### Scenario: Past input shaper runs
+- **WHEN** an input shaper calibration measured both axes
+- **THEN** its two results list as one run naming X and Y
+
+#### Scenario: Input shaper run
+- **WHEN** an input shaper run is shown
+- **THEN** Motion leads with the shaper each axis uses and whether it's saved, says whether the printer uses this run's shapers, and marks for each axis which of its recommended shapers is in use
+
+#### Scenario: Choosing the other recommended shaper
+- **WHEN** the operator presses Use on an axis's recommended shaper that isn't in use
+- **THEN** Klipper uses that shaper type, frequency and damping ratio for the axis at once and saves it to `printer.cfg` without restarting
+- **AND** Motion shows it in use in place of its Use button
+
+### Requirement: Motion shows a tool's result where the live view was
+The live accelerometer view SHALL show on Live and while a tool runs or a frequency is held, with the tool's progress over it. A selected tool SHALL otherwise show its opened run, or its newest, in the live view's place, and say what to do when it has none.
 
 #### Scenario: Operator runs a belt comparison from the card
 - **WHEN** the operator starts a belt comparison from Motion and confirms
-- **THEN** the command runs, Motion shows that it is running, and when it ends the new result opens under the panel with its charts
+- **THEN** the command runs, Motion shows the live view with its progress, and when it ends the new result replaces the live view with its charts
 
 #### Scenario: A sweep draws as it runs
 - **WHEN** the input shaper or belt comparison sweeps
@@ -75,15 +110,10 @@ Tune → Motion SHALL show Shake&Tune's tools on printers with a `[resonance_tes
 
 #### Scenario: Opening a result
 - **WHEN** the operator opens a result
-- **THEN** Motion draws the tool's charts under the panel:
+- **THEN** Motion draws the tool's charts where the live view was:
   - input shaper: the spectra with each shaper's response, the peaks, the damping ratio and the recommended shapers
   - belts: both belts' spectra with paired peaks, the similarity and the mechanical health
   - vibrations: energy by speed and angle, and the motor resonance
   - axes map: the detected `axes_map` with each axis's error
   - excitation: the spectrogram
 - **AND** any warning the analysis gave is shown with the result
-
-#### Scenario: Applying a recommended shaper
-- **WHEN** the operator applies an input shaper result's recommended shaper
-- **THEN** Klipper uses that shaper type and frequency for the axis at once
-- **AND** the pending-save notice offers to save it to `printer.cfg`

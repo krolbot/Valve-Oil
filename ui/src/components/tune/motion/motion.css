@@ -148,3 +148,11 @@
 
 .motion-fade { animation: motion-fade 0.35s ease; }
 @keyframes motion-fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+/* A tool's run in the main area, while nothing runs: what's in use, the run's choices, then its details. */
+.motion-result { gap: 14px; }
+.motion-inuse { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; font-size: 13.5px; }
+.motion-inuse b { font-weight: 800; margin-right: 2px; }
+.motion-axis-choice { display: grid; gap: 8px; align-content: start; padding: 12px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.motion-shaper-option { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); }
+.motion-shaper-option.on { box-shadow: inset 0 0 0 1px var(--green); background: var(--green-tint); }
