@@ -339,6 +339,7 @@ pub fn spool<A: Clone + PartialEq>(
         ink_3: t.ink_3,
         line_strong: t.line_strong,
         accent: t.accent,
+        scale: 1.0,
     }));
 }
 

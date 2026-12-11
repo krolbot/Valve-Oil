@@ -8,9 +8,12 @@ use super::step::{Item, Step};
 use crate::data::i18n::Language;
 use crate::gfx::canvas::Canvas;
 use crate::gfx::color::{Color, Theme};
-use crate::gfx::geom::{IRect, Rect};
+use crate::gfx::geom::{IRect, Rect, Scale};
+use crate::gfx::hash::FxHashMap;
 use crate::gfx::icons::Icons;
+use crate::gfx::image::Image;
 use crate::gfx::text::{Fonts, TextStyle};
+use std::rc::Rc;
 use std::time::Instant;
 
 /// Pixels drawn at a time: 32 KB, the size of a Cortex-A35 core's data cache. On a Plus 5 a whole Files or Home frame
@@ -137,14 +140,24 @@ pub struct DrawStats {
     pub damage_micros: u64,
 }
 
-/// Draws frames onto a panel where they differ from the last one.
+/// Draws frames onto a panel where they differ from the last one. On a panel other than 800x480, each frame's steps
+/// are first turned into device pixels ([`Step::scaled`]) and the whole panel, margins included, is drawn.
 pub struct Renderer {
+    /// The last frame's steps as drawn, in device pixels.
     last: Vec<Item>,
-    /// The emptied list of the frame before the last, for the next frame to record into ([`Renderer::spare`]).
+    /// An emptied list for the next frame to record into ([`Renderer::spare`]).
     spare: Vec<Item>,
     scratch: Vec<u32>,
     tallies: super::damage::Tallies,
     whole: bool,
+    scale: Scale,
+    /// On a scaled panel: the last frame's steps' hashes as recorded, each with its place in `last`, so a step that
+    /// comes back unchanged isn't scaled and measured again.
+    recorded: FxHashMap<u64, usize>,
+    /// On a scaled panel: an emptied list for the next frame's steps in device pixels.
+    spare_device: Vec<Item>,
+    /// On a scaled panel: pictures resized for it, by picture id, width and height, while a frame shows them.
+    pictures: FxHashMap<(u64, usize, usize), Rc<Image>>,
     pub fonts: Fonts,
     pub icons: Icons,
 }
@@ -163,9 +176,29 @@ impl Renderer {
             scratch: Vec::new(),
             tallies: super::damage::Tallies::default(),
             whole: true,
+            scale: Scale::of_800x480(),
+            recorded: FxHashMap::default(),
+            spare_device: Vec::new(),
+            pictures: FxHashMap::default(),
             fonts: Fonts::new(),
             icons: Icons::default(),
         }
+    }
+
+    /// A renderer for a panel the screen sits on at `scale`.
+    pub fn with_scale(scale: Scale) -> Renderer {
+        let mut r = Renderer::new();
+        r.set_scale(scale);
+        r
+    }
+
+    /// Draws on a panel the screen sits on at `scale` from now on; the next frame is drawn whole.
+    pub fn set_scale(&mut self, scale: Scale) {
+        self.scale = scale;
+        self.whole = true;
+        self.last.clear();
+        self.recorded.clear();
+        self.pictures.clear();
     }
 
     /// The emptied list of the frame before the last, for the next frame to record into ([`Ui::reusing`]).
@@ -181,7 +214,11 @@ impl Renderer {
     /// Draws `items` where they differ from the last frame, on a page of `background`.
     pub fn draw(&mut self, items: Vec<Item>, background: Color, panel: &mut dyn Panel) -> DrawStats {
         let started = Instant::now();
-        let areas = if self.whole { vec![SCREEN] } else { damage_with(&mut self.tallies, &self.last, &items, SCREEN) };
+        // On a scaled panel the steps are drawn in device pixels, and the steps as recorded are kept beside them.
+        let (items, recorded) =
+            if self.scale == Scale::of_800x480() { (items, None) } else { (self.device(items.iter()), Some(items)) };
+        let screen = self.scale.panel();
+        let areas = if self.whole { vec![screen] } else { damage_with(&mut self.tallies, &self.last, &items, screen) };
         self.whole = false;
         let damage_micros = started.elapsed().as_micros() as u64;
         let mut stats = DrawStats { areas: areas.len(), damage_micros, ..DrawStats::default() };
@@ -217,19 +254,51 @@ impl Renderer {
         // The frame before keeps only its list's room: what its steps hold, such as pictures, goes now.
         self.spare = std::mem::replace(&mut self.last, items);
         self.spare.clear();
+        if let Some(recorded) = recorded {
+            self.keep_recorded(recorded);
+        }
         stats.micros = started.elapsed().as_micros() as u64;
         stats
     }
 }
 
 impl Renderer {
+    /// `items` in device pixels, each taken from the last frame when it was recorded the same.
+    fn device<'i>(&mut self, items: impl Iterator<Item = &'i Item>) -> Vec<Item> {
+        let Renderer { last, recorded, spare_device, pictures, scale, fonts, .. } = self;
+        let mut resize = |image: &Rc<Image>, w: usize, h: usize| {
+            pictures.entry((image.id, w, h)).or_insert_with(|| Rc::new(image.resized(w, h))).clone()
+        };
+        let mut device = std::mem::take(spare_device);
+        device.extend(items.map(|item| match recorded.get(&item.hash) {
+            Some(&i) => last[i].clone(),
+            None => Item::new(item.step.scaled(scale, fonts, &mut resize), fonts),
+        }));
+        device
+    }
+
+    /// After a scaled frame is drawn: keeps its steps as recorded for the next frame to match, and lets go of the
+    /// resized pictures it doesn't show, which only the cache holds now.
+    fn keep_recorded(&mut self, mut recorded: Vec<Item>) {
+        self.pictures.retain(|_, picture| Rc::strong_count(picture) > 1);
+        self.recorded.clear();
+        self.recorded.extend(recorded.iter().enumerate().map(|(i, item)| (item.hash, i)));
+        recorded.clear();
+        self.spare_device = std::mem::replace(&mut self.spare, recorded);
+    }
+
     /// Draws `items` without showing them, so the glyphs and icons they use are ready before a tap needs them.
     pub fn warm(&mut self, items: &[Item], background: Color) {
+        // On a scaled panel, in device pixels, leaving pictures out: resizing them is for the frame that shows them.
+        let device = (self.scale != Scale::of_800x480())
+            .then(|| self.device(items.iter().filter(|item| !matches!(item.step, Step::Image { .. }))));
+        let items = device.as_deref().unwrap_or(items);
+        let screen = self.scale.panel();
         // In the drawing's bands, so the scratch buffer stays a band's size rather than the screen's.
-        let rows = (BAND_PIXELS / SCREEN.w.max(1)).max(1);
-        let mut y = SCREEN.y;
-        while y < SCREEN.bottom() {
-            let band = IRect::new(SCREEN.x, y, SCREEN.w, rows.min(SCREEN.bottom() - y));
+        let rows = (BAND_PIXELS / screen.w.max(1)).max(1);
+        let mut y = screen.y;
+        while y < screen.bottom() {
+            let band = IRect::new(screen.x, y, screen.w, rows.min(screen.bottom() - y));
             y += band.h;
             let size = (band.w * band.h) as usize;
             if self.scratch.len() < size {
@@ -240,6 +309,10 @@ impl Renderer {
             for item in items.iter().filter(|item| item.bounds.intersects(&band)) {
                 item.step.draw(&mut canvas);
             }
+        }
+        if let Some(mut device) = device {
+            device.clear();
+            self.spare_device = device;
         }
     }
 }
@@ -327,6 +400,69 @@ mod tests {
         let mut reference = MemoryPanel::new(800, 480);
         whole.draw(frame(&fonts, "42°"), bg, &mut reference);
         assert!(panel.bgra == reference.bgra, "partial redraw differs from a whole redraw");
+    }
+
+    /// On a small panel, a frame lands inside the margins, a change redraws a part a scale squared the size, and
+    /// drawing it in part gives the pixels drawing it whole does.
+    #[test]
+    fn small_panels_draw_the_screen_scaled() {
+        let fonts = Fonts::new();
+        let bg = Theme::dark(None).page;
+        let scale = Scale::of_480x272();
+        let mut partial = Renderer::with_scale(scale);
+        let mut panel = MemoryPanel::new(480, 272);
+        let first = partial.draw(frame(&fonts, "41°"), bg, &mut panel);
+        assert_eq!(first.pixels, 480 * 272);
+        let stats = partial.draw(frame(&fonts, "42°"), bg, &mut panel);
+        assert_eq!(stats.areas, 1);
+        assert!(stats.pixels < 34 * 34, "{stats:?}");
+        assert_eq!(partial.draw(frame(&fonts, "42°"), bg, &mut panel).areas, 0);
+
+        let mut whole = Renderer::with_scale(scale);
+        let mut reference = MemoryPanel::new(480, 272);
+        whole.draw(frame(&fonts, "42°"), bg, &mut reference);
+        assert!(panel.bgra == reference.bgra, "partial redraw differs from a whole redraw");
+        // The box's top-left corner at (100, 62) is at (71.25, 35.875); left of it is the page.
+        let px = |x: usize, y: usize| &reference.bgra[(y * 480 + x) * 4..][..3];
+        assert_eq!(px(60, 60), [bg.b, bg.g, bg.r]);
+        assert_ne!(px(100, 60), [bg.b, bg.g, bg.r]);
+    }
+
+    /// The renderer keeps a resized copy of each picture the frame shows, and only those.
+    #[test]
+    fn resized_pictures_are_kept_while_shown() {
+        let fonts = Fonts::new();
+        let theme = Theme::dark(None);
+        let picture = |id: u64| {
+            let image = Rc::new(Image::new(id, 32, 32, vec![255; 32 * 32 * 4]));
+            Step::Image { image, x: 10, y: 10, clip: Rect::new(10.0, 10.0, 32.0, 32.0), radii: [0.0; 4], opacity: 1.0 }
+        };
+        let frame = |ids: &[u64]| {
+            let mut ui: Ui<()> = Ui::new(&fonts, &theme, None);
+            ids.iter().for_each(|id| ui.push(picture(*id)));
+            ui.finish().items
+        };
+        let mut r = Renderer::with_scale(Scale::of_480x272());
+        let mut panel = MemoryPanel::new(480, 272);
+        // Warming a frame doesn't resize its pictures.
+        r.warm(&frame(&[1, 2]), theme.page);
+        assert!(r.pictures.is_empty());
+        r.draw(frame(&[1, 2]), theme.page, &mut panel);
+        assert_eq!(r.pictures.len(), 2);
+        let kept: Vec<Rc<Image>> = r.pictures.values().cloned().collect();
+        // Drawn again, the frame's steps are reused with the pictures they hold, and the cache keeps the same ones.
+        r.draw(frame(&[1, 2]), theme.page, &mut panel);
+        assert_eq!(r.pictures.len(), 2);
+        assert!(kept.iter().all(|p| r.pictures.values().any(|q| Rc::ptr_eq(p, q))));
+        let Step::Image { image, .. } = &r.last[0].step else { panic!() };
+        assert!(kept.iter().any(|p| Rc::ptr_eq(p, image)));
+        drop(kept);
+        r.draw(frame(&[1, 2]), theme.page, &mut panel);
+        assert_eq!(r.pictures.len(), 2, "the reused steps' pictures count as shown");
+        r.draw(frame(&[2]), theme.page, &mut panel);
+        assert_eq!(r.pictures.keys().map(|k| k.0).collect::<Vec<_>>(), [2]);
+        let spare = r.spare();
+        assert!(spare.is_empty() && spare.capacity() >= 2, "the frame before's list comes back for reuse");
     }
 
     #[test]

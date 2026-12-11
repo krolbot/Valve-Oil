@@ -227,6 +227,11 @@ impl Fonts {
         self.shaped(text, style).width
     }
 
+    /// How many glyphs `text` shapes to: tracking adds after each one.
+    pub fn glyphs(&self, text: &str, style: &TextStyle) -> usize {
+        self.shaped(text, style).glyphs.len()
+    }
+
     /// `text` cut to fit `max_width` with an ellipsis at the end, as CSS's `truncate`; unchanged when it fits.
     pub fn truncate(&self, text: &str, style: &TextStyle, max_width: f32) -> String {
         if self.measure(text, style) <= max_width + 0.01 {

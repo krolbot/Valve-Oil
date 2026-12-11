@@ -135,7 +135,7 @@ pub fn run() -> ExitCode {
     let (tx, rx) = mpsc::channel();
     match touch::find(&paths::host("/sys/class/input")) {
         Some(device) => {
-            if let Err(e) = touch::start(&device, geometry.width, geometry.height, tx.clone(), Event::Touch) {
+            if let Err(e) = touch::start(&device, geometry.width, geometry.height, fb.scale, tx.clone(), Event::Touch) {
                 eprintln!("vo-screen: no touches: {e}");
             }
         }
@@ -157,7 +157,9 @@ pub fn run() -> ExitCode {
             }
         })
         .ok();
+    let scale = fb.scale;
     let mut app = App::new(Box::new(fb), mr, tx, started);
+    app.renderer.set_scale(scale);
     app.run(rx);
     ExitCode::SUCCESS
 }

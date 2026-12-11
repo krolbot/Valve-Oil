@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import vo_services
+from . import update_screen, vo_services
 from .errors import InstallerError
 from .naming import has_marker
 from .touchscreen import FALLBACK_FILE, QIDI_APP, VO_SCREEN
@@ -33,6 +33,8 @@ CHECK_FILE = "/usr/local/lib/vo_screen_check.py"
 CHECK_PAYLOAD = Path(__file__).resolve().parents[1] / "system/vo_screen_check.py"
 QIDI_DROPIN_FILE = f"/etc/systemd/system/{QIDI_APP}.d/vo-screen.conf"
 BACKLIGHT_RULE_FILE = "/etc/udev/rules.d/99-vo-screen-backlight.rules"
+# The upright screens the VO screen draws on (rust/crates/vo-screen/src/panel/fb.rs), 480x272 scaled down to 9/16.
+SIZES = ((800, 480), (480, 272))
 
 CHECK_MARKER = "# vo:screen-check\n"
 UNIT_MARKER = "# vo:screen-unit\n"
@@ -114,6 +116,19 @@ BACKLIGHT_RULE_CONTENT = BACKLIGHT_RULE_MARKER + """\
 # Lets the video group set the touchscreen's backlight, for the VO screen. Installed by Valve Oil.
 SUBSYSTEM=="backlight", ACTION=="add|change", RUN+="/bin/chgrp video /sys%p/brightness", RUN+="/bin/chmod g+w /sys%p/brightness"
 """
+
+
+def unsupported_reason(device: str = update_screen.FRAMEBUFFER) -> str | None:
+    """Why the VO screen can't draw on the framebuffer at `device`, upright or turned; None when it can, or when the
+    framebuffer can't be read."""
+    try:
+        screen = update_screen.read_geometry(device)
+    except (OSError, ValueError):
+        return None
+    if screen.upright in SIZES:
+        return None
+    return (f"the VO screen draws only on 800x480 and 480x272 touchscreens, and this one is "
+            f"{screen.width}x{screen.height}")
 
 
 def check_source() -> str:

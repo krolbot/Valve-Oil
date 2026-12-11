@@ -1,11 +1,29 @@
 //! Every screen drawn from its fixture: each as its status changes, and each after the one before it, redrawn only where
 //! it changed, gives the same pixels as drawing it whole, and a status update on a print screen redraws only a small
-//! part of the screen.
+//! part of the screen. Each is checked on an 800x480 panel and on a 480x272 one, where the screen is drawn at 9/16.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use vo_screen::fixture;
+use vo_screen::gfx::canvas::Canvas;
+use vo_screen::gfx::color::Color;
+use vo_screen::gfx::geom::{IRect, Scale};
 use vo_screen::screens::{self, Look};
 use vo_screen::ui::frame::{MemoryPanel, Renderer};
+use vo_screen::ui::step::Step;
+
+const PANELS: [Scale; 2] = [Scale::of_800x480(), Scale::of_480x272()];
+
+/// A renderer and an empty panel at `scale`.
+fn renderer(scale: Scale) -> (Renderer, MemoryPanel) {
+    let screen = scale.panel();
+    (Renderer::with_scale(scale), MemoryPanel::new(screen.w as usize, screen.h as usize))
+}
+
+/// A limit on pixels redrawn on the 800x480 panel, for a panel at `scale`.
+fn scaled_limit(limit: i64, scale: Scale) -> i64 {
+    (limit as f32 * scale.s * scale.s).ceil() as i64
+}
 
 fn fixture_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{name}.json"))
@@ -13,11 +31,10 @@ fn fixture_path(name: &str) -> PathBuf {
 
 /// Draws `name` through a print's status changes; returns the most pixels one update redrew. Every third update is
 /// a second's sample, which moves the sparklines and the chart and, as the app reads it once a second, the toolhead.
-fn updates_match_whole_frames(name: &str) -> i64 {
+fn updates_match_whole_frames(name: &str, scale: Scale) -> i64 {
     let (mut state, view) = fixture::load(&fixture_path(name)).expect("fixture");
     let look = Look::new(&state.identity);
-    let mut partial = Renderer::new();
-    let mut panel = MemoryPanel::new(800, 480);
+    let (mut partial, mut panel) = renderer(scale);
     let frame = screens::build(&state, &look, &view, &partial.fonts, None);
     partial.draw(frame.items, look.theme.page, &mut panel);
     let mut most = 0;
@@ -38,11 +55,10 @@ fn updates_match_whole_frames(name: &str) -> i64 {
         let frame = screens::build(&state, &look, &view, &partial.fonts, None);
         let stats = partial.draw(frame.items, look.theme.page, &mut panel);
         most = most.max(stats.pixels);
-        let mut whole = Renderer::new();
-        let mut reference = MemoryPanel::new(800, 480);
+        let (mut whole, mut reference) = renderer(scale);
         let frame = screens::build(&state, &look, &view, &whole.fonts, None);
         whole.draw(frame.items, look.theme.page, &mut reference);
-        assert!(panel.bgra == reference.bgra, "{name}: update {i} redrawn in part differs from drawing it whole");
+        assert!(panel.bgra == reference.bgra, "{name} at {scale:?}: update {i} redrawn in part differs from whole");
     }
     most
 }
@@ -61,8 +77,21 @@ fn print_screens_redraw_exactly_and_little() {
         ("temps-chart", 100_000),
         ("cancel-ask", 30_000),
     ] {
-        let most = updates_match_whole_frames(name);
-        assert!(most <= limit, "{name}: an update redrew {most} px");
+        for scale in PANELS {
+            let most = updates_match_whole_frames(name, scale);
+            // A heater card's reading, its label above and its sparkline below have bounds that meet at 800x480 and,
+            // rounded outward at 9/16, overlap by a row, so a changed reading pulls in the label and the whole
+            // sparkline: 123x60 a card. The first update redraws both cards and two smaller areas, 19,044 px, over
+            // the 15,822 a scale squared would allow.
+            // The chart's panel, 720 px wide since upstream fitted Russian, redraws 32,315 px at 9/16 as its edges
+            // round outward, over the 31,641 a scale squared would allow; at 800x480 it stays under 100,000.
+            let limit = match name {
+                "finished" if scale.s < 1.0 => 20_000,
+                "temps-chart" if scale.s < 1.0 => 34_000,
+                _ => scaled_limit(limit, scale),
+            };
+            assert!(most <= limit, "{name} at {scale:?}: an update redrew {most} px");
+        }
     }
 }
 
@@ -80,36 +109,91 @@ fn all_fixtures() -> Vec<String> {
 #[test]
 fn every_screen_redraws_exactly_as_its_status_changes() {
     for name in all_fixtures() {
-        updates_match_whole_frames(&name);
+        for scale in PANELS {
+            updates_match_whole_frames(&name, scale);
+        }
     }
 }
 
 #[test]
 fn every_screen_redraws_exactly_after_the_one_before() {
     let names = all_fixtures();
-    let mut partial = Renderer::new();
-    let mut panel = MemoryPanel::new(800, 480);
-    // Forwards, then back, so each screen follows two others.
-    for name in names.iter().chain(names.iter().rev()) {
-        let (state, view) = fixture::load(&fixture_path(name)).expect("fixture");
+    for scale in PANELS {
+        let (mut partial, mut panel) = renderer(scale);
+        // Forwards, then back, so each screen follows two others.
+        for name in names.iter().chain(names.iter().rev()) {
+            let (state, view) = fixture::load(&fixture_path(name)).expect("fixture");
+            let look = Look::new(&state.identity);
+            let frame = screens::build(&state, &look, &view, &partial.fonts, None);
+            partial.draw(frame.items, look.theme.page, &mut panel);
+            let (mut whole, mut reference) = renderer(scale);
+            let frame = screens::build(&state, &look, &view, &whole.fonts, None);
+            whole.draw(frame.items, look.theme.page, &mut reference);
+            assert!(panel.bgra == reference.bgra, "{name} at {scale:?}: drawn over the one before differs from whole");
+        }
+    }
+}
+
+/// At 480x272 the rail's 1 px border line shows its whole height, beside the top bar as below it.
+#[test]
+fn the_rails_line_shows_beside_the_top_bar() {
+    let (state, view) = fixture::load(&fixture_path("home")).expect("fixture");
+    let look = Look::new(&state.identity);
+    let (mut r, mut panel) = renderer(Scale::of_480x272());
+    let frame = screens::build(&state, &look, &view, &r.fonts, None);
+    r.draw(frame.items, look.theme.page, &mut panel);
+    // The rail is device columns 0 to 61, its line column 61, the top bar from column 62 and rows 0 to 31.
+    let px = |x: usize, y: usize| &panel.bgra[(y * 480 + x) * 4..][..4];
+    assert_eq!(px(61, 10), px(61, 100), "the line beside the top bar");
+    assert_ne!(px(61, 100), px(55, 100), "the line against the rail");
+    assert_ne!(px(61, 10), px(62, 10), "the line against the top bar");
+}
+
+/// At 9/16, every step of every screen, drawn alone over black and over white, changes no pixel outside its bounds,
+/// which is what redrawing only the changed areas relies on.
+#[test]
+fn every_scaled_step_stays_in_its_bounds() {
+    let scale = Scale::of_480x272();
+    let r = Renderer::new();
+    let mut resize = |image: &Rc<vo_screen::gfx::image::Image>, w: usize, h: usize| Rc::new(image.resized(w, h));
+    for name in all_fixtures() {
+        let (state, view) = fixture::load(&fixture_path(name.as_str())).expect("fixture");
         let look = Look::new(&state.identity);
-        let frame = screens::build(&state, &look, &view, &partial.fonts, None);
-        partial.draw(frame.items, look.theme.page, &mut panel);
-        let mut whole = Renderer::new();
-        let mut reference = MemoryPanel::new(800, 480);
-        let frame = screens::build(&state, &look, &view, &whole.fonts, None);
-        whole.draw(frame.items, look.theme.page, &mut reference);
-        assert!(panel.bgra == reference.bgra, "{name}: drawn over the screen before it differs from drawing it whole");
+        for item in screens::build(&state, &look, &view, &r.fonts, None).items {
+            let step = item.step.scaled(&scale, &r.fonts, &mut resize);
+            let bounds = step.bounds(&r.fonts);
+            // A picture draws only inside its clip, so drawing it shows nothing outside; what can go wrong is a clip
+            // reaching past the picture, leaving pixels inside the bounds undrawn. (Spools draw through a layer cut
+            // to their bounds; step.rs checks the glyph drawn without it.)
+            if let Step::Image { image, x, y, clip, .. } = &step {
+                let picture = IRect::new(*x, *y, image.width as i32, image.height as i32);
+                assert!(picture.contains_rect(&clip.outer()), "{name}: {step:?} clipped past its picture");
+            }
+            let region = bounds.grow(24);
+            for bg in [Color::BLACK, Color::WHITE] {
+                let mut buf = vec![0u32; (region.w * region.h) as usize];
+                let mut c = Canvas::new(&mut buf, region, &r.fonts, &r.icons);
+                c.clear(bg);
+                step.draw(&mut c);
+                let blank = buf[0];
+                for (i, px) in buf.iter().enumerate() {
+                    let at = IRect::new(region.x + i as i32 % region.w, region.y + i as i32 / region.w, 1, 1);
+                    assert!(
+                        *px == blank || bounds.contains_rect(&at),
+                        "{name}: {step:?} drew {at:?} outside {bounds:?}"
+                    );
+                }
+            }
+        }
     }
 }
 
 /// Each moving screensaver through some of its frames: every frame redrawn in part matches drawing it whole, and
 /// returns the most pixels one frame redrew and how long the slowest took here.
-fn saver_frames(name: &str, every: f64, frames: usize) -> (i64, f64) {
+fn saver_frames(name: &str, every: f64, frames: usize, scale: Scale) -> (i64, f64) {
     let (mut state, view) = fixture::load(&fixture_path(name)).expect("fixture");
     let look = Look::new(&state.identity);
-    let mut partial = Renderer::new();
-    let mut panel = MemoryPanel::new(800, 480);
+    let (mut partial, mut panel) = renderer(scale);
     let frame = screens::build(&state, &look, &view, &partial.fonts, None);
     partial.draw(frame.items, look.theme.page, &mut panel);
     let (mut most, mut slowest) = (0, 0.0f64);
@@ -121,11 +205,10 @@ fn saver_frames(name: &str, every: f64, frames: usize) -> (i64, f64) {
         slowest = slowest.max(t.elapsed().as_secs_f64() * 1000.0);
         most = most.max(stats.pixels);
         if i % 7 == 0 {
-            let mut whole = Renderer::new();
-            let mut reference = MemoryPanel::new(800, 480);
+            let (mut whole, mut reference) = renderer(scale);
             let frame = screens::build(&state, &look, &view, &whole.fonts, None);
             whole.draw(frame.items, look.theme.page, &mut reference);
-            assert!(panel.bgra == reference.bgra, "{name}: frame {i} redrawn in part differs from drawing it whole");
+            assert!(panel.bgra == reference.bgra, "{name} at {scale:?}: frame {i} redrawn in part differs from whole");
         }
     }
     (most, slowest)
@@ -143,8 +226,14 @@ fn screensavers_move_exactly_and_redraw_little() {
         // The line toward the next print each second, and the next print every 20 seconds.
         ("saver-gallery", 1.0, 260_000),
     ] {
-        let (most, slowest) = saver_frames(name, every, 40);
-        eprintln!("{name}: at most {most} px a frame, slowest {slowest:.2} ms");
-        assert!(most <= limit, "{name}: a frame redrew {most} px, more than {limit}");
+        for scale in PANELS {
+            let (most, slowest) = saver_frames(name, every, 40, scale);
+            // At 9/16 the rain's raised lines have bounds taller than the row pitch, so neighbouring lines redraw
+            // together.
+            let limit = if name == "saver-rain" && scale.s < 1.0 { 160_000 } else { limit };
+            let limit = scaled_limit(limit, scale);
+            eprintln!("{name} at {scale:?}: at most {most} px a frame, slowest {slowest:.2} ms");
+            assert!(most <= limit, "{name} at {scale:?}: a frame redrew {most} px, more than {limit}");
+        }
     }
 }

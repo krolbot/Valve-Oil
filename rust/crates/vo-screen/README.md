@@ -1,7 +1,7 @@
 # VO screen
 
-The VO screen is Valve Oil's touchscreen app for the Max 4, Plus 5, and Smart 5. It is this library crate, run as
-`vo-services screen` (`vo_screen::run`), so it ships in the program Valve Oil's services run from. The plan, the
+The VO screen is Valve Oil's touchscreen app for the Max 4, Plus 5, and Smart 5, and for the Q2 (480x272, scaled). It is
+this library crate, run as `vo-services screen` (`vo_screen::run`), so it ships in the program Valve Oil's services run from. The plan, the
 approved mockups, and the performance budget are in `openspec/changes/add-vo-screen/`. Every screen is built from its
 approved mockup (React source in the mockup page, drawn with VO UI's `ui/src/styles.css`), and does only what VO UI
 does, with VO UI's commands.
@@ -21,13 +21,16 @@ cargo run --release -p vo-services -- screen render crates/vo-screen/tests/fixtu
 ```
 
 `render` draws a state saved as JSON (see `src/fixture.rs` for what it holds) to a PNG at the panel's 800x480, to
-compare with the screen's mockup. `--repeat N` times a frame where nothing changed, `--whole N` a frame drawn whole,
-`--profile N` each kind of drawing step, `--bands N` each kind as the renderer draws it, a band at a time, and
-`--updates N` frames as a print's status changes them. Keep comparison output out of the repository.
+compare with the screen's mockup. `--panel 480x272` draws it on a 480x272 panel instead. Screens are laid out on 800x480
+whatever the panel; on 480x272 the renderer draws them at 9/16, 450x270, with 15 px margins left and right and 1 px
+above and below (`gfx::geom::Scale`), and other sizes are refused. `--repeat N` times a frame where nothing changed,
+`--whole N` a frame drawn whole, `--profile N` each kind of drawing step, `--bands N` each kind as the renderer draws
+it, a band at a time (both at 800x480 whatever the panel), and `--updates N` frames as a print's status changes them.
+Keep comparison output out of the repository.
 
 Every fixture in `tests/fixtures/` is also a test: `tests/redraw.rs` checks that each screen, drawn only where it
-changed as its status changes and after every other screen, gives the same pixels as drawing it whole. Add a fixture
-for each new screen or state.
+changed as its status changes and after every other screen, gives the same pixels as drawing it whole, on both panel
+sizes. Add a fixture for each new screen or state.
 
 ## How a screen is written
 

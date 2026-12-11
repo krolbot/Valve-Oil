@@ -91,6 +91,7 @@ class Overview:
     vo_screen_on: bool = True  # the VO screen is the touchscreen app recorded (touchscreen.read_choice)
     screen_recorded: bool = True  # a touchscreen app is recorded; an install from before the VO screen has none
     screen_flag: str | None = None  # the app --use-vo-screen or --keep-stock-screen chose
+    screen_default: str = touchscreen.VALVE_OIL  # recorded unasked where no app is (PrinterSpec.vo_screen_default)
     qidi_firmware: str = ""  # `firmware` as QIDI numbers it, for a firmware update's wording
 
     @property
@@ -120,19 +121,19 @@ class Answers:
 
 
 def plan_install(paths, manifest, *, environ, admission=None, kind: str = INSTALL, run=subprocess.run,
-                 urlopen=urllib.request.urlopen, screen_flag: str | None = None) -> Overview:
+                 urlopen=urllib.request.urlopen, screen_flag: str | None = None, reporter=None) -> Overview:
     """Look at the printer and return what the install found and asks. Changes nothing.
 
     kind CHANGE_SETTINGS asks about automatic updates whatever they are now; an install asks only while they are off.
     Which touchscreen app to use is asked by a new install and a change of settings, unless a flag answered it
     (screen_flag, touchscreen.VALVE_OIL or QIDI); an update keeps the app chosen, and
-    an install from before the VO screen, which has none recorded, gets the VO screen (screen_choice).
+    an install from before the VO screen, which has none recorded, gets the printer's default (screen_choice).
     """
     from .board_firmware import NEEDS_IMAGE, existing_installation
     from .firmware import detect_supported_firmware
     from .legacy_manual_install import detect_legacy_manual_install
     from .state_file import load_installed_state, state_present
-    from .system_optimizations import ai_detection_running
+    from .system_optimizations import ai_detection_running, vo_screen_left_to_qidi
 
     printer, firmware = detect_supported_firmware(paths.firmware_manifest_path, manifest)
     target = printer.target_firmware
@@ -154,7 +155,15 @@ def plan_install(paths, manifest, *, environ, admission=None, kind: str = INSTAL
     questions = []
     if kind == CHANGE_SETTINGS or not enrolled:
         questions.append(QUESTIONS[AUTO_UPDATES])
-    recorded = touchscreen.choice_recorded(paths.printer_data_root)
+    recorded = touchscreen.choice_recorded(paths.printer_data_root,
+                                           readable=printer.vo_screen_default != touchscreen.VALVE_OIL)
+    # Where the VO screen doesn't go in, QIDI's app stays, unasked.
+    if unsupported := vo_screen_left_to_qidi(touchscreen.system_root(environ)):
+        # Said when the VO screen was asked for or is the app recorded, which this changes.
+        if reporter is not None and (screen_flag == touchscreen.VALVE_OIL or screen_flag is None and recorded
+                                     and touchscreen.read_choice(paths.printer_data_root) == touchscreen.VALVE_OIL):
+            reporter.line(f"QIDI's touchscreen app stays on: {unsupported}.")
+        screen_flag = touchscreen.QIDI
     if screen_flag is None and (kind == CHANGE_SETTINGS or new_install):
         questions.append(QUESTIONS[VO_SCREEN])
     return Overview(
@@ -179,6 +188,7 @@ def plan_install(paths, manifest, *, environ, admission=None, kind: str = INSTAL
         vo_screen_on=touchscreen.read_choice(paths.printer_data_root) == touchscreen.VALVE_OIL,
         screen_recorded=recorded,
         screen_flag=screen_flag,
+        screen_default=printer.vo_screen_default,
     )
 
 
@@ -236,14 +246,15 @@ def vo_screen_after(overview: Overview, answers: Answers) -> bool:
 
 def screen_choice(overview: Overview | None, answers: Answers) -> str | None:
     """The touchscreen app to record for this install: a flag's, or the operator's answer. Without either, an install
-    with none recorded, new or from before the VO screen, records the VO screen. None leaves the recorded choice."""
+    with none recorded, new or from before the VO screen, records the printer's default, the VO screen unless its
+    package entry says otherwise. None leaves the recorded choice."""
     if overview is not None and overview.screen_flag is not None:
         return overview.screen_flag
     if answers.vo_screen is not None:
         return touchscreen.VALVE_OIL if answers.vo_screen else touchscreen.QIDI
     if overview is None or overview.screen_recorded:
         return None
-    return touchscreen.VALVE_OIL
+    return overview.screen_default
 
 
 def ask_in_terminal(overview: Overview, *, reporter, input_stream) -> Answers:

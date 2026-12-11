@@ -76,10 +76,18 @@ def read_choice(printer_data_root: Path) -> str:
     return use if use in CHOICES else VALVE_OIL
 
 
-def choice_recorded(printer_data_root: Path) -> bool:
-    """Whether a choice is on record; an install from before the VO screen has none."""
+def choice_recorded(printer_data_root: Path, *, readable: bool = False) -> bool:
+    """Whether a choice is on record; an install from before the VO screen has none. With readable, a record that
+    can't be read counts as none, so a printer whose default is QIDI's app gets that rather than the VO screen it would
+    read as."""
     path = choice_path(printer_data_root)
-    return path.exists() or path.is_symlink()
+    if not readable:
+        return path.exists() or path.is_symlink()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("use") in CHOICES
 
 
 def write_choice(printer_data_root: Path, use: str, source: str) -> None:
