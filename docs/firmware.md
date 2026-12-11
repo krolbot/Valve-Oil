@@ -2,14 +2,14 @@
 
 [← Back to the README](../README.md)
 
-Valve Oil puts its own firmware on the printer's boards, with fixes for QIDI's: the toolhead board (THR) on every printer, the mainboard on the Max 4, and each USB QIDI Box. Every install and update, automatic ones included, flashes each board that doesn't have it yet, without asking. A board that already has it is left alone.
+Valve Oil puts its own firmware on the printer's boards, with fixes for QIDI's: the toolhead board (THR) on every printer, the mainboard on the Max 4, and each USB QIDI Box on every printer but the Q2. Every install and update, automatic ones included, flashes each board that doesn't have it yet, without asking. A board that already has it is left alone.
 
-| Board | QIDI Max 4 | QIDI Plus 5 | QIDI Smart 5 |
-|---|---|---|---|
-| Toolhead board (THR) | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.08-valve-oil.1` | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.08-valve-oil.1` | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.09-valve-oil.1` |
-| Mainboard | [Valve Oil's](#mainboard-closed-loop-reply-fix), `02.01.01.12-valve-oil.1` | QIDI's, `02.01.01.12` | QIDI's, `02.01.01.110`, [left alone](#mainboard-closed-loop-reply-fix) |
-| USB QIDI Box | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.1` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.1` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.1` |
-| Closed-loop X/Y motor drivers | [QIDI's, updated with a QIDI firmware update](#closed-loop-motor-drivers) | none | none |
+| Board | QIDI Max 4 | QIDI Plus 5 | QIDI Smart 5 | QIDI Q2 |
+|---|---|---|---|---|
+| Toolhead board (THR) | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.08-valve-oil.1` | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.08-valve-oil.1` | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.09-valve-oil.1` | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.08-valve-oil.1` |
+| Mainboard | [Valve Oil's](#mainboard-closed-loop-reply-fix), `02.01.01.12-valve-oil.1` | QIDI's, `02.01.01.12` | QIDI's, `02.01.01.110`, [left alone](#mainboard-closed-loop-reply-fix) | QIDI's, `02.01.01.09`, [left alone](#mainboard-closed-loop-reply-fix) |
+| USB QIDI Box | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.1` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.1` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.1` | QIDI's (the Q2 package carries `02.03.01.13`), [left alone](#qidi-box-firmware) |
+| Closed-loop X/Y motor drivers | [QIDI's, updated with a QIDI firmware update](#closed-loop-motor-drivers) | none | none | none |
 
 The versions are what each board reports in Fluidd and `klippy.log`. Valve Oil's are QIDI's version followed by `-valve-oil.` and a revision number that goes up with each new build.
 
@@ -78,6 +78,8 @@ cd ~/valve-oil
 
 `install` and `restore` ask you to type `FLASH`. A Box you put back on QIDI's firmware with `restore` stays on it through installs and update checks until you install the next Valve Oil release, or until you run `./box-firmware.sh install` for it.
 
+**On the Q2,** whose QIDI firmware `01.01.03.02` and `01.01.03.04` carry Box firmware `02.03.01.13`, from which no Valve Oil build is made, Valve Oil neither reads nor flashes USB Boxes. They keep QIDI's firmware, the install doesn't stop Klipper for them, and `./box-firmware.sh` stops without touching them. Without the Valve Oil Box firmware, a Q2's Box can't [write spool tags](qidi-box.md#writing-spool-tags) or read other brands' tags.
+
 **If a flash fails:** see [Valve Oil QIDI Box firmware](../firmware/BOX_FIRMWARE.md).
 
 ## Mainboard closed-loop reply fix
@@ -89,6 +91,8 @@ On the Max 4, the mainboard passes Klipper the answers from the closed-loop X an
 **On the Plus 5,** whose motors aren't closed-loop, the mainboard keeps QIDI's firmware. Valve Oil flashes QIDI's image only if a QIDI firmware it delivers changes the mainboard's version.
 
 **On the Smart 5,** the mainboard is a different chip with no closed-loop drivers. Valve Oil neither reads nor flashes it, and `./mainboard-firmware.sh` stops without touching it.
+
+**On the Q2,** whose X and Y motors aren't closed-loop, Valve Oil neither reads nor flashes the mainboard, which keeps QIDI's `02.01.01.09`, and `./mainboard-firmware.sh` stops without touching it.
 
 To check or change the mainboard's firmware yourself, run these over SSH from the installer folder:
 

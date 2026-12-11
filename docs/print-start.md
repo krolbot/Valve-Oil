@@ -7,7 +7,7 @@ Prints sliced with this project's [start G-code](install.md#slicer-start-g-code)
 ## What's faster
 
 - **Homing:** print preparation doesn't home anything twice. On the Max 4, X and Y home faster and back off less, and QIDI's closed-loop homing checks stay in place.
-- **Leveling and bed mesh:** the moves between probe points run at your printer's top speed and full acceleration instead of QIDI's slower limits.
+- **Leveling and bed mesh:** the moves between probe points run at your printer's top speed and full acceleration instead of QIDI's slower limits. On the Q2 they run at 500 mm/s instead of QIDI's 150 mm/s for Z tilt and 100 mm/s for the bed mesh.
 - **Filament handling:** less fixed waiting around the cutter, chute wipes, and saving settings. The [QIDI Box](qidi-box.md#load-and-unload-speed) loads and unloads faster.
 - **Filament stays loaded** between prints, so the next print with the same slot skips the unload and reload. See [below](#end-of-print-filament).
 - **Filament changes** to a slot that's already loaded skip heating to the filament-change temperature and cooling back down, saving about 25 seconds per change.
@@ -86,6 +86,8 @@ Set the filament profile's chamber **Target** and **Minimal** temperatures. With
 
 A Minimal of `0`, QIDI Studio, and older start G-code all keep the usual wait for 3 °C below the target.
 
+On the Q2, QIDI holds the chamber at 65 °C, below its heater's limit of 70 °C. A higher Target heats to 65 °C, print start then waits for 62 °C at most, and the [bed soak test](tools.md#bed-soak-test) heats to 65 °C as well.
+
 ## Exhaust fan at print start and end
 
 With no chamber target, print start turns the exhaust fan on at full speed after the purge or nozzle cleaning. With this project's OrcaSlicer start G-code, it turns off again before the print begins. During the print it runs only when a filament in the print has **Activate air filtration** and **During print** on, at the highest of those filaments' **During print** speeds. After the print, it runs at the **On completion** speed only when the last filament has **Activate air filtration** and **On completion** both on. QIDI Studio sets the exhaust fan for the print itself, and its end G-code doesn't run the exhaust after the print.
@@ -149,6 +151,8 @@ When a print stops on an error, such as a failed probe during print start, the h
 
 Cancelling from Fluidd or Valve Oil UI while print start meshes the bed ends the mesh within a few seconds. `CANCEL_PRINT` typed in the console still waits for the command running to finish.
 
+On the Q2 the cancel also drops the bed 20 mm and goes into the waste chute, along QIDI's own Q2 path and one axis at a time, so it never cuts diagonally into or out of the chute's pocket behind the bed: from over the bed it goes to X85, then to Y260, then into the chute. From behind the bed, outside X85 to X112, it first comes straight forward to Y270. While a home has set positions it hasn't found yet, the cancel moves nothing. QIDI's Q2 `PRINT_END`, which the cancel ends with, turns the part fan off, so on the Q2 the fan doesn't keep running until the nozzle is below 170°C.
+
 ## A print that pauses on its own
 
 When a print pauses without you asking, the printer plays the [load alert](qidi-box.md#load-alert)'s tune on its beeper and breathes the RGB light amber, a second after the pause, again 20 seconds later, then every 45 seconds for 5 minutes. It stops when you resume or cancel. Valve Oil UI's Home and the VO screen's Printing screen say why the print paused and what to do:
@@ -179,7 +183,7 @@ When the printer has sat idle for 12 hours with no print paused, QIDI's idle tim
 
 Five minutes after the last move or command, the motors turn off unless a print is running or paused, and the console says so. This follows a home, a move, a calibration, or a Box load as well as a print. The bed stays where it is, as at the end of a print, and the mainboard fan, which runs while the Z motors are on or the nozzle is heating, stops with them unless the nozzle is still heating. Heaters and fans are left as they are. Home again before moving the toolhead.
 
-Choose 5, 10, 30, or 60 minutes, or **Never**, under **Motors off when idle** in Valve Oil UI's Settings → Printer or the VO screen's Settings → Printer. A change applies from the next move or command. **Never** leaves the motors on until QIDI's 12-hour idle timeout turns them off with the heaters.
+Choose 5, 10, 30, or 60 minutes, or **Never**, under **Motors off when idle** in Valve Oil UI's Settings → Printer or the VO screen's Settings → Printer. A change applies from the next move or command. **Never** leaves the motors on until QIDI's 12-hour idle timeout turns them off with the heaters. On the Q2, whose idle timeout leaves the motors on, **Never** leaves them on until a print ends or is cancelled.
 
 ## Cleaning the nozzle outside a print
 
