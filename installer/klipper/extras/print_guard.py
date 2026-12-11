@@ -20,6 +20,12 @@
 # Nor does a print start while vo_probe_offset_notice holds a probe Z offset
 # reset the operator hasn't acknowledged, since the nozzle sits at a different
 # height than the operator last printed with. Box drying still starts.
+#
+# QIDI's power-loss resume heats, homes X and Y, and prints straight away. A
+# print that was paused for a runout when the power went off, or when Klipper
+# stopped, has no filament at the toolhead, and resumed that way printed
+# nothing until the toolhead switch paused it again. So the resume doesn't
+# start while the toolhead's filament switch sees no filament.
 
 import errno
 import fcntl
@@ -29,6 +35,8 @@ import os
 PRINT_COMMANDS = ("SDCARD_PRINT_FILE", "SDCARD_POWER_OFF_CONTINUES_PINT_FILE",
                   "M24")
 COMMANDS = PRINT_COMMANDS + ("BOX_START_DRYING", "ENABLE_BOX_DRY")
+RESUME_COMMAND = "SDCARD_POWER_OFF_CONTINUES_PINT_FILE"
+TOOLHEAD_SENSOR = "filament_switch_sensor filament_switch_sensor"
 INSTALLER_LOCK = ".vo_installer.lock"
 FIRMWARE_UPDATE_RECORD = ".vo_firmware_update_pending.json"
 
@@ -59,6 +67,15 @@ class PrintGuard:
                  in ("printing", "paused", "extracting"))
                 or (sd is not None and sd.is_active()))
 
+    def _toolhead_empty(self):
+        """Whether the toolhead's filament switch sees no filament; False on a
+        printer without one."""
+        sensor = self.printer.lookup_object(TOOLHEAD_SENSOR, None)
+        if sensor is None:
+            return False
+        status = sensor.get_status(self.printer.get_reactor().monotonic())
+        return not status.get("filament_detected", True)
+
     def _guarded(self, name, original):
         def handler(gcmd):
             if self._print_active():
@@ -86,6 +103,10 @@ class PrintGuard:
                     raise gcmd.error("Valve Oil reset the probe's Z offset to QIDI's value, which changes how high "
                                      "the nozzle prints. Acknowledge it in Valve Oil UI, on the VO screen, or in "
                                      "Fluidd, or with VO_PROBE_OFFSET_ACKNOWLEDGE, then start the print again.")
+                if name == RESUME_COMMAND and self._toolhead_empty():
+                    logging.info("vo_print_guard: %s refused: no filament at the toolhead", name)
+                    raise gcmd.error("Load filament before resuming the print. The toolhead's filament sensor "
+                                     "sees none.")
                 return original(gcmd)
             finally:
                 os.close(handle)

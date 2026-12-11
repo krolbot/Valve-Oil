@@ -68,6 +68,10 @@ A slot's **Filament** button on the VO screen's **Box** tab opens a page with th
 
 On firmware before 01.01.07.01, which has no filament database, the page offers QIDI's numbered filaments, brands, and colors, with **Same as** and **In use**.
 
+## Resuming after a power cut
+
+After a power cut, or a Klipper stop while a print is paused, Home offers to resume the print as Valve Oil UI does. See [Resuming after a power cut](valve-oil-ui.md#resuming-after-a-power-cut).
+
 ## If the VO screen keeps stopping
 
 When the VO screen stops again and again, or doesn't support the printer's touchscreen, QIDI's app takes the touchscreen until the printer restarts. **Settings → Touchscreen** in Valve Oil UI says so, with the VO screen's last message. **Try the VO screen again** starts it once more, and restarting the printer does too. The VO screen stays your choice.

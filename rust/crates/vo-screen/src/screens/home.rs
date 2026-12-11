@@ -9,6 +9,7 @@ use super::preheat;
 use super::qbox::BoxAction;
 use super::{Action, Tab};
 use crate::data::format;
+use crate::data::power_loss;
 use crate::data::printer::{rate_text, trend, Heater, Klippy, Trend};
 use crate::data::qbox::{BoxState, EXTERNAL_SLOT};
 use crate::data::state::State;
@@ -152,8 +153,12 @@ fn idle_tile(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     }
 }
 
-/// The mockups' `ReadyThumb`: the last print with its picture, how it ended, and Print again and Files.
+/// The mockups' `ReadyThumb`: the last print with its picture, how it ended, and Print again and Files. An interrupted
+/// print that can be resumed takes its place, as on VO UI's Home.
 fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
+    if let Some(offer) = power_loss::shown(s) {
+        return power_loss_card(ui, r, s, &offer);
+    }
     let t = ui.theme;
     let (ink, ink_2, ink_3, inset) = (t.ink, t.ink_2, t.ink_3, t.inset);
     widgets::card(ui, r);
@@ -256,6 +261,61 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
         Action::Tab(Tab::Files),
         true,
     );
+}
+
+/// VO UI's `PowerLossResume`: the interrupted print, the layer it stopped at, and Resume print and Discard, each of
+/// which asks first.
+fn power_loss_card(ui: &mut Ui<Action>, r: Rect, s: &State, offer: &power_loss::Offer) {
+    let t = ui.theme;
+    let (ink, ink_2, warn) = (t.ink, t.ink_2, t.warn);
+    widgets::card(ui, r);
+    let inner = r.inset(16.0);
+    let label = ui.tr("Print interrupted").to_uppercase();
+    widgets::text(ui, inner.x, inner.y, lh(11.0), &label, widgets::SECTION_LABEL, warn);
+    let mut y = inner.y + lh(11.0) + 6.0;
+    let title_h = lh(20.0);
+    let name = format::display_name(&offer.filename);
+    widgets::text_fit(ui, inner.x, y, title_h, &name, TextStyle::new(20.0, BOLD), ink, inner.w);
+    y += title_h;
+    let stopped = match s.language() {
+        crate::data::i18n::Language::English => format!("Stopped at layer {}", offer.layer),
+        crate::data::i18n::Language::Russian => format!("Остановлена на слое {}", offer.layer),
+    };
+    widgets::text_fit(ui, inner.x, y, lh(14.0), &stopped, TextStyle::new(14.0, 400), ink_2, inner.w);
+    y += lh(14.0);
+    // Klipper refuses the resume while the toolhead's switch sees no filament: Resume is off until it's loaded.
+    let missing = power_loss::filament_missing(s);
+    if missing {
+        let load = ui.tr("Load filament first");
+        widgets::text_fit(ui, inner.x, y, lh(14.0), load, TextStyle::new(14.0, SEMIBOLD), warn, inner.w);
+    }
+    let on = !s.power_loss.sending;
+    let buttons = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
+    // Each label 12 px inside its button; the icons go when both labels don't fit with them, as in Russian.
+    let pad = 24.0;
+    let (resume, discard) = (ui.tr("Resume print"), ui.tr("Discard"));
+    let iconed = (Label::new(resume, 16.0).icon(Icon::Play, 18.0), Label::new(discard, 16.0).icon(Icon::X, 18.0));
+    let fits = iconed.0.width(ui) + iconed.1.width(ui) + 2.0 * pad + 8.0 <= buttons.w;
+    let (resume, discard) = if fits { iconed } else { (Label::new(resume, 16.0), Label::new(discard, 16.0)) };
+    let first =
+        ((buttons.w - 8.0) * 1.4 / 2.4).max(resume.width(ui) + pad).min(buttons.w - 8.0 - discard.width(ui) - pad);
+    let (left, right) = buttons.split_left(first, 8.0);
+    let ask = Action::PowerLoss(PowerLossAct::AskResume);
+    widgets::button(ui, left, ButtonKind::Primary, resume, ask, on && !missing);
+    widgets::button(ui, right, ButtonKind::Plain, discard, Action::PowerLoss(PowerLossAct::AskDiscard), on);
+}
+
+/// The power-loss resume's controls on Home and its two questions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerLossAct {
+    /// Ask whether to resume.
+    AskResume,
+    /// Ask whether to discard.
+    AskDiscard,
+    /// Resume confirmed.
+    Resume,
+    /// Discard confirmed.
+    Discard,
 }
 
 /// The mockups' `LoadedGauge`: the filament feeding the toolhead, its spool, what's left on it when Spoolman knows,

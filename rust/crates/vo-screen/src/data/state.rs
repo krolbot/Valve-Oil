@@ -78,6 +78,8 @@ pub struct State {
     /// Recent console lines, for a failed Box step's error.
     pub console: Vec<String>,
     pub last_job: Option<PastJob>,
+    /// The power-loss resume's recorded layer and the jobs resumed or discarded here, for Home's offer.
+    pub power_loss: super::power_loss::PowerLoss,
     /// File metadata by file name.
     pub meta: HashMap<String, FileMeta>,
     /// Thumbnails by file name.
