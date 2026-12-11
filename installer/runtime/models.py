@@ -504,6 +504,8 @@ class AddonSpec:
     kernel_modules: tuple["SystemKernelModuleSpec", ...] = ()
     kernel_release: str = ""
     kernel_versions: tuple[str, ...] = ()
+    # The builds in kernel_versions that the add-on adds to zram swap's, where its modules are tried once per boot that stays up.
+    extra_kernel_versions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

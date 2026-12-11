@@ -139,6 +139,31 @@ class InstallerCompatibilityTests(unittest.TestCase):
         with self.assertRaisesRegex(ManifestValidationError, "max4"):
             parse_manifest({**raw, "printers": printers})
 
+    def test_zerotier_loads_tun_on_the_q2_kernel_but_zram_stays_off_there(self) -> None:
+        manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        q2_kernel = "#1 SMP PREEMPT Thu Feb 27 14:22:34 CST 2025"
+        zram = manifest.system_optimizations.zram_swap
+        (zerotier,) = (addon for addon in manifest.addons.catalog if addon.id == "zerotier")
+        self.assertNotIn(q2_kernel, zram.kernel_versions)
+        self.assertEqual(zerotier.kernel_versions, zram.kernel_versions + (q2_kernel,))
+
+    def test_extra_kernel_builds_are_checked_like_zrams(self) -> None:
+        raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text(encoding="utf-8"))
+        catalog = raw["addons"]["catalog"]
+        zerotier = next(addon for addon in catalog if addon["id"] == "zerotier")
+        zram_build = raw["system_optimizations"]["zram_swap"]["kernel_versions"][0]
+        without_modules = {key: value for key, value in zerotier.items() if key != "kernel_modules"}
+        for name, addon in (
+            ("quote", {**zerotier, "extra_kernel_versions": ["#1 SMP PREEMPT 'x"]}),
+            ("repeat", {**zerotier, "extra_kernel_versions": [zram_build]}),
+            ("no modules", without_modules),
+        ):
+            with self.subTest(name):
+                broken = copy.deepcopy(raw)
+                broken["addons"]["catalog"] = [addon if item["id"] == "zerotier" else item for item in catalog]
+                with self.assertRaises(ManifestValidationError):
+                    parse_manifest(broken)
+
     def test_box_flow_recovery_is_installed_only_with_the_box_modules_it_needs(self) -> None:
         needs = {"box_loaded_slot.cfg", "box_slot_jog.cfg", "cold_cut.cfg"}
 

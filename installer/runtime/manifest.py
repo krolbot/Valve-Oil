@@ -725,10 +725,21 @@ def _parse_addons(raw: dict[str, Any], *, zram_swap: SystemZramSwapSpec | None =
             for module in (_require_list_of_mapping(item, "kernel_modules") if "kernel_modules" in item else ())
         )
         names = [module.name for module in kernel_modules]
+        # Kernels a module was rebuilt and checked against that zram cannot use, such as the Q2's, which has no swap.
+        extra_kernel_versions = tuple(
+            _require_list_of_str(item, "extra_kernel_versions") if "extra_kernel_versions" in item else ()
+        )
+        if extra_kernel_versions and not kernel_modules:
+            raise ManifestValidationError(f"addons.catalog.{addon_id}.extra_kernel_versions needs kernel_modules.")
         if len(set(names)) != len(names):
             raise ManifestValidationError(f"addons.catalog.{addon_id}.kernel_modules must name each module once.")
         if kernel_modules and zram_swap is None:
             raise ManifestValidationError(f"addons.catalog.{addon_id}.kernel_modules needs system_optimizations.zram_swap's kernel builds.")
+        if kernel_modules and (
+            len(set(zram_swap.kernel_versions + extra_kernel_versions)) != len(zram_swap.kernel_versions) + len(extra_kernel_versions)
+            or not all(re.fullmatch(r"[A-Za-z0-9#:._+ -]+", version) for version in extra_kernel_versions)
+        ):
+            raise ManifestValidationError(f"addons.catalog.{addon_id}.extra_kernel_versions repeats a build or contains unsupported characters.")
         catalog.append(
             AddonSpec(
                 id=addon_id,
@@ -742,7 +753,8 @@ def _parse_addons(raw: dict[str, Any], *, zram_swap: SystemZramSwapSpec | None =
                 download=download,
                 kernel_modules=kernel_modules,
                 kernel_release=zram_swap.kernel_release if kernel_modules else "",
-                kernel_versions=zram_swap.kernel_versions if kernel_modules else (),
+                kernel_versions=zram_swap.kernel_versions + extra_kernel_versions if kernel_modules else (),
+                extra_kernel_versions=extra_kernel_versions,
             )
         )
     return AddonsSpec(

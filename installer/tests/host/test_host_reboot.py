@@ -340,6 +340,28 @@ class HostRebootTests(unittest.TestCase):
         self.assertEqual(schedule(), (False, ""))
         self.assertFalse(self.paths.reboot_recommended_path.exists())
 
+    def test_recommended_reboot_names_zram_swap_only_where_its_service_is_installed(self):
+        # A kernel without swap support never gets the zram service, so the reboot can't start it there.
+        system = add_merged_usr(self.root / "system")
+        environ = {boot_path.SYSTEM_ROOT_ENV: str(system)}
+        recommend_reboot(self.paths)
+
+        def report():
+            stream = io.StringIO()
+            self.assertFalse(maybe_schedule_recommended_reboot(
+                self.paths, reporter=PlainReporter(stream), input_stream=None, environ=environ,
+                urlopen=moonraker_urlopen("printing"), run=lambda command, **kwargs: None,
+            ))
+            return stream.getvalue()
+
+        without = report()
+        self.assertIn("systemctl reboot", without)
+        self.assertNotIn("zram", without)
+        unit = system / zram_swap.UNIT_FILE.lstrip("/")
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        unit.write_text(zram_swap.UNIT_CONTENT, encoding="utf-8")
+        self.assertIn(messages.REBOOT_RECOMMENDED + "\n", report())
+
     def test_automatic_update_reboots_only_after_klipper_has_been_idle(self):
         def klipper(*, still_for=600.0, target=0.0, print_state="standby", command="Ready", webhooks="ready"):
             return moonraker_urlopen(raw_payload={"result": {"status": {

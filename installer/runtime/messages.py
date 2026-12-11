@@ -57,6 +57,8 @@ HOST_REBOOT_POSTFLIGHT_FAILED = "Host reboot completed, but Rockchip postflight 
 HOST_REBOOT_CURRENT_STATE_FAILED = "Host reboot remains pending because the Rockchip repair no longer passes postflight verification."
 HOST_REBOOT_VERIFIED = "Host reboot and Rockchip repair verified."
 REBOOT_RECOMMENDED = "Reboot the printer when it's idle, so it starts with zram swap, the CPU governor, and service priorities: sudo reboot"
+# Without sudo, which the Q2's user may not run: QIDI's firmware lets the printer's user reboot through systemd.
+REBOOT_RECOMMENDED_WITHOUT_ZRAM = "Reboot the printer when it's idle, so it starts with the CPU governor and service priorities: systemctl reboot"
 REBOOT_SCHEDULED = "Printer reboot scheduled. It begins in about 10 seconds."
 
 

@@ -1537,8 +1537,12 @@ addons:
         archive: addons/zerotier/zerotier-one_1.16.2_arm64.deb
         sha256: 62c1c6ec2c2d66d855d1987c02387e076043165e0e07d85d073f2a68e0573c5c
       # QIDI's kernel has no TUN device. This module is built from the same kernel tree as zram_swap's and loads only on
-      # its kernel builds; scripts/build_kernel_modules.py rebuilds it and checks this hash.
+      # its kernel builds and the ones listed below; scripts/build_kernel_modules.py rebuilds it and checks this hash.
       kernel_modules:
         - name: tun
           archive: system/tun/tun.ko
           sha256: 013346a463275f1ef255852aa479d32e2efc4ed26b3728fa1f2e6ef9de14e881
+      # The Q2's kernel is the same tree with swap turned off: zram cannot run there, and this module rebuilt against
+      # it is identical apart from its build ID.
+      extra_kernel_versions:
+        - "#1 SMP PREEMPT Thu Feb 27 14:22:34 CST 2025"

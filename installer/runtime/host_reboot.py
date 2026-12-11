@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from . import boot_path, messages, printer_disruption, safety
+from . import boot_path, messages, printer_disruption, safety, zram_swap
 from .errors import ActivePrintError, InstallerError, KlipperBusyError, KlipperNotReadyError, PrinterStateError
 from .fs_atomic import atomic_delete, atomic_write_text
 from .interaction import prompt_yes
@@ -268,7 +268,10 @@ def maybe_schedule_recommended_reboot(
         urlopen=urlopen,
         run=run,
     ):
-        reporter.line(messages.REBOOT_RECOMMENDED)
+        root = boot_path.root_for(paths, environ)
+        # A kernel the zram modules aren't built for never gets the zram service.
+        zram = root is None or boot_path.resolve(root, zram_swap.UNIT_FILE) is not None
+        reporter.line(messages.REBOOT_RECOMMENDED if zram else messages.REBOOT_RECOMMENDED_WITHOUT_ZRAM)
         return False
     reporter.line(messages.REBOOT_SCHEDULED)
     return True

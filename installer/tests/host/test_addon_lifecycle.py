@@ -428,6 +428,154 @@ class AddonLifecycleTests(unittest.TestCase):
         self.assertFalse(self.path(paths.system).exists())
         self.assertFalse(self.path(paths.code).exists())
 
+    def test_the_module_loader_tries_an_extra_kernel_build_once_until_the_addon_comes_up(self) -> None:
+        normal, extra = "#4 SMP PREEMPT Wed Sep 3 15:21:57 CST 2025", "#1 SMP PREEMPT Thu Feb 27 14:22:34 CST 2025"
+        modules = tuple(SystemKernelModuleSpec(name=name, archive=f"system/{name}.ko", sha256=hashlib.sha256(name.encode()).hexdigest()) for name in ("tun", "veth"))
+
+        def addon(extras: tuple[str, ...]) -> AddonSpec:
+            return AddonSpec(
+                id=ZEROTIER.id, version="1.0", source=SystemWheelSpec(url="", archive="", sha256=""), wheels=(),
+                kernel_modules=modules, kernel_release="5.10.160", kernel_versions=(normal, *extras), extra_kernel_versions=extras,
+            )
+
+        paths = addons.addon_paths(ZEROTIER.id)
+        system, app = self.path(paths.system), self.path(paths.app)
+        bin_dir, proc, log, broken = self.root / "bin", self.root / "proc", self.root / "calls", self.root / "insmod-fails"
+        online_after = self.root / "online-after"
+        bin_dir.mkdir(parents=True)
+        app.mkdir(parents=True)
+        stubs = {
+            "insmod": f"[ ! -e {broken} ] || exit 1\n",
+            # Runs the command at once, as the transient service would.
+            "systemd-run": 'while [ "${1#--}" != "$1" ]; do shift; done\n"$@"\nexit 0\n',
+            "sync": "", "udevadm": "", "sleep": "",
+        }
+        for name, body in stubs.items():
+            (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {log}\n{body}', encoding="utf-8")
+            (bin_dir / name).chmod(0o755)
+        # zerotier-one -q info: needs the data directory's token; offline for the first checks, then online.
+        data = self.path(paths.data)
+        data.mkdir(parents=True)
+        (data / "authtoken.secret").write_text("secret-token", encoding="utf-8")
+        (app / "zerotier-one").write_text(
+            f'#!/bin/sh\n[ "$3" = -Tsecret-token ] || exit 1\n'
+            f'n=$(($(cat {self.root}/checks 2>/dev/null || echo 0) + 1))\necho $n > {self.root}/checks\n'
+            f'[ "$n" -ge "$(cat {online_after})" ] && echo "200 info 0123456789 1.16.2 ONLINE" || echo "200 info 0123456789 1.16.2 OFFLINE"\n',
+            encoding="utf-8",
+        )
+        (app / "zerotier-one").chmod(0o755)
+        net = self.root / "sys/class/net"
+        net.mkdir(parents=True)
+
+        def local(text: str) -> str:
+            text = text.replace("/proc/", f"{proc}/").replace(addons.NET_CLASS, str(net))
+            return text.replace(addons.SYSTEM_ROOT, str(self.path(addons.SYSTEM_ROOT))).replace(addons.ROOT, str(self.path(addons.ROOT)))
+
+        def run(command: list[str]) -> tuple[int, list[str], str]:
+            log.write_text("", encoding="utf-8")
+            result = subprocess.run(command, env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}, capture_output=True, text=True)
+            return result.returncode, [call.split()[0] for call in log.read_text(encoding="utf-8").splitlines()], result.stderr
+
+        def booted(boot_id: str) -> None:
+            (proc / "sys/kernel/random").mkdir(parents=True, exist_ok=True)
+            (proc / "sys/kernel/random/boot_id").write_text(f"{boot_id}\n", encoding="utf-8")
+
+        def boot(spec: AddonSpec, version: str, loaded: str = "", online: int = 1, joined: bool = True) -> tuple[int, list[str], str]:
+            (proc / "sys/kernel/osrelease").write_text("5.10.160\n", encoding="utf-8")
+            (proc / "sys/kernel/version").write_text(f"{version}\n", encoding="utf-8")
+            (proc / "modules").write_text(loaded, encoding="utf-8")
+            online_after.write_text(f"{online}\n", encoding="utf-8")
+            (self.root / "checks").unlink(missing_ok=True)
+            shutil.rmtree(net / "zt0", ignore_errors=True)
+            if joined:
+                (net / "zt0").mkdir()
+            system.mkdir(parents=True, exist_ok=True)
+            script = system / addons.MODULE_LOADER
+            script.write_text(local(addons.render_module_loader(spec)), encoding="utf-8")
+            return run(["/bin/sh", str(script)])
+
+        unit = addons.ZEROTIER.render_unit(paths, tried_once=True)
+        (condition,) = (line.removeprefix("ExecCondition=+") for line in unit.splitlines() if line.startswith("ExecCondition="))
+        self.assertNotIn("RestartPreventExitStatus", unit)
+
+        def start_allowed() -> tuple[int, str]:
+            code, _, stderr = run([local(part) for part in shlex.split(condition)])
+            return code, stderr
+
+        attempt = system / addons.LOAD_ATTEMPT
+        both = ["insmod", "insmod", "udevadm"]
+        loaded = "tun 49152 0 - Live 0x0\nveth 16384 0 - Live 0x0\n"
+        booted("first")
+        # The other printers' builds load every boot as before and leave nothing behind, with or without extra builds,
+        # and the unit's start condition passes.
+        for spec in (addon(()), addon((extra,))):
+            with self.subTest(extras=spec.extra_kernel_versions):
+                for _ in range(2):
+                    self.assertEqual(boot(spec, normal)[:2], (0, both))
+                self.assertEqual(list(system.iterdir()), [system / addons.MODULE_LOADER])
+                self.assertEqual(start_allowed()[0], 0)
+
+        # An extra build is tried once for all its modules, and ZeroTier never coming online leaves the try in place.
+        spec = addon((extra,))
+        checks = ["sleep"] * addons.LOAD_ATTEMPT_CHECKS
+        self.assertEqual(boot(spec, extra, online=10**6)[:2], (0, ["sync", *both[:2], "systemd-run", *checks, "udevadm"]))
+        self.assertTrue(attempt.exists())
+        with self.subTest("same boot"):
+            self.assertEqual(start_allowed()[0], 0)
+        with self.subTest("restart in the same boot"):
+            self.assertEqual(boot(spec, extra, loaded)[:2], (0, []))
+            self.assertEqual(start_allowed()[0], 0)
+            self.assertTrue(attempt.exists())
+        with self.subTest("next boot"):
+            booted("second")
+            code, stderr = start_allowed()
+            self.assertEqual(code, 1)
+            self.assertIn(f"delete {attempt} as root", stderr)
+
+        # Online but with no network joined, so no TUN device in use: the try stays.
+        attempt.unlink()
+        self.assertEqual(boot(spec, extra, online=1, joined=False)[:2], (0, ["sync", *both[:2], "systemd-run", *checks, "udevadm"]))
+        self.assertTrue(attempt.exists())
+
+        # Online with a network: cleared one check after it is first seen.
+        attempt.unlink()
+        self.assertEqual(boot(spec, extra, online=3)[:2], (0, ["sync", *both[:2], "systemd-run", *["sleep"] * 4, "udevadm"]))
+        self.assertFalse(attempt.exists())
+        booted("third")
+        self.assertEqual(start_allowed()[0], 0)
+
+        # An insmod that fails without crashing anything is not a strike.
+        broken.touch()
+        self.assertEqual(boot(spec, extra)[:2], (1, ["sync", "insmod"]))
+        self.assertFalse(attempt.exists())
+
+    def test_only_an_extra_kernel_build_changes_the_loader_unit_and_build(self) -> None:
+        normal, extra = "#4 SMP PREEMPT Wed Sep 3 15:21:57 CST 2025", "#1 SMP PREEMPT Thu Feb 27 14:22:34 CST 2025"
+        modules = (SystemKernelModuleSpec(name="tun", archive="system/tun.ko", sha256=hashlib.sha256(b"tun").hexdigest()),)
+        plain = AddonSpec(
+            id=ZEROTIER.id, version="1.0", source=SystemWheelSpec(url="", archive="", sha256=""), wheels=(),
+            kernel_modules=modules, kernel_release="5.10.160", kernel_versions=(normal,),
+        )
+        with_extra = dataclasses.replace(plain, kernel_versions=(normal, extra), extra_kernel_versions=(extra,))
+
+        def on(version: str) -> tuple[str, str, str]:
+            proc = self.path("/proc/sys/kernel")
+            proc.mkdir(parents=True, exist_ok=True)
+            (proc / "osrelease").write_text("5.10.160\n", encoding="utf-8")
+            (proc / "version").write_text(f"{version}\n", encoding="utf-8")
+            addon = addons.for_running_kernel(with_extra, root=self.root)
+            return (addons.render_module_loader(addon), addons._unit_text(ZEROTIER, addon),
+                    addons.build_id(addon, ZEROTIER))
+
+        without_extra = (addons.render_module_loader(plain), addons._unit_text(ZEROTIER, plain), addons.build_id(plain, ZEROTIER))
+        self.assertNotIn("ExecCondition=", without_extra[1])
+        # Where an extra build isn't running, everything is as without extra builds, so an installed add-on stays current.
+        self.assertEqual(on(normal), without_extra)
+        loader, unit, build = on(extra)
+        self.assertIn(addons.LOAD_ATTEMPT, loader)
+        self.assertIn("ExecCondition=", unit)
+        self.assertNotEqual(build, without_extra[2])
+
     def test_files_that_do_not_match_the_manifest_are_refused(self) -> None:
         spec = _bundle(self.installer_root, "1.0")
         (self.installer_root / spec.catalog[0].wheels[0].archive).write_bytes(b"tampered")
