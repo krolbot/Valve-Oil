@@ -13,21 +13,19 @@ describe('print dialog choices', () => {
   })
 
   it('starts from what the print would do without a choice', () => {
-    expect(printChoiceDefaults({}, false, 'OrcaSlicer')).toEqual({ mesh: '', polarCooler: null })
-    expect(printChoiceDefaults({ vo_start_bed_mesh_profile: 'default' }, false, undefined).mesh).toBe('default')
-    // Valve Oil's OrcaSlicer start G-code turns the cooler on whatever QIDI's setting says.
-    expect(printChoiceDefaults({ enable_polar_cooler: 0 }, true, 'OrcaSlicer 2.3.1').polarCooler).toBe(true)
-    expect(printChoiceDefaults({ enable_polar_cooler: 0 }, true, 'QIDIStudio').polarCooler).toBe(false)
-    expect(printChoiceDefaults({ enable_polar_cooler: 1 }, true, 'QIDIStudio').polarCooler).toBe(true)
+    expect(printChoiceDefaults({}, false)).toEqual({ mesh: '', polarCooler: null })
+    expect(printChoiceDefaults({ vo_start_bed_mesh_profile: 'default' }, false).mesh).toBe('default')
+    expect(printChoiceDefaults({ enable_polar_cooler: 0 }, true).polarCooler).toBe(false)
+    expect(printChoiceDefaults({ enable_polar_cooler: 1 }, true).polarCooler).toBe(true)
   })
 
   it('sends nothing for a dialog left as it opened, so the print starts as from a slicer', () => {
-    const defaults = printChoiceDefaults({ vo_start_bed_mesh_profile: 'default' }, true, 'OrcaSlicer')
+    const defaults = printChoiceDefaults({ vo_start_bed_mesh_profile: 'default' }, true)
     expect(printChoiceCommand('cube.gcode', { ...defaults }, defaults)).toBeNull()
   })
 
   it('sends only what changed, quoted so Klipper reads names as they are', () => {
-    const defaults = printChoiceDefaults({}, true, 'OrcaSlicer')
+    const defaults = printChoiceDefaults({ enable_polar_cooler: 1 }, true)
     expect(printChoiceCommand('cube.gcode', { mesh: 'default', polarCooler: true }, defaults)).toBe('VO_PRINT_CHOICE FILE="cube.gcode" MESH_PROFILE="default"')
     expect(printChoiceCommand('cube.gcode', { mesh: '', polarCooler: false }, defaults)).toBe('VO_PRINT_CHOICE FILE="cube.gcode" POLAR_COOLER=0')
     const named = printChoiceCommand('my parts/cube "v2".gcode', { mesh: 'cold "PEI" plate\\1', polarCooler: true }, defaults)
@@ -37,7 +35,7 @@ describe('print dialog choices', () => {
   })
 
   it('chooses an adaptive mesh over a saved one in the settings', () => {
-    const defaults = printChoiceDefaults({ vo_start_bed_mesh_profile: 'default' }, false, undefined)
+    const defaults = printChoiceDefaults({ vo_start_bed_mesh_profile: 'default' }, false)
     expect(printChoiceCommand('cube.gcode', { mesh: '', polarCooler: null }, defaults)).toBe('VO_PRINT_CHOICE FILE="cube.gcode" MESH_PROFILE=""')
   })
 })

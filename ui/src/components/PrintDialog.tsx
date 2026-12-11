@@ -42,7 +42,7 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
   const objects = usePrinter((s) => s.objects)
   const profiles = usePrinter((s) => Object.keys(s.status.bed_mesh?.profiles ?? {}))
   const offered = polarCoolerOffered(objects, variables)
-  const defaults = printChoiceDefaults(variables, offered, meta?.slicer)
+  const defaults = printChoiceDefaults(variables, offered)
   // The operator's changes; anything not changed follows the printer's settings as they are when the print starts.
   const [changes, setChanges] = useState<Partial<PrintChoice>>({})
   const chosen: PrintChoice = { ...defaults, ...changes }

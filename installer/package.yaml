@@ -183,8 +183,6 @@ printers:
   - id: q2
     display_name: QIDI Q2
     support: community
-    # With no touchscreen app chosen, an install or update keeps QIDI's app; the VO screen is offered, not picked.
-    vo_screen_default: qidi
     soc_file_prefix: QD_Q2_SOC_
     firmware_key_prefix: "q2-"
     stock_snapshots: stock/qidi-q2-defaults/firmwares

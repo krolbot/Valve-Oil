@@ -613,10 +613,10 @@ class AppDutyTests(unittest.TestCase):
         for path in (*DUTY_FILES, qidi_agent.BLOCK_UNIT_FILE, vo_services.PROGRAM_FILE):
             self.assertFalse((self.root / path.lstrip("/")).exists(), path)
 
-    def test_a_q2_offers_the_vo_screen_with_qidis_app_as_the_default(self) -> None:
-        # The VO screen's files go in on the Q2's 480x272 touchscreen; the question is asked, and left unanswered, or on
-        # an update with no app recorded, QIDI's app is recorded. A switch to the VO screen isn't refused for the
-        # printer.
+    def test_a_q2_gets_the_vo_screen_as_the_other_printers_do(self) -> None:
+        # The VO screen's files go in on the Q2's 480x272 touchscreen; the question is asked on a new install, and left
+        # unanswered, or on an update with no app recorded, the VO screen is recorded, as on the other printers. A
+        # switch to the VO screen isn't refused for the printer.
         self.paths.firmware_manifest_path.write_text(
             json.dumps({"SOC": {"version": "01.01.03.04", "file": "QD_Q2_SOC_01.01.03.04.deb"}}), encoding="utf-8")
         with VoScreenProgramTests.screen(480, 272):
@@ -632,9 +632,10 @@ class AppDutyTests(unittest.TestCase):
                     self.assertEqual(overview.printer_id, "q2")
                     self.assertEqual(install_flow.VO_SCREEN in [question.id for question in overview.questions],
                                      new_install)
-                    self.assertEqual(install_flow.screen_choice(overview, install_flow.Answers()), touchscreen.QIDI)
-                    self.assertEqual(install_flow.screen_choice(overview, install_flow.Answers(vo_screen=True)),
+                    self.assertEqual(install_flow.screen_choice(overview, install_flow.Answers()),
                                      touchscreen.VALVE_OIL)
+                    self.assertEqual(install_flow.screen_choice(overview, install_flow.Answers(vo_screen=False)),
+                                     touchscreen.QIDI)
             codes = screen_switch.blockers(self.paths, touchscreen.VALVE_OIL, root=self.root)
             self.assertNotIn("vo_screen_unavailable", codes)
             self.assertNotIn("vo_screen_unsupported_panel", codes)

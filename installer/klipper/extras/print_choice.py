@@ -1,8 +1,8 @@
 # One print's bed mesh and polar cooler, chosen when it starts.
 #
 # The print start uses the printer's settings: vo_start_bed_mesh_profile for
-# the mesh, and the polar cooler as the print file and QIDI's
-# enable_polar_cooler turn it on. Valve Oil UI's print dialog can choose
+# the mesh, and QIDI's enable_polar_cooler, which Valve Oil's start G-code
+# follows through VO_M1004, for the polar cooler. Valve Oil UI's print dialog can choose
 # either for the one print it starts. It sends
 #
 #   VO_PRINT_CHOICE FILE=<file> [MESH_PROFILE=<saved mesh, or "" for an
@@ -18,8 +18,8 @@
 #
 # The start print's _VO_PREPARE_PRINT_MESH and _VO_PRINT_POLAR_COOLER read
 # mesh_profile and polar_cooler (None when no choice applies). While
-# polar_cooler is 0, M106 P4 and VO_M1004 leave the cooler off, so the
-# M106 P4 S255 in Valve Oil's OrcaSlicer start G-code doesn't turn it on.
+# polar_cooler is 0, M106 P4 and VO_M1004 leave the cooler off, so neither
+# the start G-code nor an M106 P4 S255 in an older file turns it on.
 
 import logging
 

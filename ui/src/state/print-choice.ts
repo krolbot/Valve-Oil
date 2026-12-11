@@ -18,15 +18,14 @@ export function polarCoolerOffered(objects: string[], variables: Record<string, 
 }
 
 /**
- * What the print does without a choice. The mesh is vo_start_bed_mesh_profile's. Valve Oil's OrcaSlicer start G-code
- * turns the polar cooler on, so it starts on for an OrcaSlicer file; otherwise it starts from QIDI's
- * enable_polar_cooler, which the Box flush follows.
+ * What the print does without a choice. The mesh is vo_start_bed_mesh_profile's, and the polar cooler follows QIDI's
+ * enable_polar_cooler, as Valve Oil's start G-code and the Box flush do.
  */
-export function printChoiceDefaults(variables: Record<string, unknown>, offered: boolean, slicer: string | undefined): PrintChoice {
+export function printChoiceDefaults(variables: Record<string, unknown>, offered: boolean): PrintChoice {
   const mesh = variables.vo_start_bed_mesh_profile
   return {
     mesh: mesh == null ? '' : String(mesh),
-    polarCooler: offered ? /orca/i.test(slicer ?? '') || truthy(variables.enable_polar_cooler) : null,
+    polarCooler: offered ? truthy(variables.enable_polar_cooler) : null,
   }
 }
 
