@@ -14,9 +14,11 @@ QIDI's touchscreen app stays on the printer, so you can go back to it at any tim
 
 A new install puts the VO screen on the touchscreen. To keep QIDI's app instead, answer **Keep QIDI's app** when the installer asks **Use the VO screen?**, or install with `--keep-stock-screen`. A printer that had Valve Oil before the VO screen gets it too, at its next update of any kind, without being asked. To keep QIDI's app there, update with `~/valve-oil/install.sh --keep-stock-screen`, or switch back afterwards. The USB installer's **Change settings** asks again, and `--use-vo-screen` or `--keep-stock-screen` answers without asking. After that, updates, automatic updates, and QIDI firmware updates keep the app you chose.
 
+The VO screen draws on 800x480 and 480x272 touchscreens. On a Q2, an install or update with no app chosen keeps QIDI's app: a new install over SSH still asks **Use the VO screen?**, and `--yes` and automatic updates take QIDI's app.
+
 Only the app you chose runs. Starting the other one does nothing, including **Start** or **Restart** on `qidi-client` in Fluidd's or Valve Oil UI's services list while the VO screen is chosen.
 
-While an install, a [QIDI firmware update](install.md#qidi-firmware-updates), or a board flash has the touchscreen, it shows Valve Oil's install screen, and the app you chose comes back when it ends.
+While an install, a [QIDI firmware update](install.md#qidi-firmware-updates), or a board flash has the touchscreen, it shows Valve Oil's install screen, and the app you chose comes back when it ends. On a Q2 the install screen is drawn scaled down to fit its touchscreen.
 
 ## Switching
 

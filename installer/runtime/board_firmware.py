@@ -26,7 +26,8 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from .board_guard import critical_window, detached, service_states
-from .board_images import board_manifest_path, deliverable_on, load_board_manifest, managed_boards, pinned_board_image
+from .board_images import (board_manifest_path, deliverable_on, load_board_manifest, managed_boards, not_managed,
+                           pinned_board_image)
 from .box_firmware import (
     BACKUP_DIRECTORY as BOX_BACKUP_DIRECTORY,
     SERVICES,
@@ -961,7 +962,7 @@ def _settle_shaper_marker(paths) -> None:
 
 def waiting_detail(printer) -> str:
     """Why a board that needs its pinned image is left as it is for now."""
-    return f"will be updated after the QIDI firmware update to {printer.target_firmware.version}"
+    return f"will be updated after the QIDI firmware update to {printer.target_firmware.soc_version}"
 
 
 def deliverable_now(status: BoardStatus, printer, firmware: str, bundle_root: Path) -> bool:
@@ -995,6 +996,9 @@ def deliver_board_firmware(
     seams = {"run": run, "urlopen": urlopen, "sleep": sleep, "clock": clock}
     # A firmware update calls this after installing QIDI's package, so the installed firmware is read again.
     firmware = detect_firmware_key_best_effort(paths.firmware_manifest_path, manifest) or admission.firmware
+    managed = managed_boards(paths.bundle_root, printer)
+    # A record written while a board was managed says nothing about it once this release doesn't manage it.
+    admission = replace(admission, boards=tuple(status for status in admission.boards if status.kind in managed))
     results: list[BoardResult] = []
     statuses = {status.board: status for status in admission.boards}
     if dry_run:
@@ -1009,6 +1013,8 @@ def deliver_board_firmware(
                 action = "would be left as it is"
             reporter.line(f"Board firmware dry-run: {status.label} {action}. No board or service was touched.")
             results.append(BoardResult(status.board, "dry_run", action))
+        if "box" not in managed and discover_boxes(paths, resolve_usb=resolve_usb):
+            reporter.line(f"Board firmware dry-run: {not_managed(printer, 'Box')} No board or service was touched.")
         return BoardDelivery(tuple(results), admission)
 
     clear_stale_holds(paths, manifest.package.version)

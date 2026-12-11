@@ -26,8 +26,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from installer.runtime import (board_firmware, box_config, firmware_update, install_screen, klipper_tree, qidi_package,
-                               safety, touchscreen, update_screen, valve_oil_status)
+from installer.runtime import (board_firmware, box_config, firmware_update, install_flow, install_screen, klipper_tree,
+                               qidi_package, safety, sudo, touchscreen, update_screen, valve_oil_status)
 from installer.runtime.host_reboot import recommend_reboot
 from installer.runtime.state_file import state_present
 from installer.runtime.system_optimizations import CARRIED_LEDGER_FILE
@@ -39,7 +39,8 @@ from installer.runtime.manifest import load_manifest
 from installer.runtime.models import ImagePin
 from installer.runtime.reporter import create_reporter
 from installer.runtime.thr_firmware import ThrFirmwareError
-from installer.tests.helpers import REPO_ROOT, fake_vo_screen, temp_path
+from installer.tests.helpers import (REPO_ROOT, build_env, copy_base_runtime, fake_vo_screen, moonraker_urlopen,
+                                     temp_path)
 
 MANIFEST = load_manifest(REPO_ROOT / "installer/package.yaml")
 # The package's closed-loop driver image, and its pin.
@@ -344,6 +345,9 @@ class Printer:
         self.dpkg_rc, self.install_rc, self.dpkg_locked = 0, 0, False
         self.usb_late = False  # at boot the USB devices appear only after the run waits once
         self.sudo_default = True  # the printer user's sudo password is QIDI's default
+        # sudoers grants the printer user nothing, as on the Q2; the stock second account has sudo instead.
+        self.sudo_refused = False
+        self.mks_password, self.mks_refused, self.mks_shell = "makerbase", False, "/bin/bash"
         self.now, self.power_cut = 0.0, False
         self.klipper = Klipper(self)
         self.output = io.StringIO()
@@ -375,6 +379,18 @@ class Printer:
 
     def run(self, command, **kwargs):
         command = [str(part) for part in command]
+        if command[:3] == ["su", sudo.SECOND_ACCOUNT, "-c"]:
+            # su reads the first line, sudo the second.
+            assert self.sudo_refused, command
+            if kwargs.get("input") != (self.mks_password + "\n") * 2:
+                return subprocess.CompletedProcess(command, 1, stdout="", stderr="Password: su: Authentication failure\n")
+            if self.mks_refused:
+                return subprocess.CompletedProcess(command, 1, stdout="",
+                                                   stderr="Password: Sorry, user mks may not run sudo.\n")
+            command = shlex.split(command[3])
+        elif self.sudo_refused and command[:4] == ["sudo", "-S", "-p", ""]:
+            assert command[4:] in (["-v"], ["-k", "-v"]), command
+            return subprocess.CompletedProcess(command, 1, stdout="", stderr="Sorry, user qidi may not run sudo.\n")
         as_root = command[:4] == ["sudo", "-S", "-p", ""]
         if as_root:
             command = command[4:]
@@ -393,7 +409,7 @@ class Printer:
                 # The unit writes its log as firmware_update.main does.
                 log = firmware_update.log_path(self.paths)
                 log.parent.mkdir(parents=True, exist_ok=True)
-                with patch.dict(os.environ), log.open("a", encoding="utf-8") as handle:
+                with patch.dict(os.environ), patch.object(sudo, "_through", None), log.open("a", encoding="utf-8") as handle:
                     reporter = create_reporter(firmware_update._Tee(handle, self.output), prefer_plain=True)
                     firmware_update.run_firmware_update(**{**self.unit_seams(), "reporter": reporter, "log": handle})
                 return self.done(command)
@@ -594,6 +610,8 @@ class Printer:
             for target, value in ((firmware_update, {"SYSTEMD_DIR": self.systemd, "SERIAL_BY_ID": self.by_id,
                                                      "save_carried_system_ledger": self.carry}),
                                   (update_screen, {"BACKLIGHT": str(self.backlight)}),
+                                  # QIDI's second account exists, as it may on any of these printers.
+                                  (sudo, {"_through": None, "pwd": SimpleNamespace(getpwnam=lambda name: SimpleNamespace(pw_shell=self.mks_shell))}),
                                   (board_firmware, {"flash_thr_firmware": self.thr_flow,
                                                     "run_mainboard_firmware": self.mainboard_flow})):
                 for name, replacement in value.items():
@@ -622,7 +640,7 @@ class Printer:
             later.mkdir(exist_ok=True)
             for path in self.by_id.iterdir():
                 path.rename(later / path.name)
-        with patch.dict(os.environ), self.patched():
+        with patch.dict(os.environ), patch.object(sudo, "_through", None), self.patched():
             if firmware_update.record_path(self.paths).exists():
                 return firmware_update.run_firmware_update(**self.unit_seams())
         return 0
@@ -689,6 +707,56 @@ class FirmwareUpdateTests(unittest.TestCase):
         self.assertEqual(status.run.state, valve_oil_status.SUCCEEDED)
         self.assertFalse([item for item in status.pending if item.kind == valve_oil_status.FIRMWARE])
         self.assertEqual(firmware_update.load_result(printer.paths)["state"], firmware_update.SUCCEEDED)
+
+    def q2_runtime(self, soc_file="QD_Q2_SOC_01.01.03.04_Release_NA", version="01.01.03.04"):
+        env = build_env(copy_base_runtime(), moonraker_url="http://moonraker.invalid")
+        paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env)
+        paths.firmware_manifest_path.write_text(json.dumps({"SOC": {"file": soc_file, "version": version}}))
+        return paths, env
+
+    def overview(self, paths, env):
+        with patch("installer.runtime.board_firmware.existing_installation", return_value=False):
+            return install_flow.plan_install(paths, MANIFEST, environ=env, urlopen=moonraker_urlopen(),
+                                             run=lambda command, **kwargs: subprocess.CompletedProcess(command, 3, ""))
+
+    def test_install_rows_name_qidis_versions(self):
+        rows = {}
+        for soc_file, version in (("QD_Q2_SOC_01.01.03.04_Release_NA", "01.01.03.04"),
+                                  ("QD_PLUS5_SOC_01.01.02.01_Release_NA", "01.01.02.01"),
+                                  ("S5_SOC_01.01.02.01_Release_NA", "01.01.02.01")):
+            overview = self.overview(*self.q2_runtime(soc_file, version))
+            rows[overview.printer_id] = (install_flow.summary_rows(overview, install_flow.Answers())[1],
+                                         install_flow.install_steps(overview)[1])
+        self.assertEqual(rows, {
+            "q2": (("Automatic updates", "Off"), "Back up your configuration"),
+            "plus5": (("QIDI firmware", "01.01.02.01 updated to 01.01.02.02 first"), "QIDI firmware 01.01.02.02"),
+            "smart5": (("Automatic updates", "Off"), "Back up your configuration"),
+        })
+
+    def test_box_cfg_is_written_for_the_boards_in_the_printers_layout(self):
+        # Valve Oil writes the layout the printer's own app writes, the Q2's with buffer_pin in [box_extras].
+        monitor = box_config.monitor()
+        for printer, soc_file, extras in (("Max 4", "QD_MAX4_SOC_01.01.07.01_Release_NA", monitor.EXTRAS_TEMPLATE),
+                                          ("Q2", "QD_Q2_SOC_01.01.03.04.deb", monitor.Q2_EXTRAS_TEMPLATE)):
+            with self.subTest(printer):
+                root = temp_path("box-cfg-root-")
+                config = root / "printer_data/config"
+                config.mkdir(parents=True)
+                (config / "box.cfg").write_bytes(QIDI_BOX_CFG)
+                manifest = root / "firmware_manifest.json"
+                manifest.write_text(json.dumps({"SOC": {"version": "1", "file": soc_file}}), encoding="utf-8")
+                by_id = root / "by-id"
+                by_id.mkdir()
+                box = by_id / "usb-Klipper_QIDI_BOX_V2_1.2.1_B0X1-if00"
+                box.write_text("")
+                output = io.StringIO()
+                ctx = SimpleNamespace(paths=SimpleNamespace(printer_data_root=root / "printer_data",
+                                                            firmware_manifest_path=manifest),
+                                      reporter=create_reporter(output, prefer_plain=True))
+                with patch.object(firmware_update, "SERIAL_BY_ID", by_id):
+                    firmware_update._write_box_config(ctx)
+                self.assertEqual((config / "box.cfg").read_bytes(), monitor.generate([str(box)], extras).encode())
+                self.assertIn("box.cfg lists the 1 USB Box connected.", output.getvalue())
 
     def test_the_chosen_app_stops_for_the_update_and_comes_back_after_it(self):
         # With the VO screen installed, the app chosen is the one the update stops before drawing its screen, and the
@@ -1114,6 +1182,9 @@ class FirmwareUpdateTests(unittest.TestCase):
                 result = printer.start()
                 self.assertEqual((result.state, [blocker.code for blocker in result.blockers]),
                                  (firmware_update.NOT_STARTED, [case.strip()]))
+                if case == "sudo_password":
+                    # Where sudo takes the printer user, only its password is wrong, as the status says.
+                    self.assertEqual(result.blockers[0].message, valve_oil_status.BLOCKERS["sudo_password"])
                 self.assertFalse(result.handled)
                 self.assertEqual(printer.snapshot(), before)
                 self.assertEqual(printer.services, dict.fromkeys(printer.services, "active"))
@@ -1127,6 +1198,28 @@ class FirmwareUpdateTests(unittest.TestCase):
                 self.assertIsNone(valve_oil_status.load_status(printer.paths).run)  # no update ran
                 # The next install from a terminal installs for the current firmware instead of stopping.
                 self.assertIsNone(firmware_update.report_or_attach(paths=printer.paths, reporter=printer.reporter, environ={}))
+
+    def test_where_sudo_refuses_the_printer_user_the_update_runs_through_the_second_account(self):
+        printer = Printer()
+        printer.sudo_refused, printer.mks_password = True, "changed"
+        result = printer.start()
+        # With that account's password changed nothing starts, and the status says what the update needs.
+        self.assertEqual([(blocker.code, blocker.message) for blocker in result.blockers],
+                         [("sudo_password", "sudo needs the mks account's password, which isn't QIDI's default; "
+                                            "run ./install.sh over SSH and enter it")])
+        printer.mks_password = sudo.PUBLIC_DEFAULT_SECOND_ACCOUNT_PASSWORD
+        # Where that account has no sudo, or a login shell su can't run the steps in, the status says that instead.
+        for knob, value, cause in (("mks_refused", True, "may run sudo"), ("mks_shell", "/usr/sbin/nologin", "nologin")):
+            with self.subTest(knob=knob), patch.object(printer, knob, value):
+                [blocker] = printer.start().blockers
+                self.assertEqual(blocker.code, "sudo_password")
+                self.assertIn(cause, blocker.message)
+                self.assertNotIn("default password", blocker.message)
+        # With QIDI's default the update and its unit, a process of its own, run through su.
+        result = printer.start()
+        self.assertEqual(result.state, firmware_update.SUCCEEDED, printer.output.getvalue())
+        self.assert_updated(printer)
+        self.assertEqual((printer.backlight / "brightness").read_text(), "255\n")
 
     def test_hostile_package_entries_are_refused_before_anything_changes(self):
         def entry(name, mode=stat.S_IFREG | 0o644):

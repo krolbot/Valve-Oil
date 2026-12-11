@@ -258,28 +258,37 @@ def validate_source_payloads(manifest) -> None:
                 )
 
 
+# A printer's compatibility file supplies stock macros its own firmware lacks, so its sections are that printer's only.
+STOCK_COMPAT_FILE = "stock_compat.cfg"
+
+
+def printer_macro_sections(manifest, printer) -> set[str]:
+    """The config sections of `printer`'s macro folder that every printer's folder must define. Driver sections are
+    left out: they add options to the printer's own stock driver sections, which differ by printer. So are bed screw
+    positions, which only printers with measured screws have, the mainboard temperature sensor, which only the
+    GD32F425 mainboards whose firmware has been checked have (not the Smart 5's or the Q2's), the Max 4's hotend fan
+    pin and mainboard fan speed settings ([vo_max4_fans]), and the compatibility file's sections."""
+    _, printer_source = manifest.managed_tree_sources(printer.firmware[0])
+    sections = {
+        line.strip().lower()
+        for path in sorted((REPO_ROOT / "installer" / printer_source).rglob("*.cfg"))
+        if path.name != STOCK_COMPAT_FILE
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.startswith("[") and not line.lower().startswith(
+            ("[tmc", "[screws_tilt_adjust]", "[adc_temperature gd32f425]", "[temperature_sensor mainboard_mcu]",
+             "[vo_max4_fans]"))
+    }
+    return sections
+
+
 def validate_printer_macro_trees(manifest) -> None:
     """Each printer's macro folder must complete the common macros without replacing any of them, and every
-    printer's folder must define the same config sections so each printer has the same macros. Driver
-    sections are left out: they add options to the printer's own stock driver sections, which differ by printer.
-    So are bed screw positions, which only printers with measured screws have, and the mainboard temperature sensor,
-    which only the GD32F425 mainboards have (not the Smart 5's), and the Max 4's hotend fan pin and mainboard fan
-    speed settings ([vo_max4_fans])."""
+    printer's folder must define the same config sections (printer_macro_sections) so each printer has the same
+    macros."""
     sections_by_printer: dict[str, set[str]] = {}
     for printer in manifest.printers:
-        common, printer_source = manifest.managed_tree_sources(printer.firmware[0])
-        managed_tree_source_files(
-            (REPO_ROOT / "installer" / common, REPO_ROOT / "installer" / printer_source),
-            required_files=manifest.managed_tree.required_files,
-        )
-        sections_by_printer[printer.id] = {
-            line.strip().lower()
-            for path in sorted((REPO_ROOT / "installer" / printer_source).rglob("*.cfg"))
-            for line in path.read_text(encoding="utf-8").splitlines()
-            if line.startswith("[") and not line.lower().startswith(
-                ("[tmc", "[screws_tilt_adjust]", "[adc_temperature gd32f425]", "[temperature_sensor mainboard_mcu]",
-                 "[vo_max4_fans]"))
-        }
+        managed_tree_source_files(REPO_ROOT / "installer", manifest, printer.firmware[0])
+        sections_by_printer[printer.id] = printer_macro_sections(manifest, printer)
     expected_id, expected = next(iter(sections_by_printer.items()))
     for printer_id, sections in sections_by_printer.items():
         if sections != expected:

@@ -94,7 +94,7 @@ fn wifi_signal() -> i64 {
     0
 }
 
-/// The model as the app shortens it in device names: MAX4, PLUS5, S5.
+/// The model as the app shortens it in device names: MAX4, PLUS5, S5, Q2.
 fn short_model(name: &str) -> &str {
     name.strip_prefix("QD_").unwrap_or(name)
 }

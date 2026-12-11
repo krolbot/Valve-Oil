@@ -105,7 +105,7 @@ G29.0`
 
 Condition: `all Valve Oil starts`
 
-Source: `installer/klipper/macros/start_end.cfg:69-76`
+Source: `installer/klipper/macros/start_end.cfg:71-78`
 
 Direct visible macro calls in branch slice:
 
@@ -125,7 +125,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating && BEDTEMP or CHAMBER is provided`
 
-Source: `installer/klipper/macros/start_end.cfg:86-87`
+Source: `installer/klipper/macros/start_end.cfg:88-89`
 
 Direct visible macro calls in branch slice:
 
@@ -143,7 +143,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating && prior no-argument slicer invocation`
 
-Source: `installer/klipper/macros/start_end.cfg:89-89`
+Source: `installer/klipper/macros/start_end.cfg:91-91`
 
 Direct visible macro calls in branch slice:
 
@@ -161,7 +161,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating is disabled`
 
-Source: `installer/klipper/macros/start_end.cfg:92-102`
+Source: `installer/klipper/macros/start_end.cfg:94-104`
 
 Direct visible macro calls in branch slice:
 
@@ -218,7 +218,7 @@ Forbidden patterns:
 
 Condition: `prior no-argument slicer targets with staggered heating enabled`
 
-Source: `installer/klipper/macros/start_end.cfg:34-64`
+Source: `installer/klipper/macros/start_end.cfg:34-66`
 
 Direct visible macro calls in branch slice:
 
@@ -249,7 +249,7 @@ Forbidden patterns:
 
 Condition: `chamber heater available; positive minimum selects exact threshold, otherwise target minus 3 degrees`
 
-Source: `installer/klipper/macros/heaters.cfg:26-43`
+Source: `installer/klipper/macros/heaters.cfg:26-49`
 
 Direct visible macro calls in branch slice:
 
@@ -301,7 +301,7 @@ Forbidden patterns:
 
 Condition: `all Valve Oil starts`
 
-Source: `installer/klipper/macros/filament.cfg:224-323`
+Source: `installer/klipper/macros/filament.cfg:246-345`
 
 Direct visible macro calls in branch slice:
 
@@ -327,7 +327,7 @@ Forbidden patterns:
 
 Condition: `Box enabled and either no Box attached (prints from the external spool and leaves the Box off), the USB Box stack loaded with the start tool's slot on no connected USB Box, or filament at the toolhead with the Box hub clear (the external spool's; a print with no tool changes prints from it, others pause to ask before any Box motion, and RESUME prints every filament from it); a later start on a Box slot or normal end turns the Box back on`
 
-Source: `installer/klipper/macros/filament.cfg:255-318`
+Source: `installer/klipper/macros/filament.cfg:277-340`
 
 Direct visible macro calls in branch slice:
 
@@ -371,7 +371,7 @@ Forbidden patterns:
 
 Condition: `RESUME while print start waits on the external spool question: prep runs again from the external spool, then the print resumes from where prep left the toolhead`
 
-Source: `installer/klipper/macros/filament.cfg:487-496`
+Source: `installer/klipper/macros/filament.cfg:509-518`
 
 Direct visible macro calls in branch slice:
 
@@ -396,7 +396,7 @@ Forbidden patterns:
 
 Condition: `vo_keep_loaded_between_prints == 1 and retained physical state is proven`
 
-Source: `installer/klipper/macros/filament.cfg:324-372`
+Source: `installer/klipper/macros/filament.cfg:346-394`
 
 Direct visible macro calls in branch slice:
 
@@ -456,7 +456,7 @@ Forbidden patterns:
 
 Condition: `box_enabled and retention is disabled or retained physical state is not proven`
 
-Source: `installer/klipper/macros/filament.cfg:373-427`
+Source: `installer/klipper/macros/filament.cfg:395-449`
 
 Direct visible macro calls in branch slice:
 
@@ -499,7 +499,7 @@ Ordered invariants:
 - `_VO_START_STAGE STAGE=heat_chamber`
 - `VO_WAIT_CHAMBER S={chamber_target} STATUS=wait_chamber_temp MINIMUM={params.CHAMBER_MIN_TEMP|default(0)|float}`
 - `_VO_LEAVE_CHUTE`
-- `G1 X{profile.z_tilt_staging_x} Y{profile.z_tilt_staging_y} F33900`
+- `G1 X{profile.z_tilt_staging_x} Y{profile.z_tilt_staging_y} F{profile.max_travel_speed_xy|default(33900)}`
 - `_VO_START_STAGE STAGE=level`
 - `_VO_REPORT_BED_TEMP`
 - `Z_TILT_ADJUST`
@@ -520,7 +520,7 @@ Forbidden patterns:
 
 Condition: `!box_available || !enable_box || start tool on no connected USB Box; Use QIDI Box on with no Box attached reaches it with the Box turned off and left off`
 
-Source: `installer/klipper/macros/filament.cfg:428-481`
+Source: `installer/klipper/macros/filament.cfg:450-503`
 
 Direct visible macro calls in branch slice:
 
@@ -720,7 +720,7 @@ Forbidden patterns:
 
 Condition: `PATTERN=MIXED selects the print-start pre-scrape wipe; omitted or other values select the fast silicone wipe; both release waste through Valve Oil's chute drop`
 
-Source: `installer/klipper/macros/filament.cfg:174-180`
+Source: `installer/klipper/macros/filament.cfg:196-202`
 
 Direct visible macro calls in branch slice:
 
@@ -821,7 +821,7 @@ Forbidden patterns:
 
 Condition: `external-spool start, with optional vendor chute cleanup guarded by Box object availability`
 
-Source: `installer/klipper/macros/filament.cfg:205-220`
+Source: `installer/klipper/macros/filament.cfg:227-242`
 
 Direct visible macro calls in branch slice:
 
@@ -857,7 +857,7 @@ Forbidden patterns:
 
 Condition: `fresh Box or external-spool scrape complete and vendor chute cleanup object available`
 
-Source: `installer/klipper/macros/filament.cfg:184-189`
+Source: `installer/klipper/macros/filament.cfg:206-211`
 
 Direct visible macro calls in branch slice:
 
@@ -882,7 +882,7 @@ Forbidden patterns:
 
 Condition: `PRE_SCRAPE=1 selects mixed-speed start wiping; omitted or zero retains fast non-start cleanup`
 
-Source: `installer/klipper/macros/filament.cfg:668-714`
+Source: `installer/klipper/macros/filament.cfg:692-738`
 
 Direct visible macro calls in branch slice:
 

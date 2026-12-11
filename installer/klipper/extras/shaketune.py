@@ -812,7 +812,10 @@ class ShakeTune:
 
     def _require_homed(self, gcmd):
         homed = self._toolhead_status().get('homed_axes', '')
-        if not all(axis in homed for axis in 'xyz'):
+        # A stopped home leaves made-up positions that Klipper still counts as homed.
+        macro = self.printer.lookup_object("gcode_macro _vo_printer", None)
+        unknown = getattr(macro, "variables", {}).get("homing_positions_unknown")
+        if not all(axis in homed for axis in 'xyz') or unknown:
             raise gcmd.error("Home X, Y and Z first.")
 
     def _tester(self, gcmd):
@@ -895,6 +898,10 @@ class ShakeTune:
                                      " test along Z.")
                 run_sweep(self.printer, seq, TestAxis(vib_dir, 2), gcmd)
             return run
+        if self.printer.lookup_object('vo_resonance_sweep', None) is None:
+            raise gcmd.error(
+                "This printer keeps QIDI's resonance test, so Shake&Tune's"
+                " resonance tests aren't available on it.")
         raise gcmd.error(
             "Shake&Tune can't move the toolhead on this Klipper because"
             " vo_resonance_sweep didn't recognize QIDI's resonance test code."

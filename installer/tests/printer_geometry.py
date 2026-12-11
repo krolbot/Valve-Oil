@@ -9,6 +9,9 @@ REAR_LIMITS = {
     "plus5": ((320, 75, 231),),
     # Behind the Smart 5's bed its toolhead has to stay between X66 and X100 (operator).
     "smart5": ((180, 66, 100),),
+    # Behind the Q2's bed QIDI moves only between X85 and X180 (the rear scrape reaches X180 at Y283), and behind
+    # Y283, along the chute and its wiper, only up to X140, plus QIDI's scrape arcs at X140 Y283 (to X141.2).
+    "q2": ((270, 85, 180), (283, 85, 141.5)),
 }
 TRAVEL = {"max4": {"X": (-2, 392), "Y": (-5, 410)}, "plus5": {"X": (-7, 326), "Y": (-5, 340)},
-          "smart5": {"X": (-2, 185), "Y": (-4, 200)}}
+          "smart5": {"X": (-2, 185), "Y": (-4, 200)}, "q2": {"X": (-1, 275), "Y": (-1, 295)}}

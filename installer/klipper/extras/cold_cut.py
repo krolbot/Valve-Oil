@@ -16,7 +16,8 @@
 #
 # Every cut, by hand, in a filament change, or in QIDI's Box flows, presses
 # the cutter through _VO_CUTTER_STRIKE: it runs the printer's
-# _VO_CUTTER_STRIKE_MOTION (the strike and the 4 mm pull-back) inside
+# _VO_CUTTER_STRIKE_MOTION (the strike, then the 4 mm pull-back on every
+# printer whose QIDI cut has one, which the Q2's doesn't) inside
 # cold_retracts(), then moves the toolhead off the cutter to EXIT_X, also when
 # the strike ends with an error. Otherwise an error there, such as the
 # pull-back refused below min_extrude_temp, ended the macro with the toolhead

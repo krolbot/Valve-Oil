@@ -18,7 +18,8 @@ from pathlib import Path
 
 from .auto_update import LOCK_HELD_ENV
 from .board_guard import critical_window, detached, service_states
-from .board_images import BOARD_MANIFESTS, board_manifest_path, installed_printer, pinned_for_installed_printer, runs_target_firmware
+from .board_images import (BOARD_MANIFESTS, board_manifest_path, installed_printer, not_managed,
+                           pinned_for_installed_printer, runs_target_firmware)
 from .box_firmware import (SERVICES, _write_image, admitted_backup, pending_record, start_recorded_services,
                            support_message, tool_finding, usb_path_for_serial)
 from . import printer_disruption
@@ -152,8 +153,7 @@ def run_mainboard_firmware(
     except (InstallerError, ValueError):
         printer = None  # an unsupported firmware is refused below, as before
     if printer is not None and board_manifest_path(paths.bundle_root, printer, "mcu") is None:
-        raise MainboardFirmwareError(f"Valve Oil doesn't read or flash the {printer.display_name} mainboard; it keeps "
-                                     "QIDI's firmware.")
+        raise MainboardFirmwareError(not_managed(printer, "mainboard"))
 
     if action == "status":
         reporter.line("Mainboard: " + _describe(_version(paths, urlopen), manifest))

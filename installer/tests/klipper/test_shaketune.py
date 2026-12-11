@@ -548,11 +548,19 @@ class ShakeTuneToolsTest(unittest.TestCase):
         self.assertGreater(min(accel for _, _, accel in printer.toolhead.moves), 0.)
         self.assert_restored(printer)
 
-    def test_qidi_code_vo_resonance_sweep_did_not_recognize_is_refused(self) -> None:
-        printer = Printer(klipper="qidi", recognized=False)
-        with self.assertRaisesRegex(CommandError, "didn't recognize QIDI's resonance test"):
-            printer.run("COMPARE_BELTS_RESPONSES")
-        self.assertEqual(printer.toolhead.moves, [])
+    def test_qidis_resonance_test_without_the_sweep_is_refused(self) -> None:
+        # Every resonance test stays still. Only where vo_resonance_sweep loaded has klippy.log a reason to point
+        # at; a printer without it keeps QIDI's test.
+        cases = [({"vo_resonance_sweep": object()},
+                  r"vo_resonance_sweep didn't recognize QIDI's resonance test code\. See klippy\.log\."),
+                 ({}, "keeps QIDI's resonance test")]
+        for objects, message in cases:
+            for command in ("AXES_SHAPER_CALIBRATION", "COMPARE_BELTS_RESPONSES", "EXCITATE_AXIS_AT_FREQ"):
+                with self.subTest(command=command, objects=list(objects)):
+                    printer = Printer(klipper="qidi", recognized=False, objects=objects)
+                    with self.assertRaisesRegex(CommandError, message):
+                        printer.run(command)
+                    self.assertEqual(printer.toolhead.moves, [])
 
     def test_refused_before_any_motion(self) -> None:
         cases = [
@@ -573,6 +581,13 @@ class ShakeTuneToolsTest(unittest.TestCase):
                 self.assertEqual(printer.toolhead.moves, [])
                 self.assertEqual(printer.scripts, [])
                 self.assertEqual(printer.files("input_shaper") + printer.files("belts"), [])
+
+    def test_refused_while_a_stopped_home_left_positions_made_up(self) -> None:
+        profile = types.SimpleNamespace(variables={"homing_positions_unknown": "z"})
+        printer = Printer(objects={"gcode_macro _vo_printer": profile})
+        with self.assertRaisesRegex(CommandError, "Home X, Y and Z"):
+            printer.run("COMPARE_BELTS_RESPONSES")
+        self.assertEqual(printer.toolhead.moves, [])
 
     def test_default_test_is_lowered_to_fit_max_accel(self) -> None:
         # The Plus 5: accel_per_hz 150 to 133.33 Hz plus the sweep needs 20400.

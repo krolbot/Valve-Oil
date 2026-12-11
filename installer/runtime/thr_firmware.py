@@ -174,7 +174,11 @@ def flash_thr_firmware(
     # Valve Oil's THR firmware is validated under the Klipper of the firmware it is pinned for, so a printer on an
     # older QIDI firmware gets it only after the QIDI firmware update.
     if not restore and not runs_target_firmware(paths, "thr", pinned.firmware):
-        raise ThrFirmwareError(f"The THR will be updated after the QIDI firmware update to {pinned.firmware}.")
+        try:
+            target = installed_printer(paths)[1].soc_version(pinned.firmware)
+        except (InstallerError, ValueError, OSError):
+            target = pinned.firmware
+        raise ThrFirmwareError(f"The THR will be updated after the QIDI firmware update to {target}.")
     if paths.restart_marker_path.exists():
         raise ThrFirmwareError("Complete pending Klipper source activation before THR firmware programming.")
     reporter.line(WARNING)

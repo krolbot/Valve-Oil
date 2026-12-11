@@ -256,6 +256,9 @@ class PrinterSpec:
     # Whether the printer has an Ethernet port an operator can reach. The Smart 5's board has one inside the case,
     # with no socket on the outside, so Valve Oil UI doesn't show Ethernet there.
     ethernet_port: bool = True
+    # The touchscreen app an install or update records when none is chosen: "valve_oil", the VO screen, or "qidi",
+    # QIDI's app (touchscreen.CHOICES).
+    vo_screen_default: str = "valve_oil"
 
     @property
     def community_supported(self) -> bool:
@@ -265,7 +268,7 @@ class PrinterSpec:
         return self.firmware_key_prefix + soc_version
 
     def soc_version(self, firmware_key: str) -> str:
-        return firmware_key[len(self.firmware_key_prefix) :]
+        return firmware_key.removeprefix(self.firmware_key_prefix)
 
     def stock_snapshot(self, firmware_key: str) -> str:
         return f"{self.stock_snapshots}/{self.soc_version(firmware_key)}"
@@ -499,6 +502,8 @@ class AddonSpec:
     kernel_modules: tuple["SystemKernelModuleSpec", ...] = ()
     kernel_release: str = ""
     kernel_versions: tuple[str, ...] = ()
+    # The builds in kernel_versions that the add-on adds to zram swap's, where its modules are tried once per boot that stays up.
+    extra_kernel_versions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

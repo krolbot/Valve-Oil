@@ -75,8 +75,17 @@ class CameraEntryTests(unittest.TestCase):
         self.assertEqual(moonraker.webcams, [QIDI_ENTRY])
         self.assertFalse((paths.printer_data_root / camera.RECORD).exists())
 
+    def test_the_q2s_entry_named_with_a_capital_streams_and_goes_back(self):
+        entry = {**QIDI_ENTRY, "name": "Qidi"}
+        paths, moonraker = _paths(), Moonraker([entry])
+        camera.switch_entry(paths, reporter=_reporter(), urlopen=moonraker)
+        self.assertEqual(moonraker.webcams[0]["service"], "mjpegstreamer")
+        camera.restore_entry(paths, reporter=_reporter(), urlopen=moonraker)
+        self.assertEqual(moonraker.webcams, [entry])
+        self.assertFalse((paths.printer_data_root / camera.RECORD).exists())
+
     def test_an_entry_the_operator_set_is_left_alone(self):
-        for changed in ({"service": "webrtc-camerastreamer"}, {"name": "printer"},
+        for changed in ({"service": "webrtc-camerastreamer"}, {"name": "printer"}, {"name": "QIDI"},
                         {"stream_url": "http://10.0.0.5/stream"}):
             with self.subTest(changed=changed):
                 paths, moonraker = _paths(), Moonraker([{**QIDI_ENTRY, **changed}])

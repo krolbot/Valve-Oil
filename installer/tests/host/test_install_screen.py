@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import contextlib
 import io
 import os
+import random
+import runpy
 import shutil
+import struct
 import subprocess
 import sys
 import unittest
@@ -20,6 +24,43 @@ from installer.runtime.reporter import create_reporter
 from installer.tests.helpers import REPO_ROOT, fake_vo_screen, moonraker_urlopen, temp_path, touchscreen_may_start
 
 TOUCHSCREEN = touchscreen.QIDI_APP
+XRGB = ((16, 8), (8, 8), (0, 8))
+
+
+def shrink_by_pixel(rgb: bytes, width: int, height: int) -> bytes:
+    """update_screen.shrink, one output pixel at a time: the rounded average of the source area each one covers."""
+    def overlaps(out, size):
+        """(source pixel, ninths of it inside output pixel `out`) for each source pixel the output pixel covers."""
+        pairs = [(source, min(16 * out + 16, 9 * source + 9) - max(16 * out, 9 * source))
+                 for source in range(out * 16 // 9, min(size, out * 16 // 9 + 3))]
+        return [(source, weight) for source, weight in pairs if weight > 0]
+
+    shrunk = bytearray()
+    for y in range(height * 9 // 16):
+        rows = overlaps(y, height)
+        for x in range(width * 9 // 16):
+            columns = overlaps(x, width)
+            for channel in range(3):
+                total = sum(wy * wx * rgb[(sy * width + sx) * 3 + channel] for sy, wy in rows for sx, wx in columns)
+                shrunk.append((total + 128) >> 8)
+    return bytes(shrunk)
+
+
+def q2_picture(rgb: bytes) -> bytes:
+    """What the Q2's 480x272 screen shows of the 800x480 picture `rgb`, as RGB: shrunk to 450x270 at (15, 1), with
+    margins of the picture's top-left colour."""
+    shrunk = update_screen.shrink(rgb, 800, 480)
+    screen = bytearray(rgb[:3] * (480 * 272))
+    for row in range(270):
+        screen[((1 + row) * 480 + 15) * 3:((1 + row) * 480 + 465) * 3] = shrunk[row * 450 * 3:(row + 1) * 450 * 3]
+    return bytes(screen)
+
+
+def xrgb(data: bytes) -> bytes:
+    """A 32-bit XRGB framebuffer's pixels as RGB."""
+    rgb = bytearray(len(data) // 4 * 3)
+    rgb[0::3], rgb[1::3], rgb[2::3] = data[2::4], data[1::4], data[0::4]
+    return bytes(rgb)
 
 
 class Host:
@@ -167,6 +208,148 @@ class InstallScreenTests(unittest.TestCase):
                 rows = update_screen.decode_png(image.read_bytes())
                 self.assertEqual((len(rows[0]) // 3, len(rows)), update_screen.IMAGE_SIZE)
 
+    def test_the_messages_are_drawn_on_every_panel_and_nothing_on_a_screen_of_another_size(self):
+        for width, height in ((800, 480), (480, 800), (480, 272), (272, 480), (1024, 600)):
+            with self.subTest(size=(width, height)):
+                framebuffer = temp_path("update-screen") / "fb0"
+                framebuffer.write_bytes(bytes(width * height * 4))
+                geometry = update_screen.Geometry(width, height, 4, XRGB, width * 4, 0)
+                reporter = create_reporter(stream=io.StringIO(), prefer_plain=True)
+                with mock.patch.object(update_screen, "geometry", return_value=geometry):
+                    drawn = [update_screen.draw(screen, device=str(framebuffer), reporter=reporter)
+                             for screen in (update_screen.INSTALLING, update_screen.INSTALL_STOPPED)]
+                if (width, height) in ((800, 480), (480, 800), (480, 272)):
+                    self.assertEqual(drawn, [True, True])
+                    self.assertNotEqual(framebuffer.read_bytes(), bytes(width * height * 4))
+                    continue
+                self.assertEqual(drawn, [False, False])
+                self.assertEqual(framebuffer.read_bytes(), bytes(width * height * 4))
+
+    def test_on_the_q2_panel_a_message_is_shrunk_into_place_and_its_margins_filled(self):
+        framebuffer = temp_path("update-screen") / "fb0"
+        framebuffer.write_bytes(b"\x5a" * (480 * 272 * 4))
+        reporter = create_reporter(stream=io.StringIO(), prefer_plain=True)
+        with mock.patch.object(update_screen, "geometry", return_value=touch_ui.Q2):
+            self.assertTrue(update_screen.draw(update_screen.INSTALLING, device=str(framebuffer), reporter=reporter))
+            image = b"".join(update_screen.decode_png(update_screen.INSTALLING_IMAGE.read_bytes()))
+            self.assertEqual(len(framebuffer.read_bytes()), 480 * 272 * 4)
+            self.assertEqual(xrgb(framebuffer.read_bytes()), q2_picture(image))
+            # The text drawn over it, as when an image can't be shown, fills the margins with its own background.
+            self.assertTrue(update_screen.draw(update_screen.INSTALL_STOPPED, device=str(framebuffer),
+                                               reporter=reporter))
+        shown = xrgb(framebuffer.read_bytes())
+        background = bytes(update_screen.BACKGROUND)
+        for x, y in ((0, 0), (14, 100), (465, 100), (479, 271), (200, 0), (200, 271)):
+            self.assertEqual(shown[(y * 480 + x) * 3:(y * 480 + x) * 3 + 3], background, (x, y))
+        self.assertNotEqual(shown, background * (480 * 272))
+
+    def test_shrinking_averages_each_pixels_area_and_a_block_aligned_part_shrinks_as_in_the_whole(self):
+        rng = random.Random(7)
+        for width, height in ((16, 16), (48, 32), (160, 96)):
+            picture = bytes(rng.randrange(256) for _ in range(width * height * 3))
+            with self.subTest(size=(width, height)):
+                self.assertEqual(update_screen.shrink(picture, width, height), shrink_by_pixel(picture, width, height))
+        for value in (0x00, 0xFF):
+            self.assertEqual(update_screen.shrink(bytes([value]) * (800 * 480 * 3), 800, 480),
+                             bytes([value]) * (450 * 270 * 3))
+        whole = bytes(rng.randrange(256) for _ in range(800 * 480 * 3))
+        shrunk = update_screen.shrink(whole, 800, 480)
+        for left, top, right, bottom in ((0, 0, 800, 16), (32, 48, 160, 128), (784, 464, 800, 480)):
+            part = b"".join(whole[(y * 800 + left) * 3:(y * 800 + right) * 3] for y in range(top, bottom))
+            width = (right - left) * 9 // 16
+            expected = b"".join(shrunk[(y * 450 + left * 9 // 16) * 3:(y * 450 + left * 9 // 16 + width) * 3]
+                                for y in range(top * 9 // 16, bottom * 9 // 16))
+            self.assertEqual(update_screen.shrink(part, right - left, bottom - top), expected, (left, top))
+        with self.assertRaises(ValueError):
+            update_screen.shrink(bytes(20 * 16 * 3), 20, 16)
+
+    def test_the_screens_are_drawn_on_480x272_only_in_a_pixel_format_they_can_draw(self):
+        def geometry(width=480, height=272, pixel_bytes=4, channels=XRGB, stride=None):
+            return update_screen.Geometry(width, height, pixel_bytes, channels, stride or width * pixel_bytes, 0)
+
+        rgb565 = ((11, 5), (5, 6), (0, 5))
+        cases = {"800x480": (geometry(800, 480), True), "480x800": (geometry(480, 800), True),
+                 "480x272": (geometry(), True), "480x272 RGB565": (geometry(pixel_bytes=2, channels=rgb565), True),
+                 "480x272 24-bit, padded rows": (geometry(pixel_bytes=3, stride=1536), True),
+                 "272x480": (geometry(272, 480), False), "1024x600": (geometry(1024, 600), False),
+                 "480x272 8-bit": (geometry(pixel_bytes=1, channels=((5, 3), (2, 3), (0, 2))), False),
+                 "480x272 channel outside the pixel": (geometry(pixel_bytes=2, channels=((16, 8), (8, 8), (0, 8))),
+                                                       False),
+                 "480x272 rows too short": (geometry(stride=480 * 3), False)}
+        for case, (screen, supported) in cases.items():
+            with self.subTest(case):
+                self.assertEqual(update_screen.supported(screen), supported)
+                self.assertEqual(update_screen.native(screen), screen.upright == (800, 480))
+
+        # The launcher's reader exits 3 for a screen they can't be drawn on, a 480x272 one of another format included.
+        framebuffer = temp_path("update-screen") / "fb0"
+        framebuffer.write_bytes(b"")
+        for (width, height), bits, code in (((480, 272), 32, 0), ((480, 272), 16, 0), ((480, 272), 8, 3),
+                                            ((272, 480), 32, 3), ((800, 480), 32, 0)):
+            with self.subTest(size=(width, height), bits=bits):
+                def ioctl(fd, request, argument):
+                    if request != 0x4600:
+                        raise OSError(25, "Inappropriate ioctl for device")
+                    info = [0] * 40
+                    info[0:4] = width, height, width, height
+                    channels = ((11, 5), (5, 6), (0, 5)) if bits == 16 else ((5, 3), (2, 3), (0, 2)) if bits == 8 \
+                        else XRGB
+                    info[6], info[8:10], info[11:13], info[14:16] = bits, *channels
+                    return struct.pack("40I", *info)
+
+                output = io.StringIO()
+                with mock.patch.object(fcntl, "ioctl", ioctl), mock.patch.object(sys, "argv", ["", str(framebuffer)]), \
+                        contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as exited:
+                    runpy.run_path(update_screen.__file__, run_name="__main__")
+                self.assertEqual((exited.exception.code, output.getvalue()), (code, f"{width}x{height}\n"))
+
+    def test_a_screen_of_another_size_is_reported_whatever_its_pixel_format(self):
+        framebuffer = temp_path("update-screen") / "fb0"
+        framebuffer.write_bytes(b"")
+        for (width, height), bits, reason in (((480, 272), 8, "the touchscreen is 480x272"),
+                                              ((480, 272), 32, "the touchscreen is 480x272"),
+                                              ((480, 800), 8, None), ((480, 800), 32, None)):
+            with self.subTest(size=(width, height), bits=bits):
+                def ioctl(fd, request, argument):
+                    if request != 0x4600:
+                        raise OSError(25, "Inappropriate ioctl for device")
+                    info = [0] * 40
+                    info[0:4] = width, height, width, height
+                    info[6], info[8:10], info[11:13], info[14:16] = bits, (16, 8), (8, 8), (0, 8)
+                    return struct.pack("40I", *info)
+
+                with mock.patch.object(fcntl, "ioctl", ioctl):
+                    self.assertEqual(update_screen.unsupported_reason(str(framebuffer)), reason)
+                    # Images shrunk to the 480x272 screen, as the boot logo is, fit it.
+                    self.assertIsNone(update_screen.unsupported_reason(str(framebuffer), scaled=True))
+        self.assertIsNone(update_screen.unsupported_reason(str(framebuffer.with_name("missing"))))
+
+    def test_an_install_over_ssh_shows_its_still_and_progress_on_the_q2_panel(self):
+        framebuffer = temp_path("update-screen") / "fb0"
+        framebuffer.write_bytes(bytes(480 * 272 * 4))
+        reporter = create_reporter(stream=self.output, prefer_plain=True)
+        drawn = []
+        open_ui = touch_ui.open
+
+        def draw(screen, **kwargs):
+            drawn.append(update_screen.draw(screen, device=str(framebuffer), **kwargs))
+            return drawn[-1]
+
+        self.addCleanup(progress.end)
+        with mock.patch.object(update_screen, "geometry", return_value=touch_ui.Q2), \
+                mock.patch.object(touch_ui, "open", lambda *args, **kwargs: open_ui(*args, device=str(framebuffer),
+                                                                                     **kwargs)):
+            with install_screen.held(paths=self.paths, reporter=reporter, environ={}, run=self.host.run,
+                                     urlopen=moonraker_urlopen("standby"), draw=draw):
+                image = b"".join(update_screen.decode_png(update_screen.INSTALLING_IMAGE.read_bytes()))
+                self.assertEqual(xrgb(framebuffer.read_bytes()), q2_picture(image))
+                progress.begin([progress.CHECK, progress.BACKUP, progress.FINISH], origin=progress.ORIGIN_SSH)
+                progress.step(progress.BACKUP)
+                self.assertNotEqual(xrgb(framebuffer.read_bytes()), q2_picture(image))
+                progress.end()
+        self.assertEqual(drawn, [True])
+        self.assertEqual(self.host.services[TOUCHSCREEN], "active")
+
     def test_the_watcher_starts_the_chosen_touchscreen_app_after_an_installer_that_did_not(self):
         # systemctl as the printer has it: a start runs the unit's start checks, and only a unit that starts is logged.
         root = temp_path("install-screen-root")
@@ -250,6 +433,25 @@ class ProgressScreenTests(unittest.TestCase):
 class TouchScreenTests(unittest.TestCase):
     """The touchscreen front end on a framebuffer and a touchscreen made of a file and a pipe."""
 
+    def test_the_front_end_does_not_open_on_a_screen_of_another_size(self):
+        output = io.StringIO()
+        for width, height, pixel_bytes, opens in ((800, 480, 4, True), (480, 800, 4, True), (480, 272, 4, True),
+                                                  (272, 480, 4, False), (480, 272, 1, False)):
+            with self.subTest(size=(width, height), pixel_bytes=pixel_bytes):
+                framebuffer = temp_path("touch-ui-open") / "fb0"
+                framebuffer.write_bytes(bytes(width * height * 4))
+                geometry = update_screen.Geometry(width, height, pixel_bytes, XRGB, width * 4, 0)
+                with mock.patch.object(update_screen, "geometry", return_value=geometry):
+                    ui = touch_ui.open(create_reporter(stream=output, prefer_plain=True), device=str(framebuffer),
+                                       touch=False)
+                self.assertEqual(ui is not None, opens)
+                if ui is not None:
+                    self.assertEqual((ui.scaled, ui.qr_shown), ((width, height) == (480, 272),
+                                                                (width, height) != (480, 272)))
+                    ui.close()
+        self.assertEqual(output.getvalue().count("272x480"), 1)
+        self.assertEqual(output.getvalue().count("480x272"), 1)
+
     def panel(self, geometry):
         path = temp_path("touch-ui") / "fb0"
         path.write_bytes(bytes(geometry.stride * geometry.height))
@@ -279,6 +481,134 @@ class TouchScreenTests(unittest.TestCase):
         else:
             events = [(touch_ui.EV_ABS, touch_ui.ABS_MT_TRACKING_ID, -1), (touch_ui.EV_KEY, touch_ui.BTN_TOUCH, 0)]
         os.write(pipe, b"".join(event.pack(0, 0, *item) for item in events + [(touch_ui.EV_SYN, 0, 0)]))
+
+    def test_the_q2_panel_shows_the_screen_shrunk_and_writes_only_what_changed(self):
+        rgb565 = update_screen.Geometry(480, 272, 2, ((11, 5), (5, 6), (0, 5)), 1024, 2048)
+        for geometry in (touch_ui.Q2, rgb565):
+            with self.subTest(pixel_bytes=geometry.pixel_bytes):
+                panel, framebuffer = self.panel(geometry)
+                framebuffer.write_bytes(b"\x5a" * (geometry.start + geometry.stride * geometry.height))
+                ui = touch_ui.TouchUi(panel, None)
+                screen, fields = touch_ui.EXAMPLES["08-installing"]
+                ui.show(screen, **fields)
+                if geometry is touch_ui.Q2:
+                    self.assertEqual(xrgb(framebuffer.read_bytes()), q2_picture(bytes(ui.current.canvas.pixels)))
+                writes = []
+                original = panel.write
+                panel.write = lambda canvas, *rect: writes.append(rect) or original(canvas, *rect)
+                ui.update(header_step="Step 4 of 10 · 1:53")
+                self.assertTrue(writes and all(w * h < 4000 for _, _, w, h in writes), writes)
+                ui.update(step="Fluidd and Valve Oil UI", index=5)
+                expected, expected_path = self.panel(geometry)
+                expected_path.write_bytes(b"\x5a" * (geometry.start + geometry.stride * geometry.height))
+                expected.write(touch_ui.compose(screen, **{**fields, "header_step": "Step 4 of 10 · 1:53",
+                                                          "step": "Fluidd and Valve Oil UI", "index": 5}).canvas,
+                               0, 0, 800, 480)
+                self.assertEqual(framebuffer.read_bytes(), expected_path.read_bytes())
+                # Rows end in padding the panel never writes, and nothing is written before its start.
+                data = framebuffer.read_bytes()
+                self.assertEqual(data[:geometry.start], b"\x5a" * geometry.start)
+                self.assertTrue(all(data[geometry.start + row * geometry.stride + 480 * geometry.pixel_bytes:
+                                         geometry.start + (row + 1) * geometry.stride]
+                                    == b"\x5a" * (geometry.stride - 480 * geometry.pixel_bytes) for row in range(272)))
+
+    def test_after_a_failed_write_the_q2_panel_is_drawn_whole_with_its_margins(self):
+        panel, framebuffer = self.panel(touch_ui.Q2)
+        output = io.StringIO()
+        ui = touch_ui.TouchUi(panel, None, reporter=create_reporter(stream=output, prefer_plain=True))
+        screen, fields = touch_ui.EXAMPLES["02-welcome"]
+        ui.show(screen, **fields)
+        framebuffer.write_bytes(b"\x5a" * len(framebuffer.read_bytes()))
+        # Any failure is one the front end catches.
+        with mock.patch.object(update_screen, "shrink", side_effect=MemoryError("no room")):
+            self.assertEqual(ui.update(text="Another text"), ())
+        self.assertFalse(ui.drawn)
+        self.assertIn("ValueError", output.getvalue())
+        self.assertTrue(ui.update(text="Another text"))
+        self.assertTrue(ui.drawn)
+        self.assertEqual(xrgb(framebuffer.read_bytes()), q2_picture(bytes(ui.current.canvas.pixels)))
+
+    def test_taps_on_the_q2_panel_land_on_the_800x480_screen(self):
+        # The Q2's touchscreen advertises 0..799 and 0..479, and reports its own 480x272 panel's pixels.
+        axes = touch_ui.TouchAxes.advertised((0, 799, 0, 479), touch_ui.Q2)
+        self.assertEqual(axes, touch_ui.TouchAxes(0, 479, 0, 271, 480, 272))
+        self.assertEqual(axes.to_upright(0, 0), (0, 0))  # the margins clamp to the screen's edges
+        self.assertEqual(axes.to_upright(479, 271), (799, 479))
+        self.assertEqual(axes.to_upright(15 + 225, 1 + 135), (400, 240))
+        self.assertTrue(all(isinstance(value, int) for value in axes.to_upright(100, 100)))
+        # Every button is hit where it is drawn.
+        for name, (screen, fields) in touch_ui.EXAMPLES.items():
+            for button, rectangles in touch_ui.compose(screen, qr=False, **fields).buttons.items():
+                x, y, w, h = rectangles[0]
+                with self.subTest(example=name, button=button):
+                    at = (15 + (x + w // 2) * 9 // 16, 1 + (y + h // 2) * 9 // 16)
+                    self.assertEqual(touch_ui.hit({button: rectangles}, *axes.to_upright(*at)), button)
+        # Ranges that match the panel, and finer ones, are the controller's own.
+        for ranges, geometry in (((0, 799, 0, 479), update_screen.Geometry(800, 480, 4, XRGB, 3200, 0)),
+                                 ((0, 479, 0, 799), touch_ui.PORTRAIT), ((0, 4095, 0, 4095), touch_ui.Q2)):
+            with self.subTest(ranges=ranges, size=(geometry.width, geometry.height)):
+                self.assertEqual(touch_ui.TouchAxes.advertised(ranges, geometry),
+                                 touch_ui.TouchAxes(*ranges, geometry.width, geometry.height))
+
+        # The root relay's header is read the same way.
+        read, write = os.pipe()
+        os.write(write, struct.pack("4i", 0, 799, 0, 479))
+        process = SimpleNamespace(stdout=os.fdopen(read, "rb"), kill=lambda: None, wait=lambda timeout=None: 0)
+        self.addCleanup(os.close, write)
+        touch = touch_ui.Touch.__new__(touch_ui.Touch)
+        touch._open_relay(Path("/nonexistent/event0"), touch_ui.Q2, lambda command: process)
+        self.addCleanup(touch.close)
+        self.assertEqual(touch.taps.axes, touch_ui.TouchAxes(0, 479, 0, 271, 480, 272))
+
+        # A tap through the front end.
+        panel, _ = self.panel(touch_ui.Q2)
+        touch, pipe = self.touchscreen(touch_ui.Q2)
+        ui = touch_ui.TouchUi(panel, touch)
+        screen, fields = touch_ui.EXAMPLES["02-welcome"]
+        ui.show(screen, **fields)
+        x, y, w, h = ui.current.buttons["start"][0]
+        self.finger(pipe, True, 15 + (x + w // 2) * 9 // 16, 1 + (y + h // 2) * 9 // 16)
+        self.finger(pipe, False)
+        self.assertEqual(ui.wait(timeout=1), "start")
+
+    def test_without_qr_codes_the_screens_give_their_text_the_room(self):
+        for name, indent in (("10-done", 26), ("15b-board-not-supported", 0)):
+            screen, fields = touch_ui.EXAMPLES[name]
+            with self.subTest(example=name):
+                widths = {}
+                for qr in (True, False):
+                    with mock.patch.object(touch_ui, "_qr", wraps=touch_ui._qr) as drawn, \
+                            mock.patch.object(touch_ui, "_Flow", wraps=touch_ui._Flow) as flows:
+                        composed = touch_ui.compose(screen, qr=qr, **fields)
+                    self.assertEqual(drawn.called, qr)
+                    widths[qr] = min(call.kwargs.get("width", touch_ui.BODY_WIDTH) for call in flows.call_args_list)
+                    self.assertEqual(tuple(composed.buttons), touch_ui.buttons_for(screen, fields))
+                # The text runs on where the code was.
+                self.assertEqual(widths[False], touch_ui.BODY_WIDTH - indent)
+                self.assertLess(widths[True], touch_ui.BODY_WIDTH - indent - 100)
+        done = touch_ui.compose("done", qr=False, web_url="http://192.168.1.50")
+        self.assertEqual(bytes(done.canvas.pixels), bytes(touch_ui.compose(
+            "done", qr=False, web_url="http://192.168.1.50",
+            lines=["Take out the USB drive. The log is already saved on it.",
+                   "The printer restarts by itself. Wait for the home screen.",
+                   "Open Valve Oil UI at **http://192.168.1.50**",
+                   "Set up your slicer: see **github.com/thelegendtubaguy/valve-oil**"]).canvas.pixels))
+        # The Max 4's and the turned panels show the code, and hold exactly the screen composed with it.
+        for geometry in (update_screen.Geometry(800, 480, 4, XRGB, 3200, 0), touch_ui.PORTRAIT):
+            with self.subTest(size=(geometry.width, geometry.height)):
+                panel, framebuffer = self.panel(geometry)
+                ui = touch_ui.TouchUi(panel, None)
+                screen, fields = touch_ui.EXAMPLES["10-done"]
+                ui.show(screen, **fields)
+                self.assertTrue(ui.qr_shown)
+                canvas = touch_ui.compose(screen, **fields).canvas
+                self.assertEqual(ui.current.canvas.pixels, canvas.pixels)
+                expected = bytes(canvas.pixels) if not geometry.turned else touch_ui.framebuffer_rgb(canvas)
+                self.assertEqual(xrgb(framebuffer.read_bytes()), expected)
+        panel, _ = self.panel(touch_ui.Q2)
+        ui = touch_ui.TouchUi(panel, None)
+        ui.show(screen, **fields)
+        self.assertEqual(ui.current.canvas.pixels, touch_ui.compose(screen, qr=False, **fields).canvas.pixels)
 
     def test_every_screen_composes_with_the_buttons_it_reports(self):
         for name, (screen, fields) in touch_ui.EXAMPLES.items():

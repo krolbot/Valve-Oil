@@ -553,8 +553,8 @@ impl<'a> Canvas<'a> {
         let (src, ca) = (pack(color), color.a as f32);
         let px = self.pixels();
         for y in 0..area.h as usize {
-            let row =
-                &mut px[(area.y as usize + y - oy as usize) * stride + (area.x - ox) as usize..][..area.w as usize];
+            // The region origin can be negative, so subtract it before widening.
+            let row = &mut px[((area.y - oy) as usize + y) * stride + (area.x - ox) as usize..][..area.w as usize];
             for (p, c) in row.iter_mut().zip(&cov[y * area.w as usize..][..area.w as usize]) {
                 if *c > 0.0 {
                     *p = blend(*p, src, (c * ca + 0.5) as u32);

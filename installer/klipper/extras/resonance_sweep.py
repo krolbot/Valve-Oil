@@ -367,6 +367,13 @@ def _normalize_to_frequencies(original):
     return normalize_to_frequencies
 
 
+def _require_known_position(printer, gcmd):
+    # A stopped home leaves made-up positions that Klipper still counts as homed.
+    macro = printer.lookup_object("gcode_macro _vo_printer", None)
+    if getattr(macro, "variables", {}).get("homing_positions_unknown"):
+        raise gcmd.error("Home X, Y and Z first.")
+
+
 # -------------------------------------------------------------------- test
 class SweepingTest:
     """Takes the place of QIDI's VibrationPulseTest on the resonance
@@ -404,6 +411,7 @@ class SweepingTest:
         return self.stock.get_max_freq()
 
     def prepare_test(self, gcmd):
+        _require_known_position(self.printer, gcmd)
         self.stock.prepare_test(gcmd)
         self.test_accel_per_hz = gcmd.get_float(
             "ACCEL_PER_HZ", self.accel_per_hz, above=0.)
@@ -529,6 +537,7 @@ class NativeSweepLimits:
         generator.prepare_test = self._prepare_test
 
     def _prepare_test(self, gcmd, is_z):
+        _require_known_position(self.printer, gcmd)
         self.prepare_test(gcmd, is_z)
         generator = self.generator
         vibrations = generator.vibration_generator

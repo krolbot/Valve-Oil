@@ -28,11 +28,15 @@ The generated THR SHALL request another task when the LIS2DW FIFO holds samples 
 - **AND** all other archive members are byte-identical to the input
 
 ### Requirement: Each THR image has its own patch manifest
-The THR fix SHALL be generated from one of QIDI's THR images with that image's own patch manifest: `02.02.01.08` for the Max 4 and Plus 5, versioned `02.02.01.08-valve-oil.1`, or `02.02.01.09` for the Smart 5, versioned `02.02.01.09-valve-oil.1`.
+The THR fix SHALL be generated from one of QIDI's THR images with that image's own patch manifest: `02.02.01.08` for the Max 4, Plus 5, and Q2, versioned `02.02.01.08-valve-oil.1`, or `02.02.01.09` for the Smart 5, versioned `02.02.01.09-valve-oil.1`.
 
 #### Scenario: Smart 5 THR image
 - **WHEN** QIDI's Smart 5 `02.02.01.09` THR image is patched with the Smart 5 manifest
 - **THEN** the result reports `02.02.01.09-valve-oil.1` and differs from QIDI's image only in the FIFO correction and the version
+
+#### Scenario: Q2 THR image
+- **WHEN** a Q2 on firmware `01.01.03.04`, whose package carries the same `02.02.01.08` THR image as the Max 4's, has its THR brought to its pinned image
+- **THEN** the pinned image is the `02.02.01.08-valve-oil.1` build from `max4-thr-valve-oil-v1.json`
 
 ### Requirement: Box changes are limited to the shutdown fix, RFID commands, reader wait bound, and auto-feed fixes
 The Box image SHALL be generated only from the pinned stock `02.03.01.21` application. It SHALL differ from it only in the shutdown fix, the RFID commands, the reader wait bound, the auto-feed fixes, the handler bodies and command-table entries that hold their code, and its data dictionary. The bundle MUST NOT contain a QIDI Box image; the installer generates the patched image on the printer.

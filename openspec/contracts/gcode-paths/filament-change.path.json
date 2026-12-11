@@ -92,6 +92,36 @@
         "_VO_START_PRE_SCRAPE_WIPE",
         "VO_RESET_TOOL_MAPPINGS"
       ]
+    },
+    {
+      "name": "OrcaSlicer filament change (Q2)",
+      "path": "orcaslicer_gcode/q2/change_filament.gcode",
+      "must_include_order": [
+        "OPTIMIZED_CUT_FILAMENT\n",
+        "OPTIMIZED_MOVE_TO_TRASH",
+        "UNLOAD_T[current_extruder]",
+        "T[next_extruder]",
+        "M109.0 S"
+      ],
+      "must_not_include": [
+        "_VO_START_PRE_SCRAPE_WIPE",
+        "VO_RESET_TOOL_MAPPINGS"
+      ]
+    },
+    {
+      "name": "QIDI Studio filament change (Q2)",
+      "path": "qidistudio_gcode/q2/change_filament.gcode",
+      "must_include_order": [
+        "OPTIMIZED_CUT_FILAMENT\n",
+        "OPTIMIZED_MOVE_TO_TRASH",
+        "UNLOAD_T[current_extruder]",
+        "T[next_extruder]",
+        "M109.0 S"
+      ],
+      "must_not_include": [
+        "_VO_START_PRE_SCRAPE_WIPE",
+        "VO_RESET_TOOL_MAPPINGS"
+      ]
     }
   ],
   "macro_files": [
@@ -224,6 +254,35 @@
       "must_not_include": [
         "PATTERN=MIXED",
         "_VO_REAR_BED_SCRAPE"
+      ]
+    },
+    {
+      "name": "touchscreen_unload_is_valve_oils_unload",
+      "source_macro": "M603",
+      "condition": "QIDI's touchscreen Unload on every printer; Valve Oil runs the slot 16 unload cold between prints and lets it home only X and Y",
+      "slice": {
+        "start": "SET_PRINT_MAIN_STATUS MAIN_STATUS=filament_unload_7"
+      },
+      "must_include_order": [
+        "SET_PRINT_MAIN_STATUS MAIN_STATUS=filament_unload_7",
+        "DISABLE_ALL_SENSOR",
+        "M118 Heat up complete",
+        "SET_PRINT_SUB_STATUS SUB_STATUS=cut_filamenting",
+        "UNLOAD_FILAMENT_CONTROL SLOT=16",
+        "SET_PRINT_SUB_STATUS SUB_STATUS=unload_filamenting",
+        "M400",
+        "M118 Unload finish",
+        "SET_PRINT_MAIN_STATUS MAIN_STATUS=ready"
+      ],
+      "must_not_include": [
+        "G28",
+        "_CG28",
+        "G1 ",
+        "M104",
+        "M109",
+        "E_UNLOAD",
+        "CUT_FILAMENT",
+        "COLD=0"
       ]
     }
   ],

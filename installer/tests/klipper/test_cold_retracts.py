@@ -807,6 +807,19 @@ class ToolheadUnloadTest(BoxUnloadSetup, unittest.TestCase):
         self.assertIn("Box auto-feed 0 feeds before it since the last unload from the toolhead, 1 during it",
                       unloads[1])
 
+    def test_a_stopped_unload_unties_the_slot_and_switches_its_motor_off(self) -> None:
+        # The Q2's box_stepper build has no sync_unbind_extruder; the slot is untied through its extruder stepper.
+        for name, has_unbind in (("with sync_unbind_extruder", True), ("Q2 build, without it", False)):
+            with self.subTest(name):
+                printer, gcode, manager, stepper = self.setup(None, box=True)
+                if not has_unbind:
+                    stepper.sync_unbind_extruder = None
+                with self.assertRaises(CommandError):
+                    self.unload(gcode)
+                self.assertEqual(stepper.box_pulls, 0)
+                self.assertIsNone(stepper.extruder_stepper.synced)
+                self.assertFalse(stepper.enabled)
+
     def test_box_code_with_other_pulls_stops_after_the_same_20_mm(self) -> None:
         printer, gcode, manager, stepper = self.setup(None, pull="G1 E-5 F600")
         with self.assertRaises(CommandError):

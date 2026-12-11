@@ -63,6 +63,7 @@
         "{% if printer[\"gcode_macro _VO_START_SPOOL_CHOICE\"].pending %}",
         "_VO_START_SPOOL_CHOICE",
         "{% elif box_enabled %}",
+        "{% set resume_temp = rp.saved_extruder_temp|default(rp.etemp|default(0))|float %}",
         "OPTIMIZED_MOVE_TO_TRASH",
         "M109 S{resume_temp}",
         "TRY_RESUME_PRINT",

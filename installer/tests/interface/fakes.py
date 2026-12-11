@@ -16,7 +16,9 @@ through the `Printer`.
 - `zerotier-one`: `-j info` and `-j listnetworks` print `info` and `networks`; `join` and `leave` change `networks`,
   or fail when named in `fail`.
 - `nice` and `ionice`: run the command after their own options in their place (`nice -n <n>`, `ionice -c <class>`).
-- `sudo`: `-v` with the password on its input exits 0 when it is `password`, and 1 otherwise.
+- `sudo`: `-v` with the password on its input exits 0 when it is `password`, and 1 otherwise; with `refuse` set it
+  fails without reading, as sudo does for a user sudoers grants nothing.
+- `su`: `su <user> -c <command>` with the password on its input exits 0 when it is `password`, and 1 otherwise.
 - `chpasswd`: keeps its input in `.fake/chpasswd.input` and exits with `status`.
 - `bootstrap`, the bundle's `installer/runtime/bootstrap.py`: records each run (its arguments, folder, process,
   session, and environment) in `.fake/bootstrap.jsonl`, prints `output`, waits while `hold` is set, prints `after`,
@@ -227,8 +229,15 @@ def priority(args):
 
 
 def sudo(args):
+    if state("sudo").get("refuse"):
+        print("Sorry, user tester may not run sudo on printer.", file=sys.stderr)
+        return 1
     given = sys.stdin.read()
     return 0 if args[-1:] == ["-v"] and given == f"{state('sudo').get('password')}\n" else 1
+
+
+def su(args):
+    return 0 if args[1:2] == ["-c"] and sys.stdin.read() == f"{state('su').get('password')}\n" else 1
 
 
 def chpasswd(args):
@@ -286,7 +295,7 @@ def main(name):
     with (FAKE / "calls.jsonl").open("a") as calls:
         calls.write(json.dumps([name, *args]) + "\n")
     handler = {"ip": ip, "systemctl": systemctl, "systemd-run": systemd_run, "busctl": busctl, "timedatectl": timedatectl, "addons.sh": addons_sh,
-               "tailscale": tailscale, "zerotier-one": zerotier_one, "sudo": sudo, "chpasswd": chpasswd,
+               "tailscale": tailscale, "zerotier-one": zerotier_one, "sudo": sudo, "su": su, "chpasswd": chpasswd,
                "nice": priority, "ionice": priority,
                "bootstrap": bootstrap, "wifi_scan": wifi_scan, "wifi_join": wifi_join,
                "klippy_python": klippy_python}[name]

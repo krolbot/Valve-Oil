@@ -67,9 +67,36 @@ pub fn strerror(error: &io::Error) -> String {
     }
 }
 
+/// A touchscreen axis's raw range (`low`, `high`) for a framebuffer side of `size` pixels. The Q2's device tree
+/// declares the 800x480 of QIDI's larger screens for a touch controller that reports its own 480x272 panel, one count
+/// per pixel, so an advertised span of 800 or 480 larger than the side is taken as the side. A finer range, such as
+/// 0..4095, is a controller's own.
+/// This tells that mismatch by its sizes; read the controller's range if another panel has one.
+pub fn touch_range(low: i64, high: i64, size: i64) -> (i64, i64) {
+    let span = high - low;
+    if span > size - 1 && matches!(span + 1, 800 | 480) {
+        (low, low + size - 1)
+    } else {
+        (low, high)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_range_of_qidis_larger_screen_on_a_smaller_panel_is_the_panels() {
+        assert_eq!(touch_range(0, 799, 480), (0, 479));
+        assert_eq!(touch_range(0, 479, 272), (0, 271));
+        assert_eq!(touch_range(10, 809, 480), (10, 489));
+        assert_eq!(touch_range(5, 484, 272), (5, 276));
+        // Matching, smaller, and finer ranges are the controller's own.
+        assert_eq!(touch_range(0, 799, 800), (0, 799));
+        assert_eq!(touch_range(0, 479, 480), (0, 479));
+        assert_eq!(touch_range(0, 399, 800), (0, 399));
+        assert_eq!(touch_range(0, 4095, 480), (0, 4095));
+    }
 
     #[test]
     fn errors_read_as_glibc_words_them() {

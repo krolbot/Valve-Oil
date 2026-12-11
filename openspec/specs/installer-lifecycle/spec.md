@@ -15,6 +15,11 @@ The installer SHALL identify the printer from its detected supported firmware, s
 - **AND** configuration, managed-source expectations, and stock snapshots come from that printer's baseline
 - **AND** the managed macro tree is the common Valve Oil macros plus that printer's macro folder, which provides the same macro names on every printer and no file that the common macros also provide
 
+#### Scenario: Preflight checks only what every printer has
+- **WHEN** preflight checks the stock configuration
+- **THEN** it requires `config/printer.cfg`, its `[save_variables]` section, and its `[include klipper-macros-qd/*.cfg]` line, however the firmware splits its macros into files
+- **AND** a stock macro file that one of the firmware's guarded patches changes refuses the install when it is missing
+
 #### Scenario: Firmware naming another printer is refused
 - **WHEN** the firmware manifest's SOC file name does not carry the model prefix of a printer that lists the detected firmware under its key
 - **THEN** the firmware is treated as unsupported
@@ -23,6 +28,12 @@ The installer SHALL identify the printer from its detected supported firmware, s
 - **WHEN** two printers ship the same SOC version and the firmware manifest's SOC file name carries one printer's model prefix
 - **THEN** the installer uses that printer's firmware key, baseline, and macro folder
 - **AND** installed state, backups, and source-patch records carry that key
+
+#### Scenario: A known printer on firmware the release doesn't list
+- **WHEN** the firmware manifest's SOC file name carries a printer's model prefix and its version is one that printer doesn't list
+- **THEN** the firmware is treated as unsupported, and the refusal names the printer, the QIDI firmware it runs, and the QIDI firmware the release supports on it
+- **AND** when that firmware is older than the printer's target firmware, the refusal says to update the printer to the target firmware with QIDI's update on its touchscreen first, then install Valve Oil again, and otherwise that a newer release may support it
+- **AND** an automatic update or **Update now** whose installer run stops on it reports that refusal as the reason it failed
 
 #### Scenario: A shared SOC version without a SOC file name is refused
 - **WHEN** the firmware manifest has no SOC file name and its version is declared for more than one printer
@@ -1467,6 +1478,11 @@ After the rest of an install or update, including one run with `--yes` and the i
 - **WHEN** an update check finds the release already installed and every configured USB Box current or restored by the operator, or the printer is not enrolled, or the installer runs with `--dry-run`
 - **THEN** no Box serial session, reset, or programming occurs
 
+#### Scenario: A printer whose Box firmware isn't managed
+- **WHEN** `box-firmware.sh` runs on a printer whose target firmware no Box manifest pins, identified by its SOC file name on any firmware version or, without a readable firmware manifest, by the firmware recorded at install
+- **THEN** it stops before any Box serial session or service change and says Valve Oil doesn't read or flash that printer's Box
+- **AND** an install's dry run says the same when Boxes are configured, and the USB installer's time estimate adds no time for Boxes
+
 ### Requirement: An install's Box flash never hides a failure
 When the install's Box flow stops before any Box write, the install SHALL still succeed and SHALL report why the Boxes were not updated. When a Box write cannot be verified, the install SHALL fail with the rescue instructions.
 
@@ -1504,7 +1520,7 @@ The package SHALL let the operator install, update, and remove the add-ons pinne
 
 #### Scenario: An add-on's kernel modules load only on their kernel builds
 - **WHEN** the operator installs an add-on whose manifest entry pins kernel modules
-- **THEN** the install is refused before anything is written unless the running kernel is one of the builds `system_optimizations.zram_swap` lists
+- **THEN** the install is refused before anything is written unless the running kernel is one of the builds `system_optimizations.zram_swap` lists, or one the add-on's `extra_kernel_versions` in `installer/package.yaml` adds
 - **AND** the modules, verified against their pinned sha256, and the script that loads them are installed owned by root, outside the `qidi` user's directories
 - **AND** the add-on's service runs that script as root before the add-on starts, and the script loads nothing on any other kernel build and waits for udev to set the new devices' permissions
 - **AND** a missing or changed module or script is put back without rebuilding the add-on, and removal unloads modules nothing uses and deletes them
@@ -1556,9 +1572,15 @@ The package SHALL let the operator install, update, and remove the add-ons pinne
 
 #### Scenario: ZeroTier runs as the qidi user on the package's tun module
 - **WHEN** ZeroTier is installed and running
-- **THEN** the package's `tun` module, built from the zram modules' kernel tree and configuration, provides `/dev/net/tun`
+- **THEN** the package's `tun` module, built from the zram modules' kernel tree and configuration, provides `/dev/net/tun`, on those kernel builds and the ones `installer/package.yaml` adds for it
 - **AND** `zerotier-one` runs as the `qidi` user with only `CAP_NET_ADMIN` and `CAP_NET_RAW`, keeping its identity, networks, and local API token in its data directory
 - **AND** an update keeps the printer's ZeroTier identity and networks
+
+#### Scenario: ZeroTier's tun module is tried one boot at a time on the Q2's kernel
+- **WHEN** ZeroTier starts on a Q2, whose kernel is the zram modules' tree built without swap
+- **THEN** each boot that loads the `tun` module is a trial, recorded in a load-attempt file before the module loads
+- **AND** the file is deleted once ZeroTier is online on a network within an hour of the load
+- **AND** while a file from an earlier boot remains, ZeroTier is not started, and its service log names the file to delete to try again
 
 ### Requirement: Add-ons in Fluidd
 Normal install and update SHALL provide a package-owned add-ons service and a Fluidd nginx route that Fluidd's **Add-ons** settings use to list add-ons and run one install, update, remove, or relink at a time, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the Printer screen service.
@@ -1644,6 +1666,16 @@ From a non-dry-run install or update's first board read until it ends, the insta
 - **THEN** the app is left as it was and no screen is drawn
 - **AND** the install a QIDI firmware update runs leaves the app stopped under the update's own screen, holding its restarts for the update to start the app
 
+#### Scenario: The Q2's smaller touchscreen
+- **WHEN** an install or update holds the touchscreen of a Q2, whose framebuffer is 480x272
+- **THEN** the install screen is drawn shrunk to fit it, as the USB installer's screens are
+- **AND** QIDI's touchscreen images are not replaced with the still images
+
+#### Scenario: A touchscreen the screens aren't drawn for
+- **WHEN** an install or update runs on a printer whose framebuffer is of a size or pixel format the screens aren't drawn for
+- **THEN** no install screen is drawn on it, and the install goes on
+- **AND** QIDI's touchscreen images are not replaced with the still images, and images an earlier install replaced stay as they are with their restoration
+
 ### Requirement: DNS is left to QIDI's dhcpcd hook
 Where QIDI's firmware installs its dhcpcd exit hook that writes `/etc/resolv.conf` with fallback servers, the OS optimizations SHALL NOT change the printer's DNS settings, and SHALL hand back a DNS change an earlier install made.
 
@@ -1718,6 +1750,31 @@ An install SHALL replace QIDI's boot logo with Valve Oil's in a boot partition o
 - **THEN** it plays from shortly after local file systems are mounted until a touchscreen app process exists, at most 2 minutes, and ends on its first frame, which is the boot logo
 - **AND** it draws nothing while a QIDI firmware update or an install shows its own screen, or when the touchscreen app already runs
 
+#### Scenario: The Q2's 480x272 boot screen
+- **WHEN** the boot partition's logos are 480x272 and the framebuffer is 480x272, or 800x480 upright or turned
+- **THEN** both logos are replaced with Valve Oil's 800x480 logo shrunk by 9/16 to 450x270 and placed at (15, 1), with the margins in its top-left colour, as the installer's screens are drawn on a 480x272 panel, in the stored header, row order, and colour order
+- **AND** where the logos' resource entries carry the SHA-1 of their data, those hashes are rewritten for the new logos after the logos are written and before the id, and the device tree's entry is left as it is
+- **AND** on a 480x272 framebuffer the boot animation plays shrunk the same way, each frame showing what shrinking the whole frame gives
+
+#### Scenario: A boot partition write that fails or is interrupted
+- **WHEN** an install or uninstall writes the boot partition
+- **THEN** the saved partition is synced to disk, and a record of what is being written is marked pending before the first block is written, until the partition reads back as written
+- **AND** a write or readback that fails writes the same blocks back as they were, reads them back, and puts the record back as it was, and a first install put back so removes its saved partition
+- **AND** when they can't be put back, or the write timed out and may still be running, the record stays pending, and the install or uninstall says the partition may be partly written and that running it again puts QIDI's back first
+- **AND** the next install or uninstall that finds a pending record over a partition that holds neither QIDI's image nor the one being written puts QIDI's back from the saved partition, after checking its sha256 and length, and reads it back before going on; without a usable saved partition it leaves the partition as it is, names the record and where the saved partition should be, and says to put a copy of QIDI's partition there or delete the record to keep the partition as it is
+- **AND** uninstall removes the saved partition only once the partition holds QIDI's bytes
+
+#### Scenario: Boot images whose logos carry hashes
+- **WHEN** the boot partition's logo entries carry hashes, as on the Q2
+- **THEN** the logo is written only when the partition's sha256 is that of a boot image Valve Oil has checked, the boot image of Q2s that shipped with QIDI firmware `01.01.03.02`, or the record says Valve Oil wrote the partition as it is
+- **AND** a Q2 whose factory boot image differs keeps QIDI's logo
+- **AND** any other such image is left as it is, and the install says it kept QIDI's boot logo because the boot image isn't one Valve Oil has checked
+
+#### Scenario: A screen of another size
+- **WHEN** the boot partition's logos or the framebuffer are of a size other than 800x480, 480x800, and 480x272
+- **THEN** the install keeps QIDI's boot logo and says why, as for any other boot partition
+- **AND** the boot animation draws nothing on that framebuffer
+
 ### Requirement: QIDI Smart 5 support
 The installer SHALL admit QIDI Smart 5 firmware `01.01.02.01` as the Smart 5, under firmware key `smart5-01.01.02.01`, with its own stock snapshot, guarded-patch variants, source-patch expectations, and macro folder. It SHALL apply firmware and host fixes built for other printers to a Smart 5 only where that Smart 5's hardware, firmware image, bootloader, or kernel is recognized for them.
 
@@ -1756,8 +1813,23 @@ Each release SHALL publish one USB drive image that an operator extracts to a US
 - **AND** when the drive's bundle doesn't match its zip's pin, or the installer never takes the touchscreen over, nothing is installed, the VO screen starts again and says why, and the log is on the drive
 
 #### Scenario: One drive for every printer
-- **WHEN** the same drive is plugged into a Max 4, a Plus 5, or a Smart 5
+- **WHEN** the same drive is plugged into a Max 4, a Plus 5, a Smart 5, or a Q2
 - **THEN** that printer's offline update page, and its VO screen, offer only the Valve Oil package for that printer
+
+#### Scenario: The Q2's smaller touchscreen
+- **WHEN** the USB installer runs on a Q2, whose framebuffer is 480x272
+- **THEN** each screen is the 800x480 screen shrunk by 9/16 to 450x270 and centred, without QR codes, and a tap lands on the button drawn under it
+- **AND** a screen left untouched for 10 minutes ends the session without choosing any of its buttons, changes nothing more, and returns the touchscreen to QIDI's app
+
+#### Scenario: The installer's screen can't be used
+- **WHEN** the installer's first screen can't be drawn with its buttons, or touches can't be read
+- **THEN** the installer changes nothing, says why in its log on the drive, and returns the touchscreen to QIDI's app
+
+#### Scenario: A touchscreen of another size
+- **WHEN** the hand-off starts on a printer whose framebuffer is of a size or pixel format the screens aren't drawn for, such as a turned 272x480
+- **THEN** the launcher stops before it grants sudo, unpacks the bundle, or starts the installer, and removes the hand-off package's record, the copied bundle, and the hand-off's status file
+- **AND** its log on the drive gives the screen size, says to install over SSH, and says nothing was changed when the hand-off put the files of QIDI's update folder back, or that the folder was left empty when it didn't
+- **AND** QIDI's app keeps the touchscreen
 
 #### Scenario: Printer already has Valve Oil
 - **WHEN** an operator starts the USB installer on a printer with Valve Oil installed
@@ -1782,7 +1854,16 @@ Each release SHALL publish one USB drive image that an operator extracts to a US
 
 #### Scenario: A board is not admitted
 - **WHEN** a new install from USB finds a board the release does not admit
-- **THEN** nothing is installed, and the touchscreen names the board and shows the printer-support issue link, filled in as an SSH install's is, as a code a phone can scan
+- **THEN** nothing is installed, and the touchscreen names the board and, on the other printers, shows the printer-support issue link, filled in as an SSH install's is, as a code a phone can scan
+- **AND** on the Q2, which shows no code, it says the link is in the log on the drive
+
+#### Scenario: A touchscreen the screens are drawn for
+- **WHEN** the USB installer starts on a touchscreen of 800x480, upright or turned, or on the Q2's 480x272
+- **THEN** it runs there, and on the Q2's the screens are shrunk to fit
+
+#### Scenario: Older firmware the release doesn't update from
+- **WHEN** the USB installer starts on a printer whose QIDI firmware is older than the printer's target firmware and isn't one the release lists, such as a Q2 on `01.01.03.02`, whether or not QIDI's Offline Update emptied the update folder
+- **THEN** nothing is installed, and the touchscreen names the firmware the printer runs and the firmware the release supports on it, and says to update the printer to the target firmware with QIDI's update first, then run the drive again
 
 ### Requirement: USB installs keep QIDI's update folder
 A run started from a USB drive on a supported firmware SHALL leave QIDI's update folder holding QIDI's firmware manifest and board images for that firmware, whether the operator installs, quits, or the run fails.
@@ -1825,6 +1906,10 @@ While an install or update holds the touchscreen, whether started from a USB dri
 #### Scenario: Automatic update
 - **WHEN** an automatic update holds the touchscreen
 - **THEN** the screen says the printer is updating itself, from which version to which, and shows the current step
+
+#### Scenario: A touchscreen the screens aren't drawn for
+- **WHEN** an install or update holds the touchscreen of a printer whose framebuffer is of a size or pixel format the screens aren't drawn for
+- **THEN** no progress screen is drawn on it, and the install goes on
 
 ### Requirement: The browser shows install progress
 Every install, whether started from a USB drive, over SSH, or as an automatic update, SHALL publish its steps, its current step, how it was started, the versions it goes from and to, its log's name, and its result through the status service, so Valve Oil UI can follow it without having started it.
@@ -2152,3 +2237,62 @@ Camera stills in Settings SHALL be asked for one at a time, each after the last 
 #### Scenario: The camera form on a slow link
 - **WHEN** an operator previews an adaptive camera in the camera form over a link slower than the camera's frame rate
 - **THEN** the preview shows each still whole, as fast as the link carries them, and asks for no still while another is on its way
+
+### Requirement: QIDI Q2 support
+The installer SHALL admit QIDI Q2 firmware `01.01.03.04` as the Q2, under firmware key `q2-01.01.03.04`, with its stock snapshot, source-patch expectations, guarded-patch variants, and macro folder. It SHALL apply firmware and host fixes built for other printers to a Q2 only where that Q2's hardware, firmware image, bootloader, or kernel is recognized for them,.
+
+#### Scenario: Q2 firmware selects the Q2 baseline
+- **WHEN** installation starts on firmware `01.01.03.04` whose firmware manifest SOC file starts with `QD_Q2_SOC_`
+- **THEN** the Q2 stock snapshot, the Q2 variant of every guarded patch, the Q2 `homing.py` source patch, and `installer/klipper/printers/q2/` are used
+- **AND** a guarded patch with no Q2 variant leaves the Q2's value unchanged
+- **AND** QIDI's Q2 `RESUME`, `PAUSE`, `CANCEL_PRINT`, `CUT_FILAMENT_1`, `MOVE_TO_TRASH`, `M106`, `M107`, `M84`, `homing_override`, `_lazy_home_inner`, `save_zoffset`, `set_zoffset`, `SHAPER_CALIBRATE`, `M603`, and `M604` are removed from `gcode_macro.cfg` by guarded deletions and provided by Valve Oil's macros and the Q2 compatibility file, its `filament_switch_sensor` is removed from `printer.cfg` as on the other printers, and uninstall puts them back
+
+#### Scenario: The Q2's camera entry streams
+- **WHEN** Moonraker's camera entry on a Q2 is QIDI's, named `Qidi` where the other printers' is `qidi`, with QIDI's snapshot-polling viewer
+- **THEN** install switches its viewer to the MJPEG stream, and uninstall puts QIDI's viewer back, as on the other printers
+
+#### Scenario: Q2 on older firmware is refused
+- **WHEN** an install over SSH or from a USB drive, or an automatic update, runs on a Q2 on firmware `01.01.03.02`, which the release doesn't list and QIDI's Q2 package mirror doesn't hold
+- **THEN** nothing is installed and QIDI's firmware isn't updated
+- **AND** the installer says the Q2 runs `01.01.03.02`, that the release supports `01.01.03.04` on it, and to update the printer to `01.01.03.04` with QIDI's update on its touchscreen first, then install Valve Oil again
+
+#### Scenario: Q2 stock macro names the other printers' library provides
+- **WHEN** the common macros, the project's Q2 slicer packs, or QIDI's Q2 macros call a stock macro name that the Q2's stock configuration does not define
+- **THEN** the Q2 macro folder's compatibility file defines it, so no call reaches a name nothing defines
+
+#### Scenario: Q2 tree holds every common macro file
+- **WHEN** install or update builds the Q2's managed macro tree
+- **THEN** every common macro file, the RFID and BOX485 modules included, is installed as on the other printers
+
+#### Scenario: Q2 boards and host fixes
+- **WHEN** install, update, or a firmware tool runs on a Q2
+- **THEN** its THR gets the FIFO fix built from QIDI's `02.02.01.08` image, the image the Q2 package carries
+- **AND** the mainboard is not read or flashed, and the mainboard firmware tool stops on it without touching it
+- **AND** USB Boxes are not read or flashed, and `box-firmware.sh` stops on it without touching them
+- **AND** zram modules load only on a kernel build declared for them
+
+#### Scenario: Privileged steps where sudo refuses the printer user
+- **WHEN** a process's first authentication finds that `sudo -v` refuses the printer user outright and QIDI's second account `mks` exists with an `sh`, `bash`, or `dash` login shell
+- **THEN** every privileged step of that process runs as `su mks -c '<the same sudo -S -p "" command>'`, with `mks`'s password written to stdin twice, once for `su` and once for `sudo`, and never on a command line
+- **AND** the password is QIDI's default for `mks`, and a run that can ask asks once, in a prompt that names `mks`, when the default is refused
+- **AND** a run that can't ask, including the reboot units, which start as the printer user with a clean environment, uses the default and fails where it needs root when the default is refused
+- **AND** when `mks`'s own `sudo` also refuses, or its login shell is another, the run fails saying so, without asking for a password
+- **AND** on a printer where `sudo` accepts the printer user, or no `mks` account exists, every privileged step runs as `sudo -S -p "" <command>` with the printer user's password on stdin once, and `su` is never run
+
+#### Scenario: Q2 Box motion keeps QIDI's values
+- **WHEN** install, update, or idle automatic-update repair runs on a Q2
+- **THEN** no Box motion release default is saved
+
+#### Scenario: The Q2's Fluidd nginx site
+- **WHEN** install or update runs on a Q2 whose Fluidd nginx site names `/home/mks/fluidd`
+- **THEN** the site is served as on the other printers
+- **AND** uninstall restores QIDI's site byte for byte
+
+#### Scenario: Taps from the Printer screen card on the Q2
+- **WHEN** a Q2's touchscreen advertises 800x480 over its 480x272 framebuffer
+- **THEN** the Printer screen service writes each tap at its framebuffer pixel, so it lands where the viewer pressed
+
+#### Scenario: The Q2's 480x272 touchscreen
+- **WHEN** an install, update, or boot runs on a Q2
+- **THEN** Valve Oil's boot logo and boot animation are shown shrunk, as The Q2's 480x272 boot screen describes, and QIDI's touchscreen app images are left as they are
+- **AND** the installer's screens are drawn shrunk to fit it, as Install from a USB drive on the touchscreen and The touchscreen shows the install describe

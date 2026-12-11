@@ -3,6 +3,8 @@ from __future__ import annotations
 import getpass
 import json
 import os
+import pwd
+import shlex
 import signal
 import socket
 import subprocess
@@ -16,6 +18,19 @@ from .errors import InstallerError
 
 PUBLIC_DEFAULT_SUDO_PASSWORD = "qiditech"
 SUDO_PASSWORD_ENV = "VO_SUDO_PASSWORD"
+# QIDI's stock second account, which sudoers grants on printers whose printer user may not run sudo (the Q2). There,
+# privileged steps run as `su SECOND_ACCOUNT -c 'sudo -S -p "" ...'`: the installer stays the printer user, and sudo
+# runs as SECOND_ACCOUNT.
+SECOND_ACCOUNT = "mks"
+# QIDI's public factory default for SECOND_ACCOUNT, used as PUBLIC_DEFAULT_SUDO_PASSWORD is for the printer user.
+PUBLIC_DEFAULT_SECOND_ACCOUNT_PASSWORD = "makerbase"
+SECOND_ACCOUNT_PASSWORD_ENV = "VO_MKS_PASSWORD"
+# What sudo says, without reading a password, to a user sudoers grants nothing; read in the C locale.
+_REFUSED = "may not run sudo"
+# Login shells that run the POSIX-quoted command line su -c hands them.
+_SHELLS = ("sh", "bash", "dash")
+# su's prompt, which it writes to stderr ahead of anything the command writes.
+_SU_PROMPT = "Password: "
 RunFn = Callable[..., subprocess.CompletedProcess]
 
 
@@ -26,6 +41,9 @@ class SudoError(InstallerError):
 # The password the operator typed this run, so steps after the questions run without asking again (install_flow.py).
 # Kept in this process only: never in the environment, which child processes inherit.
 _entered: str | None = None
+# The account every privileged step of this run goes through: None for the printer user's own sudo, or SECOND_ACCOUNT
+# once sudo refused the printer user outright. Set the first time sudo refuses the printer user, and kept for the rest of the run.
+_through: str | None = None
 # The root helper bootstrap.py forked when this run started as root (bootstrap.start_root_helper): while there is one,
 # the commands this module runs go to it instead of sudo, and no password is used or asked for.
 _helper: socket.socket | None = None
@@ -49,16 +67,65 @@ def authenticate_sudo(*, run: RunFn, environ: dict[str, str], reporter, input_st
     global _entered
     if _helper is not None:
         return ""
-    password = environ.get(SUDO_PASSWORD_ENV, PUBLIC_DEFAULT_SUDO_PASSWORD)
-    if _accepts(password, run=run):
+    password = _unprompted(["-k", "-v"], environ.get(SUDO_PASSWORD_ENV, PUBLIC_DEFAULT_SUDO_PASSWORD),
+                           environ.get(SECOND_ACCOUNT_PASSWORD_ENV, PUBLIC_DEFAULT_SECOND_ACCOUNT_PASSWORD), run=run)
+    if password is not None:
         return password
     if _entered is not None and _accepts(_entered, run=run):
         return _entered
-    fallback = _prompt_sudo_password(reporter=reporter, input_stream=input_stream)
+    if _through is None:
+        failed = messages.AUTO_UPDATE_SUDO_FAILED
+        fallback = _prompt_sudo_password(reporter=reporter, input_stream=input_stream,
+                                         question=messages.AUTO_UPDATE_SUDO_INITIAL_FAILED,
+                                         instruction=messages.AUTO_UPDATE_SUDO_PASSWORD_PROMPT)
+    else:
+        failed = messages.SUDO_SECOND_ACCOUNT_FAILED.format(account=_through)
+        fallback = _prompt_sudo_password(reporter=reporter, input_stream=input_stream,
+                                         question=messages.SUDO_SECOND_ACCOUNT_INITIAL_FAILED.format(account=_through),
+                                         instruction=messages.SUDO_SECOND_ACCOUNT_PROMPT.format(account=_through))
     if fallback is None or not _accepts(fallback, run=run):
-        raise SudoError(messages.AUTO_UPDATE_SUDO_FAILED)
+        raise SudoError(failed)
     _entered = fallback
     return fallback
+
+
+def second_account() -> str | None:
+    """The account this run's privileged steps go through, when it isn't the printer user's own sudo."""
+    return _through
+
+
+def _unprompted(check: list[str], password: str, second_password: str, *, run: RunFn) -> str | None:
+    """`password` when sudo `check` accepts it; on a printer where sudo refuses the printer user and the second account
+    can be used, `second_password` when su and that account's sudo accept it. Chooses the run's route."""
+    global _through
+    if _through is None:
+        result = _probe(check, password, run=run)
+        if result.returncode == 0:
+            return password
+        shell = _login_shell(SECOND_ACCOUNT)
+        if _REFUSED not in (result.stderr or "") or shell is None:
+            return None
+        if os.path.basename(shell) not in _SHELLS:
+            raise SudoError(messages.SUDO_SECOND_ACCOUNT_SHELL.format(account=SECOND_ACCOUNT, shell=shell))
+        _through = SECOND_ACCOUNT
+    result = _probe(check, second_password, run=run)
+    if result.returncode == 0:
+        return second_password
+    if _REFUSED in (result.stderr or ""):
+        raise SudoError(messages.SUDO_SECOND_ACCOUNT_REFUSED.format(account=_through))
+    return None
+
+
+def _probe(check: list[str], password: str, *, run: RunFn) -> subprocess.CompletedProcess:
+    # sudo's refusal is matched in English, whatever locale an SSH client forwarded.
+    return run_sudo(check, run=run, password=password, stderr=subprocess.PIPE, env={**os.environ, "LC_ALL": "C"})
+
+
+def _login_shell(name: str) -> str | None:
+    try:
+        return pwd.getpwnam(name).pw_shell
+    except KeyError:
+        return None
 
 
 def _accepts(password: str, *, run: RunFn) -> bool:
@@ -92,8 +159,17 @@ def run_sudo(
     kwargs.setdefault("stderr", subprocess.DEVNULL)
     if _helper is not None:
         return run_as_root(command, stdin=subprocess.DEVNULL, text=text, **kwargs)
-    line = password + "\n"
-    return run(sudo_command(command), input=line if text else line.encode("utf-8"), text=text, **kwargs)
+    if _through is not None:
+        kwargs["env"] = _su_environment(kwargs.get("env"))
+    line = sudo_input(password)
+    result = run(sudo_command(command), input=line if text else line.encode("utf-8"), text=text, **kwargs)
+    if _through is not None:
+        stream = "stdout" if kwargs["stderr"] == subprocess.STDOUT else "stderr"
+        output = getattr(result, stream, None)
+        prompt = _SU_PROMPT if text else _SU_PROMPT.encode("utf-8")
+        if isinstance(output, (str, bytes)) and output.startswith(prompt):
+            setattr(result, stream, output[len(prompt):])
+    return result
 
 
 def run_sudo_ignore_failure(
@@ -116,17 +192,28 @@ def popen_sudo(command: list[str], *, password: str):
     if _helper is not None:
         return RootProcess(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     process = subprocess.Popen(sudo_command(command), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                               stderr=subprocess.DEVNULL)
+                               stderr=subprocess.DEVNULL, env=None if _through is None else _su_environment(None))
     try:
-        process.stdin.write((password + "\n").encode("utf-8"))
+        process.stdin.write(sudo_input(password).encode("utf-8"))
         process.stdin.close()
     except OSError:
         pass
     return process
 
 
+def _su_environment(env: dict[str, str] | None) -> dict[str, str]:
+    # su's prompt, which run_sudo cuts from the output, is matched in English.
+    return {**(os.environ if env is None else env), "LC_ALL": "C"}
+
+
 def sudo_command(command: list[str]) -> list[str]:
-    return ["sudo", "-S", "-p", "", *command]
+    direct = ["sudo", "-S", "-p", "", *command]
+    return direct if _through is None else ["su", _through, "-c", shlex.join(direct)]
+
+
+def sudo_input(password: str) -> str:
+    """What sudo_command reads on stdin: the password, for su first and then sudo on the second account's route."""
+    return (password + "\n") * (1 if _through is None else 2)
 
 
 def run_installer(command: list[str], *, run: RunFn, **kwargs) -> subprocess.CompletedProcess:
@@ -336,28 +423,28 @@ class RootProcess:
         stream.close()
 
 
-def _prompt_sudo_password(*, reporter, input_stream) -> str | None:
+def _prompt_sudo_password(*, reporter, input_stream, question: str, instruction: str) -> str | None:
     if input_stream is None:
         return None
     reporter.prepare_for_prompt()
     use_getpass = input_stream is sys.stdin and getattr(input_stream, "isatty", lambda: False)()
     if hasattr(reporter, "emit_prompt") and not use_getpass:
         reporter.emit_prompt(
-            question=messages.AUTO_UPDATE_SUDO_INITIAL_FAILED,
-            instruction=messages.AUTO_UPDATE_SUDO_PASSWORD_PROMPT,
+            question=question,
+            instruction=instruction,
         )
     else:
-        reporter.line(messages.AUTO_UPDATE_SUDO_INITIAL_FAILED)
+        reporter.line(question)
     if use_getpass:
         try:
             return getpass.getpass(
-                messages.AUTO_UPDATE_SUDO_PASSWORD_PROMPT + " ",
+                instruction + " ",
                 stream=reporter.stream,
             )
         except EOFError:
             return None
     if not hasattr(reporter, "emit_prompt"):
-        reporter.line(messages.AUTO_UPDATE_SUDO_PASSWORD_PROMPT)
+        reporter.line(instruction)
     response = input_stream.readline()
     if response == "":
         return None

@@ -11,7 +11,8 @@ The animation file holds its first frame whole and, for each later frame, only t
     per frame: rectangle count (<B), then per rectangle x, y, width, height, compressed size (<HHHHI) and that many
     bytes of zlib-compressed RGB rows
 
-Coordinates are those of the upright 800x480 screen; the player turns them for a portrait framebuffer.
+Coordinates are those of the upright 800x480 screen; the player turns them for a portrait framebuffer and shrinks the
+frames for the Q2's 480x272 one.
 """
 from __future__ import annotations
 

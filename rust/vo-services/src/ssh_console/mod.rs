@@ -5,7 +5,7 @@
 //! WebSocket: JSON text messages with a `type` for control, binary messages for what the terminal shows and what the
 //! operator types (openspec/changes/archive/2026-12-08-add-ssh-console/design.md has the messages).
 //!
-//! A page signs in with the user's password, which `sudo -k -S -v` checks as Settings → Password's check does. While
+//! A page signs in with the user's password, checked as Settings → Password checks it. While
 //! the password is still QIDI's default, `ready` says so and a page signs in without one; the service checks the
 //! default when the first page connects and again at each such sign-in. A signed-in page gets a new shell on a
 //! pseudo-terminal with a key that attaches it again from the same browser. A shell keeps running while no page shows
@@ -20,14 +20,14 @@ mod shell;
 use std::fs::File;
 use std::io::Read;
 use std::net::TcpStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Child;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use vo_common::{clock, command, listen, notify, signals::Stop};
+use vo_common::{clock, listen, notify, signals::Stop};
 
 use peer::Peer;
 use session::{Reason, Session};
@@ -43,8 +43,6 @@ const HEADER_LIMIT: usize = 16384;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 /// A page that stops reading is dropped rather than holding a shell's output forever.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long sudo may take to check a password.
-const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const PASSWORD_MAX: usize = 128;
 /// QIDI's password for `qidi`, which anyone can look up, so a console on a printer that still has it doesn't ask.
 const QIDI_DEFAULT_PASSWORD: &str = "qiditech";
@@ -657,21 +655,12 @@ fn dimension(value: Option<&Value>) -> Option<u16> {
         .map(|count| count.min(1000) as u16)
 }
 
-/// Whether sudo takes `password` as this user's, read from its input, as Settings → Password checks it. `-k` ignores
-/// any sudo ticket the service holds.
+/// Whether `password` is this user's, as Settings → Password checks it.
 fn password_accepted(password: &str) -> bool {
-    if password.is_empty() || password.len() > PASSWORD_MAX || password.chars().any(char::is_control) {
-        return false;
-    }
-    let input = format!("{password}\n");
-    command::run_in(
-        Path::new("sudo"),
-        &["-k", "-S", "-p", "", "-v"],
-        None,
-        Some(input.as_bytes()),
-        CHECK_TIMEOUT,
-    )
-    .is_ok_and(|done| done.success())
+    !password.is_empty()
+        && password.len() <= PASSWORD_MAX
+        && !password.chars().any(char::is_control)
+        && crate::status::wifi::current_password_accepted(password)
 }
 
 /// 32 random bytes as hex.
