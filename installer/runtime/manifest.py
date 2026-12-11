@@ -392,11 +392,15 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
 
 
 # QIDI packages come only from this project's mirrors of QIDI's releases.
-QIDI_PACKAGE_MIRRORS = frozenset({
+# A printer's QIDI packages come from the project's mirror of its defaults.
+QIDI_PACKAGE_MIRROR = re.compile(r"thelegendtubaguy/Qidi-[A-Za-z0-9]+-Defaults")
+# Releases up to 26.12.03.2 accept only these as target_firmware.mirror, and their updaters read every printer's entry
+# after an update installs this one. A printer whose mirror isn't one of them names it as target_firmware.repository
+# and gives one of these as mirror, for those parsers only.
+EARLIER_RELEASES_MIRRORS = frozenset({
     "thelegendtubaguy/Qidi-Max4-Defaults",
     "thelegendtubaguy/Qidi-Plus5-Defaults",
     "thelegendtubaguy/Qidi-Smart5-Defaults",
-    "thelegendtubaguy/Qidi-Q2-Defaults",
 })
 _QIDI_VERSION = re.compile(r"^\d{2}\.\d{2}\.\d{2}\.\d{2}$")
 # Board firmware versions; the Smart 5 mainboard's last part has three digits (02.01.01.110).
@@ -426,7 +430,14 @@ def _parse_target_firmware(
             f"Printer {printer_id} target firmware must be its newest listed firmware."
         )
     mirror = _require_str(raw, "mirror")
-    if mirror not in QIDI_PACKAGE_MIRRORS:
+    if "repository" in raw:
+        if mirror not in EARLIER_RELEASES_MIRRORS:
+            raise ManifestValidationError(
+                f"Printer {printer_id} target firmware names a repository, so its mirror must be one earlier releases "
+                f"accept: {', '.join(sorted(EARLIER_RELEASES_MIRRORS))}."
+            )
+        mirror = _require_str(raw, "repository")
+    if not QIDI_PACKAGE_MIRROR.fullmatch(mirror):
         raise ManifestValidationError(f"Printer {printer_id} target firmware must come from a project mirror.")
     sha256 = _require_sha256(raw, "sha256")
     release = _require_str(raw, "release")

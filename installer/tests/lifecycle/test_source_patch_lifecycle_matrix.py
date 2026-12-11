@@ -659,6 +659,9 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
 
     def test_q2_install_where_sudo_refuses_qidi_runs_every_privileged_step_through_the_second_account(self):
         printer_root, paths, _ = self._fixture("q2-01.01.03.02")
+        # A system change records the boot it was made in.
+        (printer_root / "boot-id").write_text("this-boot\n", encoding="utf-8")
+        paths = dataclasses.replace(paths, boot_id_path_override=printer_root / "boot-id")
         system = fake_system_root()
         env = {**build_env(printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats"),
                SYSTEM_ROOT_ENV: str(system)}

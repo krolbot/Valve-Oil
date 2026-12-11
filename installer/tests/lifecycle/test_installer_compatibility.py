@@ -234,6 +234,10 @@ class InstallerCompatibilityTests(unittest.TestCase):
         older = next(iter(target["update_from"]))
         invalid = {
             "other mirror": {"mirror": "someone/Qidi-Max4-Defaults"},
+            "other repository": {"repository": "someone/Qidi-Q2-Defaults"},
+            # Earlier releases' parsers would refuse the whole file.
+            "repository beside a mirror earlier releases refuse": {"mirror": "thelegendtubaguy/Qidi-Q2-Defaults",
+                                                                    "repository": "thelegendtubaguy/Qidi-Q2-Defaults"},
             "tag of another archive": {"sha256": "0" * 64},
             "another printer's archive": {"archive": target["archive"].replace("QD_MAX4_", "QD_PLUS5_")},
             "empty archive": {"size": 0},
@@ -248,6 +252,13 @@ class InstallerCompatibilityTests(unittest.TestCase):
                 printers[0]["target_firmware"].update(change)
                 with self.assertRaises(ManifestValidationError):
                     parse_manifest({**raw, "printers": printers})
+
+        # A printer whose mirror earlier releases' parsers don't know downloads from its repository, target and
+        # restore sets alike.
+        q2 = next(printer for printer in self.manifest.printers if printer.id == "q2")
+        self.assertEqual({q2.target_firmware.mirror, *(item.mirror for item in q2.restore_sets)},
+                         {"thelegendtubaguy/Qidi-Q2-Defaults"})
+        self.assertTrue(q2.target_firmware.url.startswith("https://github.com/thelegendtubaguy/Qidi-Q2-Defaults/"))
 
         # A firmware QIDI published twice with different board images may change that board.
         printers = copy.deepcopy(raw["printers"])

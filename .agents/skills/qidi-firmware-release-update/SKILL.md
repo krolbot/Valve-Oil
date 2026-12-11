@@ -26,7 +26,7 @@ Use this skill when QIDI publishes new firmware for a printer Valve Oil supports
 | `target_firmware` | The firmware Valve Oil updates printers to, with its mirror release, archive, board versions, and `update_from` |
 | `restore_sets` | QIDI's manifest and board images for each firmware, pinned by hash |
 
-The defaults mirror is `target_firmware.mirror` (for example `thelegendtubaguy/Qidi-Plus5-Defaults`). Its checkout is expected one level up, named after the repo (`../Qidi-Plus5-Defaults`). Its hourly workflow downloads each new QIDI release, commits `config/`, `klipper/klippy/`, and `firmware-package.json`, and publishes a release tagged `qidi-<id>-firmware-<version>-<archive sha256>`. `firmware-package.json` holds the archive name and SHA-256, the firmware manifest SHA-256, and the SOC payload name and SHA-256.
+The defaults mirror is `target_firmware.mirror` (for example `thelegendtubaguy/Qidi-Plus5-Defaults`), or `target_firmware.repository` where one is set, as on the Q2, whose `mirror` holds a value only releases up to 26.12.03.2 read. Its checkout is expected one level up, named after the repo (`../Qidi-Plus5-Defaults`). Its hourly workflow downloads each new QIDI release, commits `config/`, `klipper/klippy/`, and `firmware-package.json`, and publishes a release tagged `qidi-<id>-firmware-<version>-<archive sha256>`. `firmware-package.json` holds the archive name and SHA-256, the firmware manifest SHA-256, and the SOC payload name and SHA-256.
 
 Set these once for the commands below.
 

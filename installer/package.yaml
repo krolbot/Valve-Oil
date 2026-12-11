@@ -200,7 +200,10 @@ printers:
       - "q2-01.01.03.04"
     target_firmware:
       version: "q2-01.01.03.04"
-      mirror: thelegendtubaguy/Qidi-Q2-Defaults
+      # Releases up to 26.12.03.2 read this entry with a parser that accepts only the three earlier printers' mirrors;
+      # the Q2's packages come from repository.
+      mirror: thelegendtubaguy/Qidi-Max4-Defaults
+      repository: thelegendtubaguy/Qidi-Q2-Defaults
       release: qidi-q2-firmware-01.01.03.04-fef2290a30f7d19cb725f182829b05698a7c15c9e08ad0d762ccc69f610507bd
       archive: QD_Q2_01.01.03.04_20261123_Release.zip
       sha256: fef2290a30f7d19cb725f182829b05698a7c15c9e08ad0d762ccc69f610507bd
