@@ -46,12 +46,15 @@ describe('heat map colours', () => {
     const img = new Uint8ClampedArray(4)
     const values = [NaN, -1, 0, 1, 2, Infinity, -Infinity]
     for (let i = 0; i <= 200_000; i++) values.push(i / 200_000)
+    // One assertion for all of them: an expect per value takes seconds on a slow machine
+    const wrong: unknown[] = []
     for (const f of values) {
       heatInto(img, 0, f)
-      const want = heatBefore(f)
-      expect([img[0], img[1], img[2]]).toEqual(want)
-      expect(heatColor(f)).toEqual(want)
+      const [r, g, b] = heatBefore(f)
+      const c = heatColor(f)
+      if (img[0] !== r || img[1] !== g || img[2] !== b || c[0] !== r || c[1] !== g || c[2] !== b) wrong.push({ f, want: [r, g, b], filled: [img[0], img[1], img[2]], color: c })
     }
+    expect(wrong.slice(0, 5)).toEqual([])
   })
 
   it('keeps the phase ramps as they were', () => {
