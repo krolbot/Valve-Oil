@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Phase correction measures each X/Y motor's per-electrical-cycle ripple with the toolhead accelerometer and cancels it by shifting step timing on Valve Oil's Klipper. It covers the correction profile, the checks before the correction applies, and its card on Valve Oil UI's Tune → Motion.
+Phase correction measures each X/Y motor's per-electrical-cycle ripple with the toolhead accelerometer and cancels it by shifting step timing on Valve Oil's Klipper. It covers the correction profile, the checks before the correction applies, and its place among Valve Oil UI's Tune → Motion tools.
 
 ## Requirements
 
@@ -114,23 +114,23 @@ While calibrating or verifying, Klipper's process SHALL hold no accelerometer sa
 - **THEN** Klipper's memory doesn't grow with the samples recorded, and its main loop isn't held by the analysis
 
 ### Requirement: Phase correction in Valve Oil UI
-Tune → Motion SHALL show a Phase correction card when phase correction is configured and the printer's X and Y motors have one of the two kinds of driver it can use. It SHALL show each motor's correction state and why a motor isn't corrected, switch the correction on and off, start calibration and verification after a confirmation naming the moves and duration, stop a running measurement, and restore the previous profile. Its actions SHALL be disabled while the printer prints or is busy.
+Tune → Motion SHALL list Phase correction as a tool when it is configured and the printer's X and Y motors have one of the two kinds of driver it can use. Selected, it SHALL show each motor's correction state and why a motor isn't corrected, switch the correction on and off, start calibration and verification after a confirmation naming the moves and duration, stop a running measurement, and restore the previous profile. Its actions SHALL be disabled while the printer prints or is busy.
 
-#### Scenario: Operator calibrates from the card
-- **WHEN** the operator starts a calibration from the card and confirms
-- **THEN** the card shows live progress, the motor, speed and direction being measured, and the vibration measured so far
-- **AND** when it ends, the new calibration report opens
+#### Scenario: Operator calibrates from Motion
+- **WHEN** the operator starts a calibration from Phase correction and confirms
+- **THEN** Motion selects Phase correction, its row shows the progress, and Motion's main area shows live progress, the motor, speed and direction being measured, and the vibration measured so far
+- **AND** when it ends, the new calibration report shows in its place, and the row says the correction is on
 
 #### Scenario: Unavailable printer
 - **WHEN** phase correction is unavailable on a printer whose X and Y drivers it can use, such as under QIDI's Klipper
-- **THEN** the card shows the reason and offers no action
+- **THEN** Phase correction shows the reason and offers no action
 
 #### Scenario: Printer without drivers it can use
 - **WHEN** the printer's X or Y motor has neither kind of driver (Smart 5)
-- **THEN** Tune → Motion shows no Phase correction card
+- **THEN** Tune → Motion doesn't list Phase correction
 
 ### Requirement: Past phase correction reports
-The card SHALL list past calibration and verification reports newest first, with open, download and delete.
+Phase correction SHALL list past calibration and verification reports newest first, with open, download and delete, and SHALL show the opened report, or the newest, in Motion's main area.
 
 #### Scenario: Operator deletes a report
 - **WHEN** the operator deletes a report and confirms
@@ -141,15 +141,15 @@ Valve Oil UI SHALL draw every phase correction chart from the saved reports and 
 
 #### Scenario: Operator opens a calibration report
 - **WHEN** the operator opens a calibration report
-- **THEN** the card shows per motor the headline expected reduction, the vibration by harmonic, direction and speed before and after, each harmonic's vibration by speed before and after, and the stored correction by speed and direction
+- **THEN** Motion shows per motor the headline expected reduction, the vibration by harmonic, direction and speed before and after, each harmonic's vibration by speed before and after, and the stored correction by speed and direction
 
 #### Scenario: Operator opens a verification report
 - **WHEN** the operator opens a verification report
-- **THEN** the card shows per motor the headline vibration removed, motor-harmonic vibration by speed off and on, the change per speed with confidence intervals for motor harmonics and for all vibration above 20 Hz, the off and on spectra at a chosen speed with the motor harmonics marked, and the off/on change over speed and frequency
+- **THEN** Motion shows per motor the headline vibration removed, motor-harmonic vibration by speed off and on, the change per speed with confidence intervals for motor harmonics and for all vibration above 20 Hz, the off and on spectra at a chosen speed with the motor harmonics marked, and the off/on change over speed and frequency
 
 #### Scenario: Operator explores how the correction works
 - **WHEN** the operator opens the explanation view on a calibrated printer
-- **THEN** the card shows, from the profile, the motor's ripple over one electrical cycle and the correction applied against it, at a motor speed the operator picks, without moving the printer
+- **THEN** Motion shows, from the profile, the motor's ripple over one electrical cycle and the correction applied against it, at a motor speed the operator picks, without moving the printer
 
 ### Requirement: Closed-loop drivers are corrected at the harmonics that stay put
 On the Max 4's closed-loop drivers, calibration, verification and the correction SHALL cover the second and fourth harmonics only. Their first harmonic changes with each driver boot and drifts as the printer warms, so a saved correction can't follow it. A profile SHALL stay valid across Klipper restarts and power cycles without a new measurement.

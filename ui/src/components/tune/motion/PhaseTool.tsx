@@ -1,19 +1,20 @@
-// Phase correction on the Calibrate tab: each motor's state, the on/off switch, Calibrate, Verify, Stop and Restore,
-// the live progress of a running measurement, the reports in config/vo_phase_correction/, and the explanation view.
+// Phase correction as one of Tune → Motion's tools: each motor's state, the on/off switch, Calibrate, Verify, Stop and
+// Restore, the live progress of a running measurement, the reports in config/vo_phase_correction/, and How it works.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Download, FolderOpen, Lightbulb, Play, RotateCcw, ScanLine, Square, Trash2, Waves } from 'lucide-react'
-import { Card, Empty, Spinner, Toggle, confirm } from '../ui'
-import { attempt } from '../toast'
-import { client, useObject, usePrinter } from '../../state/printer'
-import { useFolder } from './tune-dirs'
-import { PathCache } from './motion/results'
-import { send } from '../control/common'
-import { Banner, usePrinterFlags } from './common'
-import { fmtDateTime } from './bed-soak-format'
-import { PhaseReportView } from './PhaseReport'
-import { HowItWorks } from './PhaseHowItWorks'
-import { fmtPct, fmtSpeed, fmtUm, seqColor } from './PhaseCharts'
-import { useTheme } from '../../lib/theme'
+import { ArrowLeft, Download, Lightbulb, Play, RotateCcw, ScanLine, Square, Trash2, Waves } from 'lucide-react'
+import { Loading, Spinner, Toggle, confirm } from '../../ui'
+import { attempt } from '../../toast'
+import { client, useObject, usePrinter } from '../../../state/printer'
+import { useFolder } from '../tune-dirs'
+import { PathCache } from './results'
+import { send } from '../../control/common'
+import { Banner, usePrinterFlags } from '../common'
+import { fmtDateTime } from '../bed-soak-format'
+import { PhaseReportView } from '../PhaseReport'
+import { HowItWorks } from '../PhaseHowItWorks'
+import { fmtPct, fmtSpeed, fmtUm, seqColor } from '../PhaseCharts'
+import { useTheme } from '../../../lib/theme'
+import { TuneCamera } from '../TuneCamera'
 import {
   PHASE_COMMANDS,
   STOP_METHOD,
@@ -37,8 +38,8 @@ import {
   type ProgressGrid,
   type ReportEntry,
   verifyCommand,
-} from './phase-correction'
-import { t, type MessageKey } from '../../i18n'
+} from '../phase-correction'
+import { t, type MessageKey } from '../../../i18n'
 
 /** profile.json and progress.json change in place, so they're always read afresh. */
 async function readJson(path: string, cache: RequestCache = 'no-store'): Promise<unknown> {
@@ -77,13 +78,39 @@ function useArea() {
   return { center: center.length >= 2 ? center : null, area: area.length >= 4 ? area : null }
 }
 
-type Opened = { path: string; report: PhaseReport | null; error: string | null }
+type Loaded = { path: string; report: PhaseReport | null; error: string | null }
 
-export function PhaseCorrectionCard() {
+/** A report read from its path, or null until it's read. */
+function useReport(path: string | null): Loaded | null {
+  const [loaded, setLoaded] = useState<Loaded | null>(null)
+  useEffect(() => {
+    if (!path) return
+    let live = true
+    reports.get(path).then(
+      (raw) => {
+        if (!live) return
+        const report = parseReport(raw)
+        setLoaded({ path, report, error: report ? null : t('tune.phase.not_a_report') })
+      },
+      (e: Error) => live && setLoaded({ path, report: null, error: e.message }),
+    )
+    return () => {
+      live = false
+    }
+  }, [path])
+  return path && loaded?.path === path ? loaded : null
+}
+
+/**
+ * Phase correction as one of Motion's tools, both its parts in Motion's grid: the main area shows a running
+ * measurement, the opened report or the newest, or How it works; the inspector each motor's state, the switch,
+ * Calibrate, Verify, Restore and the reports.
+ */
+export default function PhaseTool() {
   const status = phaseStatus(useObject('vo_phase_correction'))
   const { busy } = usePrinterFlags()
-  const [view, setView] = useState<'main' | 'how'>('main')
-  const [opened, setOpened] = useState<Opened | null>(null)
+  const [how, setHow] = useState(false)
+  const [picked, setPicked] = useState<string | null>(null)
   const { files: listed } = useFolder(PHASE_ROOT, PHASE_FOLDER, notListed)
   const files = useMemo(() => listed ?? [], [listed])
   const entries = useMemo(() => reportEntries(files.map((f) => ({ filename: f.name, modified: f.modified }))), [files])
@@ -96,18 +123,11 @@ export function PhaseCorrectionCard() {
   const progress = useProgress(status)
 
   const open = (path: string) => {
-    setView('main')
-    setOpened({ path, report: null, error: null })
-    reports.get(path).then(
-      (raw) => {
-        const report = parseReport(raw)
-        setOpened((o) => (o?.path === path ? { path, report, error: report ? null : t('tune.phase.not_a_report') } : o))
-      },
-      (e: Error) => setOpened((o) => (o?.path === path ? { path, report: null, error: e.message } : o)),
-    )
+    setHow(false)
+    setPicked(path)
   }
 
-  // A measurement that ends with a new report opens it.
+  // A measurement that ends with a new report shows it.
   const seen = useRef<string | null | undefined>(undefined)
   useEffect(() => {
     const last = status.lastReport
@@ -119,28 +139,60 @@ export function PhaseCorrectionCard() {
     seen.current = last
   }, [status.lastReport, status.active])
 
-  const back = () => (setOpened(null), setView('main'))
+  // The report picked from the list, or the newest.
+  const shown = status.active || how ? null : (entries.find((e) => e.path === picked) ?? entries[0] ?? null)
+  const loaded = useReport(shown?.path ?? null)
+  const kind = (e: ReportEntry) => (e.kind === 'calibration' ? t('tune.phase.kind_calibration') : t('tune.phase.kind_verify'))
+
   return (
-    <Card title={t('tune.phase.title')} icon={<Waves size={14} />} aside={status.present && status.available ? <span className={`pill ${status.enabled ? 'tone-good' : 'tone-muted'}`}>{status.enabled ? t('tune.phase.on') : t('tune.phase.off')}</span> : undefined}>
-      {opened ? (
-        <OpenedReport opened={opened} profile={profile} onBack={back} />
-      ) : view === 'how' && profile ? (
-        <div className="grid gap-3">
-          <BackRow onBack={back} title={t('tune.phase.how_title')} />
-          <HowItWorks profile={profile} />
+    <>
+      <div className="motion-screen motion-result">
+        <div className="motion-toolbar">
+          <span className="motion-tag flex items-center gap-1.5">
+            <Waves size={15} />
+            {t('tune.phase.title')}
+          </span>
+          {status.present && status.available && <span className={`pill ${status.enabled ? 'tone-good' : 'tone-muted'}`}>{status.enabled ? t('tune.phase.on') : t('tune.phase.off')}</span>}
+          {shown && <span className="motion-stat num">{`${fmtDateTime(shown.time / 1000)} · ${kind(shown)}`}</span>}
+          {loaded?.report?.source === 'upstream' && <span className="pill tone-muted">{t('tune.phase.from_upstream')}</span>}
+          <span className="flex-1" />
+          {shown && <ReportActions entry={shown} onDeleted={() => setPicked(null)} />}
         </div>
-      ) : !status.available ? (
-        <Unavailable status={status} />
-      ) : (
-        <div className="grid gap-3.5">
-          <p className="m-0 text-[12.5px] text-ink-3">{t('tune.phase.about')}</p>
-          {status.active ? <Running status={status} progress={progress} harmonics={profile?.harmonics ?? NO_HARMONICS} /> : <Controls status={status} busy={busy} profile={profile} hasPrevious={hasPrevious} onHow={() => setView('how')} />}
-          {!status.active && status.lastError && <Banner className="mt-0">{status.lastError}</Banner>}
-          <div className="sep" />
-          <ReportList entries={entries} onOpen={open} />
-        </div>
-      )}
-    </Card>
+        {!status.active && status.lastError && <Banner>{status.lastError}</Banner>}
+        {status.active ? (
+          <div className="pt-2">
+            <Running status={status} progress={progress} harmonics={profile?.harmonics ?? NO_HARMONICS} />
+          </div>
+        ) : how && profile ? (
+          <div className="grid gap-3 pt-2">
+            <BackRow onBack={() => setHow(false)} title={t('tune.phase.how_title')} />
+            <HowItWorks profile={profile} />
+          </div>
+        ) : !status.available ? (
+          <Unavailable status={status} />
+        ) : !shown ? (
+          <div className="grid place-items-center px-4 py-16 text-center">
+            <p className="m-0 max-w-[46ch] text-[14px] text-ink-2">{t('motion.empty.phase')}</p>
+          </div>
+        ) : !loaded ? (
+          <Loading className="py-16" />
+        ) : loaded.error || !loaded.report ? (
+          <Banner>{loaded.error}</Banner>
+        ) : (
+          <div className="pt-2">
+            <PhaseReportView report={loaded.report} profile={profile} />
+          </div>
+        )}
+      </div>
+      <div className="motion-insp">
+        <TuneCamera />
+        <h3 className="motion-head">{t('tune.phase.title')}</h3>
+        <p className="m-0 text-[12.5px] text-ink-3">{t('tune.phase.about')}</p>
+        {status.available && <Controls status={status} busy={busy || status.active} profile={profile} hasPrevious={hasPrevious} onHow={() => setHow(true)} />}
+        <div className="sep" />
+        <ReportList entries={entries} shown={shown?.path ?? null} onOpen={open} />
+      </div>
+    </>
   )
 }
 
@@ -184,12 +236,9 @@ function useProgress(status: PhaseStatus): Progress | null {
 
 function Unavailable({ status }: { status: PhaseStatus }) {
   return (
-    <div className="grid gap-2">
-      <p className="m-0 text-[12.5px] text-ink-3">{t('tune.phase.about')}</p>
-      <Banner tone="info" className="mt-0">
-        {status.present ? (status.reason ?? t('tune.phase.unavailable')) : t('tune.phase.not_loaded')}
-      </Banner>
-    </div>
+    <Banner tone="info">
+      {status.present ? (status.reason ?? t('tune.phase.unavailable')) : t('tune.phase.not_loaded')}
+    </Banner>
   )
 }
 
@@ -239,7 +288,7 @@ function Controls({ status, busy, profile, hasPrevious, onHow }: { status: Phase
   }
   return (
     <div className="grid gap-3">
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className="grid gap-2">
         {status.motors.map((m) => (
           <div key={m.name} className="tile flex! flex-row! items-center gap-3">
             <span className="min-w-0 flex-1">
@@ -255,32 +304,29 @@ function Controls({ status, busy, profile, hasPrevious, onHow }: { status: Phase
           {t('tune.phase.setup_changed_hint')}
         </Banner>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="mr-2 flex items-center gap-2.5 text-[13px] font-semibold">
-          <Toggle checked={status.enabled} disabled={busy || !calibrated} label={t('tune.phase.switch')} onChange={(on) => send(on ? PHASE_COMMANDS.enable : PHASE_COMMANDS.disable)} />
-          {t('tune.phase.switch')}
-        </label>
-        <span className="flex-1" />
-        {profile && profile.motors.some((m) => hasTables(m.tables)) && (
-          <button className="btn btn-sm btn-ghost" onClick={onHow}>
-            <Lightbulb size={14} /> {t('tune.phase.how_title')}
-          </button>
-        )}
-        {hasPrevious && (
-          <button className="btn btn-sm" disabled={busy} onClick={restore}>
-            <RotateCcw size={14} /> {t('tune.phase.restore')}
-          </button>
-        )}
-        <button className="btn" disabled={busy || !calibrated} onClick={verify} title={calibrated ? undefined : t('tune.phase.verify_needs')}>
+      <label className="flex items-center gap-2.5 text-[13px] font-semibold">
+        <Toggle checked={status.enabled} disabled={busy || !calibrated} label={t('tune.phase.switch')} onChange={(on) => send(on ? PHASE_COMMANDS.enable : PHASE_COMMANDS.disable)} />
+        {t('tune.phase.switch')}
+      </label>
+      <button type="button" className="btn btn-primary btn-lg" disabled={busy} onClick={calibrate}>
+        <Play size={16} /> {t('tune.phase.calibrate')}
+      </button>
+      <div className="text-[12.5px] text-ink-3">{t('tune.phase.empty_bed')}</div>
+      <div className="motion-pair flex gap-2">
+        <button type="button" className="btn" disabled={busy || !calibrated} onClick={verify} title={calibrated ? undefined : t('tune.phase.verify_needs')}>
           <ScanLine size={15} /> {t('tune.phase.verify')}
         </button>
-        <button className="btn btn-primary" disabled={busy} onClick={calibrate}>
-          <Play size={15} /> {t('tune.phase.calibrate')}
-        </button>
+        {hasPrevious && (
+          <button type="button" className="btn" disabled={busy} onClick={restore}>
+            <RotateCcw size={15} /> {t('tune.phase.restore')}
+          </button>
+        )}
       </div>
-      <Banner small className="mt-0">
-        {t('tune.phase.empty_bed')}
-      </Banner>
+      {profile && profile.motors.some((m) => hasTables(m.tables)) && (
+        <button type="button" className="btn btn-sm btn-ghost justify-self-start" onClick={onHow}>
+          <Lightbulb size={14} /> {t('tune.phase.how_title')}
+        </button>
+      )}
     </div>
   )
 }
@@ -393,74 +439,51 @@ function LiveGrid({ grid, mode }: { grid: ProgressGrid; mode: 'calibrate' | 'ver
   )
 }
 
-function ReportList({ entries, onOpen }: { entries: ReportEntry[]; onOpen: (path: string) => void }) {
-  const remove = async (e: ReportEntry) => {
-    if (await confirm({ title: t('tune.phase.delete_title'), body: t('tune.phase.delete_body', { name: e.filename }), confirm: t('common.delete'), danger: true })) await attempt(() => deleteReport(e.path))
-  }
+function ReportList({ entries, shown, onOpen }: { entries: ReportEntry[]; shown: string | null; onOpen: (path: string) => void }) {
   return (
-    <div className="grid gap-2">
-      <span className="section-label">{t('tune.phase.reports')}</span>
+    <>
+      <div className="section-label">{t('tune.phase.reports')}</div>
       {entries.length ? (
-        <div className="-mx-2 overflow-x-auto">
-          <table className="table text-[12.5px]">
-            <tbody>
-              {entries.map((e) => (
-                <tr key={e.path}>
-                  <td className="whitespace-nowrap">
-                    <button type="button" className="text-left font-semibold hover:underline" onClick={() => onOpen(e.path)}>
-                      {fmtDateTime(e.time / 1000)}
-                    </button>
-                    <span className="ml-2 text-ink-3">{e.kind === 'calibration' ? t('tune.phase.kind_calibration') : t('tune.phase.kind_verify')}</span>
-                  </td>
-                  <td className="text-right whitespace-nowrap">
-                    <button className="iconbtn inline-grid text-accent-ink!" title={t('tune.phase.open')} aria-label={t('tune.phase.open_named', { name: e.filename })} onClick={() => onOpen(e.path)}>
-                      <FolderOpen size={15} />
-                    </button>
-                    <a className="iconbtn inline-grid" href={client.fileUrl(PHASE_ROOT, e.path)} download={e.filename} title={t('tune.shared.download')} aria-label={t('tune.phase.download_named', { name: e.filename })}>
-                      <Download size={15} />
-                    </a>
-                    <button className="iconbtn inline-grid" title={t('common.delete')} aria-label={t('tune.phase.delete_named', { name: e.filename })} onClick={() => remove(e)}>
-                      <Trash2 size={15} />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="grid gap-1">
+          {entries.map((e) => (
+            <button key={e.path} type="button" className={`motion-result-row ${shown === e.path ? 'on' : ''}`} aria-label={t('tune.phase.open_named', { name: e.filename })} onClick={() => onOpen(e.path)}>
+              <span className="num">{fmtDateTime(e.time / 1000)}</span>
+              <small>{e.kind === 'calibration' ? t('tune.phase.kind_calibration') : t('tune.phase.kind_verify')}</small>
+            </button>
+          ))}
         </div>
       ) : (
-        <Empty>{t('tune.phase.no_reports')}</Empty>
+        <div className="text-[12.5px] text-ink-3">{t('tune.phase.no_reports')}</div>
       )}
-    </div>
+    </>
   )
 }
 
-function BackRow({ onBack, title, children }: { onBack: () => void; title: string; children?: React.ReactNode }) {
+function ReportActions({ entry, onDeleted }: { entry: ReportEntry; onDeleted: () => void }) {
+  const remove = async () => {
+    if (await confirm({ title: t('tune.phase.delete_title'), body: t('tune.phase.delete_body', { name: entry.filename }), confirm: t('common.delete'), danger: true })) {
+      if (await attempt(async () => (await deleteReport(entry.path), true))) onDeleted()
+    }
+  }
+  return (
+    <span className="flex items-center gap-1">
+      <a className="iconbtn" href={client.fileUrl(PHASE_ROOT, entry.path)} download={entry.filename} title={t('tune.shared.download')} aria-label={t('tune.phase.download_named', { name: entry.filename })}>
+        <Download size={16} />
+      </a>
+      <button type="button" className="iconbtn" title={t('common.delete')} aria-label={t('tune.phase.delete_named', { name: entry.filename })} onClick={remove}>
+        <Trash2 size={16} />
+      </button>
+    </span>
+  )
+}
+
+function BackRow({ onBack, title }: { onBack: () => void; title: string }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" className="btn btn-sm btn-ghost" onClick={onBack}>
         <ArrowLeft size={14} /> {t('tune.phase.back')}
       </button>
       <span className="font-semibold">{title}</span>
-      {children}
-    </div>
-  )
-}
-
-function OpenedReport({ opened, profile, onBack }: { opened: Opened; profile: Profile | null; onBack: () => void }) {
-  const filename = opened.path.split('/').pop() ?? opened.path
-  const kind = opened.report?.kind ?? (filename.startsWith('verify') ? 'verify' : 'calibration')
-  return (
-    <div className="grid gap-3">
-      <BackRow onBack={onBack} title={kind === 'verify' ? t('tune.phase.kind_verify') : t('tune.phase.kind_calibration')}>
-        <span className="text-[12px] text-ink-3">{filename}</span>
-        {opened.report?.source === 'upstream' && <span className="pill tone-muted">{t('tune.phase.from_upstream')}</span>}
-        <span className="flex-1" />
-        <a className="iconbtn inline-grid" href={client.fileUrl(PHASE_ROOT, opened.path)} download={filename} title={t('tune.shared.download')} aria-label={t('tune.phase.download_named', { name: filename })}>
-          <Download size={15} />
-        </a>
-      </BackRow>
-      {opened.error ? <Banner className="mt-0">{opened.error}</Banner> : opened.report ? <PhaseReportView report={opened.report} profile={profile} /> : <Spinner />}
     </div>
   )
 }

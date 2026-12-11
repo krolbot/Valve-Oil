@@ -50,7 +50,26 @@ export type ShakeTuneStatus = {
   /** Relative to the config root, such as vo_shaketune/belts/20261206-213000.json */
   lastResult: string | null
   lastError: string | null
+  /** The input shaper each axis uses now, saved or not. */
+  shapers: Partial<Record<'x' | 'y', ShaperInUse>>
 }
+
+export type ShaperInUse = { type: string; freq: number; damping: number | null }
+
+function shapersOf(raw: unknown): Partial<Record<'x' | 'y', ShaperInUse>> {
+  const out: Partial<Record<'x' | 'y', ShaperInUse>> = {}
+  if (!raw || typeof raw !== 'object') return out
+  for (const axis of ['x', 'y'] as const) {
+    const v = (raw as Record<string, Record<string, unknown> | undefined>)[axis]
+    if (v && typeof v.type === 'string' && typeof v.freq === 'number' && Number.isFinite(v.freq))
+      out[axis] = { type: v.type.toLowerCase(), freq: v.freq, damping: typeof v.damping === 'number' && Number.isFinite(v.damping) ? v.damping : null }
+  }
+  return out
+}
+
+/** Whether the shaper an axis uses is this one, to the tenth of a hertz it's saved with. */
+export const usesShaper = (inUse: ShaperInUse | undefined, s: { name: string; freq: number } | null) =>
+  !!inUse && !!s && inUse.type === s.name.toLowerCase() && Math.abs(inUse.freq - Math.round(s.freq * 10) / 10) < 0.051
 
 const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
 
@@ -85,6 +104,7 @@ export function shakeTuneStatus(raw: Record<string, any> | undefined): ShakeTune
     message: typeof raw?.message === 'string' ? raw.message : '',
     lastResult: typeof raw?.last_result === 'string' && raw.last_result ? raw.last_result : null,
     lastError: typeof raw?.last_error === 'string' && raw.last_error ? raw.last_error : null,
+    shapers: shapersOf(raw?.shapers),
   }
 }
 
@@ -132,8 +152,9 @@ export const staticCommand = (o: StaticOptions) =>
 export const holdCommand = (axis: 'x' | 'y', freq: number) => `VO_SHAKETUNE_HOLD AXIS=${axis.toUpperCase()}${gcode` FREQUENCY=${Math.round(freq * 10) / 10}`} LEASE=1`
 
 /** Sets a shaper for the session and stores it for Save config. */
-export const applyShaperCommand = (axis: string, type: string, freq: number, damping?: number | null) =>
-  `VO_SHAKETUNE_APPLY AXIS=${axis.toUpperCase()} SHAPER=${type.toLowerCase()}${gcode` FREQ=${Math.round(freq * 10) / 10}`}${damping != null && Number.isFinite(damping) && damping > 0 ? gcode` DAMPING=${Math.round(damping * 1000) / 1000}` : ''}`
+/** Uses a shaper on one axis; `save` also saves it to printer.cfg without restarting Klipper. */
+export const applyShaperCommand = (axis: string, type: string, freq: number, damping?: number | null, save = false) =>
+  `VO_SHAKETUNE_APPLY AXIS=${axis.toUpperCase()} SHAPER=${type.toLowerCase()}${gcode` FREQ=${Math.round(freq * 10) / 10}`}${damping != null && Number.isFinite(damping) && damping > 0 ? gcode` DAMPING=${Math.round(damping * 1000) / 1000}` : ''}${save ? ' SAVE=1' : ''}`
 
 /** The vibrations profile's number of speeds, as the module counts them, to tell the operator how long it runs. */
 export const vibrationsSpeedCount = (o: Pick<VibrationsOptions, 'minSpeed' | 'maxSpeed' | 'speedIncrement'>) =>
@@ -161,6 +182,50 @@ export function resultEntries(tool: ShakeTuneTool, files: { filename: string; mo
       return { tool, filename: f.filename, path: `${shakeTuneFolder(tool)}/${f.filename}`, modified: f.modified, time: time ?? f.modified * 1000, label }
     })
     .sort((a, b) => b.time - a.time || b.filename.localeCompare(a.filename))
+}
+
+/** One run of a tool: an input shaper calibration's X and Y results together, or one result of another tool. */
+export type ResultRun = { key: string; time: number; entries: ResultEntry[]; axes: ('x' | 'y')[] }
+
+// An input shaper calibration of both axes before the axes shared a time stamp named Y's result when Y started,
+// within a few minutes of X's.
+const LEGACY_PAIR_MS = 5 * 60 * 1000
+
+/** A tool's results as runs, newest first. */
+export function resultRuns(entries: ResultEntry[]): ResultRun[] {
+  const axisOf = (e: ResultEntry) => (e.tool === 'input_shaper' && (e.label === 'x' || e.label === 'y' || e.label === 'X' || e.label === 'Y') ? (e.label.toLowerCase() as 'x' | 'y') : null)
+  const runs: ResultRun[] = []
+  const byStem = new Map<string, ResultRun>()
+  for (const e of entries) {
+    const axis = axisOf(e)
+    const stem = axis ? e.filename.slice(0, -`-${axis}.json`.length) : e.path
+    const run = byStem.get(stem)
+    if (run && axis && !run.axes.includes(axis)) {
+      run.entries.push(e)
+      run.axes.push(axis)
+      continue
+    }
+    const fresh: ResultRun = { key: e.path, time: e.time, entries: [e], axes: axis ? [axis] : [] }
+    byStem.set(stem, fresh)
+    runs.push(fresh)
+  }
+  const merged: ResultRun[] = []
+  for (let i = 0; i < runs.length; i++) {
+    const run = runs[i]
+    const older = runs[i + 1]
+    if (older && run.axes.join() === 'y' && older.axes.join() === 'x' && run.time - older.time >= 0 && run.time - older.time <= LEGACY_PAIR_MS) {
+      merged.push({ key: older.key, time: older.time, entries: [older.entries[0], run.entries[0]], axes: ['x', 'y'] })
+      i++
+    } else merged.push(run)
+  }
+  for (const run of merged) {
+    const order = run.entries.map((e, i) => [axisOf(e) ?? '', i] as const).sort((a, b) => a[0].localeCompare(b[0]))
+    const entries = order.map(([, i]) => run.entries[i])
+    run.entries = entries
+    run.axes = entries.map(axisOf).filter((a): a is 'x' | 'y' => !!a)
+    run.time = Math.min(...entries.map((e) => e.time))
+  }
+  return merged
 }
 
 // ---------------------------------------------------------------- reading helpers

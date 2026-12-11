@@ -49,7 +49,6 @@
     "tap_armed": "Knock the toolhead",
     "tap_recording": "Recording",
     "tap_none": "No knock heard",
-    "peaks": "Peaks",
     "no_peaks": "No peaks",
     "rms_unit": "mm/s² RMS",
     "hold_title": "Shake {{axis}}",
@@ -79,11 +78,11 @@
     "confirm_title": "Run {{tool}}",
     "confirm_empty": "Empty the bed first. Take off any print and anything loose.",
     "calibrate": "Calibrate",
-    "run": "Run"
+    "run": "Run",
+    "advanced": "Advanced"
   },
   "saved": {
-    "title": "Saved",
-    "pending": "{{type}} {{freq}} Hz waits for Save config"
+    "title": "Saved"
   },
   "rail": {
     "stronger": "{{belt}} stronger",
@@ -108,6 +107,35 @@
     "stronger": "Belt {{belt}} stronger",
     "range_hz": "{{from}}–{{to}} Hz",
     "no_motion": "No motion seen",
-    "from_gravity": "taken from gravity"
+    "from_gravity": "taken from gravity",
+    "run": "{{time}} · {{axes}}",
+    "axes_both": "X and Y axes",
+    "axis_label": "{{axis}} axis"
+  },
+  "shaper": {
+    "value": "{{type}} {{freq}} Hz",
+    "in_use": "In use",
+    "not_saved": "not saved",
+    "done": "Your printer uses these shapers, saved to printer.cfg. There's nothing else to do.",
+    "unsaved": "Your printer uses these shapers, but they aren't saved to printer.cfg yet.",
+    "save": "Save",
+    "not_used": "Your printer doesn't use this calibration's shapers. Pick one for each axis below to use it.",
+    "details": "Details",
+    "low_hint": "cleanest walls",
+    "perf_hint": "faster printing, a little more ringing",
+    "resonance": "resonance {{freq}} Hz",
+    "damping": "damping {{zeta}}",
+    "recommended": "Recommended",
+    "max_accel": "up to {{accel}} mm/s²",
+    "in_use_badge": "In use",
+    "use": "Use",
+    "now_using": "Now using {{value}}"
+  },
+  "empty": {
+    "input_shaper": "No calibration yet. Calibrate measures X and Y, then uses and saves the best shaper for each.",
+    "belts": "No belt comparison yet. Run it to compare how the two belts respond.",
+    "vibrations": "No vibrations profile yet. Run it after input shaper to find the smoothest print speeds.",
+    "axes_map": "No axes map yet. Run it after changing the toolhead board or accelerometer.",
+    "phase": "Calibrate to measure each motor's ripple and switch the correction on. Its report shows here."
   }
 }
