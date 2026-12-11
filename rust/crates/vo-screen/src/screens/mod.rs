@@ -308,7 +308,12 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     if view.tab == Tab::Settings && view.settings.screen_rows_visible() {
         settings::screen::draw(&mut ui, s, look, &view.settings);
     }
-    // Scrolling rows stay below the frame; keypads, questions and settings titles stay above it.
+    // Scrolling rows stay below the frame; keypads, questions and settings titles stay above it. The Box filament
+    // page's strips scroll sideways under the rail, so it goes under the frame too, with its tag card over it.
+    let box_under = view.tab == Tab::Box && qbox::under_frame(&view.qbox) && !klipper::shown(s);
+    if box_under {
+        qbox::draw(&mut ui, s, &view.qbox);
+    }
     let title = if files_tab { frame::title_area(&ui, s) } else { frame::frame(&mut ui, s, look, view, &bar) };
     match view.tab {
         Tab::Settings => settings::draw(&mut ui, s, &view.settings, title),
@@ -323,7 +328,11 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
             Some(p) => print_setup::draw(&mut ui, s, p),
             None => files::draw(&mut ui, s, &view.files),
         },
-        Tab::Box => qbox::draw(&mut ui, s, &view.qbox),
+        Tab::Box if box_under => qbox::over(&mut ui, s, &view.qbox),
+        Tab::Box => {
+            qbox::draw(&mut ui, s, &view.qbox);
+            qbox::over(&mut ui, s, &view.qbox);
+        }
         Tab::Control => control::draw(&mut ui, s, &view.control),
     }
     if files_tab {
