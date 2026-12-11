@@ -18,6 +18,7 @@ from installer.runtime.runner import run_install
 from installer.tests.helpers import REPO_ROOT, build_env, homing_fixture_bytes, moonraker_urlopen, stock_printer_data
 
 FIRMWARE = "01.01.06.03"
+Q2_FIRMWARE = "q2-01.01.03.02"
 SECTION = """
 [shaketune]
 # result_folder: ~/printer_data/config/ShakeTune_results
@@ -112,6 +113,30 @@ class ShakeTuneTakeoverTests(unittest.TestCase):
         self.assertTrue((self.paths.managed_klipper_root / "klippy/extras/vo_shaketune.py").is_file())
         # Installing again finds nothing to remove.
         self.assertNotIn("Shake&Tune", self.install())
+
+    def use_q2(self) -> None:
+        # The Q2 ships the Max 4 01.01.06.04 homing.py.
+        self.root = stock_printer_data(self.manifest, Q2_FIRMWARE, homing=homing_fixture_bytes("01.01.06.04"))
+        self.paths = resolve_runtime_paths(
+            bundle_root=REPO_ROOT,
+            environ=build_env(self.root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats"),
+        )
+        self.home = self.root.parent
+        self.checkout = self.home / "klippain_shaketune"
+        self.link = self.paths.managed_klipper_root / "klippy/extras/shaketune"
+        self.link.parent.mkdir(parents=True, exist_ok=True)
+
+    def test_the_q2_hand_install_is_removed_too(self) -> None:
+        self.use_q2()
+        self.hand_install()
+        output = self.install()
+        self.assertFalse(os.path.lexists(self.link))
+        self.assertFalse(self.checkout.exists())
+        self.assertNotIn("[shaketune]", (self.root / "config/printer.cfg").read_text(encoding="utf-8"))
+        self.assertNotIn("Klippain-ShakeTune", (self.root / "config/moonraker.conf").read_text(encoding="utf-8"))
+        self.assertIn("Removing Shake&Tune installed by hand", output)
+        self.assertTrue((self.paths.managed_klipper_root / "klippy/extras/vo_shaketune.py").is_file())
+        self.assertTrue((self.root / "config/vo-macros/shaketune.cfg").is_file())
 
     def test_something_else_at_the_link_is_left_alone(self) -> None:
         cases = {
