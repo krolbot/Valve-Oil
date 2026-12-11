@@ -977,6 +977,20 @@ Normal install and update SHALL serve the package's Valve Oil UI build as the Fl
 - **AND** `/fluidd/` serves the package Fluidd with its page uncached, and `/fluidd` redirects to `/fluidd/`
 - **AND** a site an earlier package version patched to serve the package Fluidd at its root, with or without Valve Oil UI at `/valve-oil/`, is updated in place to the same site an install makes
 
+#### Scenario: Content-named files stay in browsers
+- **WHEN** a browser requests a file in Valve Oil UI's `assets/` folder at the root or `/valve-oil/`, or in the package Fluidd's at `/fluidd/`
+- **THEN** a file the build has is served with a one-year immutable cache
+- **AND** a file the build doesn't have is answered as not found, never with a page
+
+#### Scenario: A release that doesn't change Valve Oil UI
+- **WHEN** a release's Valve Oil UI source is unchanged apart from the package version
+- **THEN** its build names every file in `assets/` as the previous build did, so browsers keep them
+
+#### Scenario: A tab left open across an update
+- **WHEN** a Valve Oil UI tab loaded before an update opens a screen whose files the new build no longer has
+- **THEN** the tab reloads onto the new build, at most once for each version
+- **AND** when reloading can't help, that screen says it couldn't be shown and offers Reload, and the rest of the page keeps working
+
 #### Scenario: A browser that kept Fluidd's service worker reaches Valve Oil UI
 - **WHEN** a browser that registered Fluidd's service worker at the site's root opens the root after update
 - **THEN** that service worker is replaced by one that unregisters itself and reloads the pages it controlled, so the tab shows Valve Oil UI without a manual reload or clearing site data
@@ -2079,20 +2093,22 @@ Valve Oil's Klipper SHALL answer a status query that isn't a subscription with t
 - **AND** a Box temperature reads as the subscription last reported it while it stays within 0.1 °C of that
 
 ### Requirement: The add-ons page reads add-ons' state without repeating work
-The add-ons service SHALL keep the add-on list it read across its own restarts and the printer's, while the package, the add-ons' folders and records, the unit files, and the home folder stay as they were when it was read and the service's program is the same. Each installed add-on's service state SHALL be read when the list is asked for. Tailscale's and ZeroTier's connection state SHALL be at most one poll of the page old, 10 seconds, and SHALL be current after an action of theirs.
+The add-ons service SHALL keep the add-on list it read across its own restarts and the printer's, while the package, the add-ons' folders and records, the unit files, and the paths of add-ons installed outside Valve Oil stay as they were and the service's program is the same. Add-ons' service states SHALL be at most 9 seconds old, Tailscale's and ZeroTier's connection state at most 25 seconds old, and both SHALL be current after an action or an add-on change.
 
 #### Scenario: The printer starts with nothing changed
 - **WHEN** the add-ons service starts and the list it kept was read by the same program from what is on disk now
 - **THEN** it answers with that list at once, without running `addons.sh list`
-- **AND** a changed package, add-on, unit, or home folder, or another program build, reads the list again as at a first start
+- **AND** a changed package, add-on, or unit, a change at a path an add-on installed outside Valve Oil uses, or another program build, reads the list again as at a first start
+- **AND** other changes in the home folder, such as a shell's history or an upload, don't
 
 #### Scenario: An add-on's service stops
 - **WHEN** an installed add-on's service stops or fails after the list was read
-- **THEN** the next list the page gets shows the service's state now
+- **THEN** the list the page gets shows the service's state now within 9 seconds
 
 #### Scenario: Several viewers or a running change
-- **WHEN** the page polls more often than every 10 seconds, because a change runs or more than one page is open
-- **THEN** Tailscale's and ZeroTier's programs are asked once in 10 seconds, and their actions (log in, log out, join, leave) and finished add-on changes are followed by a fresh answer
+- **WHEN** the page is polled often, because a change runs or more than one page is open
+- **THEN** systemd is asked for the add-ons' service states at most once in 9 seconds, and Tailscale's and ZeroTier's programs at most once in 25 seconds
+- **AND** their actions (log in, log out, join, leave) and finished add-on changes are followed by a fresh answer
 
 ### Requirement: A bundle carries its manifest and runtime ready to use
 A release bundle SHALL carry JSON twins of `installer/package.yaml` and `installer/supported_upgrade_sources.yaml`, each recording the SHA-256 of the YAML text it was made from, and its runtime (`installer/runtime/` and `scripts/`) compiled by the printers' Python. The installer SHALL read a twin only while that hash matches the YAML beside it, and Python SHALL use a compiled file only while its source keeps the modification time and size it was compiled from.
@@ -2104,3 +2120,35 @@ A release bundle SHALL carry JSON twins of `installer/package.yaml` and `install
 #### Scenario: A source changed after the build
 - **WHEN** a bundle's YAML or Python source is changed after the build, by a sideload or on the printer
 - **THEN** the installer reads the changed YAML and runs the changed Python, as from a bundle without twins or compiled files
+
+### Requirement: The add-ons page polls at the pace of what changes
+The add-ons page SHALL poll the add-on list every 30 seconds, every 10 seconds while an add-on waits on something done away from the printer (a sign-in, a link, or a network's approval), every 2 seconds while a change runs, and at once when a print starts or ends. It SHALL NOT poll while its tab is hidden.
+
+#### Scenario: Signing in away from the printer
+- **WHEN** Tailscale on the printer waits for its sign-in, or OctoEverywhere or Obico isn't linked yet, and the operator finishes it in another tab
+- **THEN** the add-ons page shows the add-on signed in or linked within about 10 seconds
+
+### Requirement: Valve Oil UI's Settings read Valve Oil's status only as often as it changes
+Valve Oil UI SHALL read Valve Oil's status for Settings' Valve Oil row and for About once when they open. It SHALL poll it for Settings → Klipper and Touchscreen every 30 seconds and when a print starts or ends, for the Updates screen every 10 seconds, and every 2 seconds while an update or another job runs. The printer's clock SHALL come with each status answer and be read on its own only when it is a minute old and the tab is shown.
+
+#### Scenario: Settings left open during a print
+- **WHEN** an operator leaves Settings → General open in a browser tab for an hour of printing
+- **THEN** the page reads Valve Oil's status once, when Settings opened, plus once for each change in Valve Oil's printer warnings
+
+#### Scenario: A print ends with Settings → Klipper open
+- **WHEN** a print ends while Settings → Klipper is shown
+- **THEN** the page reads the status at once, and the switch is offered again as soon as the printer allows it
+
+### Requirement: The Spoolman setup card reads on events
+The Spoolman setup card SHALL read its state when it opens, when Moonraker reports a change in its Spoolman connection or reconnects, when a print starts or ends, and when the tab is shown again. After a save it SHALL read every 3 seconds for up to a minute, until the saved address connects.
+
+#### Scenario: Add-ons left open
+- **WHEN** an operator leaves Settings → Add-ons open with Spoolman connected and nothing changes
+- **THEN** the card reads its state once
+
+### Requirement: Settings' camera stills follow the link
+Camera stills in Settings SHALL be asked for one at a time, each after the last has loaded or failed and no sooner than the camera's pace, and not while the tab is hidden. A still that failed SHALL be tried again.
+
+#### Scenario: The camera form on a slow link
+- **WHEN** an operator previews an adaptive camera in the camera form over a link slower than the camera's frame rate
+- **THEN** the preview shows each still whole, as fast as the link carries them, and asks for no still while another is on its way

@@ -28,8 +28,17 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// How often Klipper's state is asked for while it isn't ready, as VO UI asks.
+/// How often Klipper's state is asked for while it starts or Moonraker isn't connected to it, as VO UI asks.
 const KLIPPY_POLL: Duration = Duration::from_secs(2);
+/// How often Klipper's state is asked for while it is shut down or in error. It leaves those only through a restart,
+/// which Moonraker announces, and its message doesn't change meanwhile.
+const KLIPPY_STOPPED_POLL: Duration = Duration::from_secs(30);
+/// How often Valve Oil's status is asked for on Klipper stopped while Klipper is shut down or in error and nothing
+/// says an update runs: an update that starts meanwhile is noticed within this.
+const STOPPED_STATUS_POLL: Duration = Duration::from_secs(60);
+/// With sleep set to Never, Settings stops asking Valve Oil's status after this long without a touch, as it does
+/// after the sleep time otherwise.
+const NEVER_DOZE: Duration = Duration::from_secs(10 * 60);
 /// The longest a name or password typed on the keyboard may be.
 const TEXT_LIMIT: usize = wifi::MAX_PASSWORD;
 
@@ -273,12 +282,20 @@ impl App {
         (v.tab == Tab::Settings && v.settings.edit.is_none() && !v.standby).then_some(v.settings.pane)
     }
 
+    /// Klipper's state changed by Moonraker's word: it's asked for again at once, at the pace its new state wants.
+    pub(super) fn klippy_changed(&mut self) {
+        self.sys.next_klippy = Instant::now();
+    }
+
     /// Called every pass of the event loop: polling that's due, the panes coming into view, and standby.
     pub(super) fn system_tick(&mut self, now: Instant) {
         self.saver_tick(now, self.touched);
-        // Klipper's state and message while it isn't ready, every 2 seconds, as VO UI's initKlippy.
-        if self.state.connected && self.state.printer.klippy != Klippy::Ready && now >= self.sys.next_klippy {
-            self.sys.next_klippy = now + KLIPPY_POLL;
+        // Klipper's state and message while it isn't ready, every 2 seconds as VO UI's initKlippy while it starts,
+        // and seldom while it's stopped, which only a restart Moonraker announces ends.
+        let klippy = self.state.printer.klippy;
+        if self.state.connected && klippy != Klippy::Ready && now >= self.sys.next_klippy {
+            let stopped = matches!(klippy, Klippy::Shutdown | Klippy::Error);
+            self.sys.next_klippy = now + if stopped { KLIPPY_STOPPED_POLL } else { KLIPPY_POLL };
             self.request("server.info", Value::Null, Req::System(MrReq::KlippyState));
             self.request("printer.info", Value::Null, Req::System(MrReq::PrinterInfo));
         }
@@ -293,7 +310,7 @@ impl App {
             match pane {
                 // The Screensaver row shows the chosen one drawn small, after the pane's first frame.
                 Some(Pane::Screen) => {
-                    self.saver_load();
+                    self.saver_load(false);
                     self.saver_previews();
                 }
                 Some(Pane::Network) => {
@@ -326,6 +343,18 @@ impl App {
             self.view.settings.choose = None;
             self.state.system.time_zone.error.clear();
         }
+        // Out of Settings, its zone list and the zones' clocks go; About reads them again when it shows.
+        if self.view.tab != Tab::Settings {
+            let tz = &mut self.state.system.time_zone;
+            if tz.info.as_ref().is_some_and(|i| !i.zones.is_empty()) {
+                if let Some(info) = tz.info.as_mut() {
+                    info.zones = Vec::new();
+                }
+                tz.forget_clocks();
+            }
+        } else if self.view.settings.time_zone.is_none() {
+            self.state.system.time_zone.forget_clocks();
+        }
 
         // Valve Oil's status: while Screen, Updates, or About shows it and the screen hasn't gone the sleep time
         // without a touch (a print keeps it lit, but Settings left open doesn't ask all print long; a touch asks at
@@ -333,21 +362,33 @@ impl App {
         // runs.
         let u = &self.state.system.updates;
         let minutes = self.state.system.prefs.sleep_minutes;
-        let dozing = minutes > 0 && now.duration_since(self.sys.touch_at) >= Duration::from_secs(minutes as u64 * 60);
-        let wanted = (matches!(pane, Some(Pane::Screen | Pane::Updates | Pane::About)) && !dozing)
-            || klipper::shown(&self.state)
-            || u.expect_update
+        let doze = if minutes > 0 { Duration::from_secs(minutes as u64 * 60) } else { NEVER_DOZE };
+        let dozing = now.duration_since(self.sys.touch_at) >= doze;
+        let job_running = u.expect_update
             || u.running()
             || u.uninstall_job.as_ref().is_some_and(|j| j.state == "running")
             || u.usb_job.as_ref().is_some_and(|j| j.state == "running");
-        if !self.sys.start_asked && self.state.connected && !self.sys.status_busy {
+        let pane_wants = matches!(pane, Some(Pane::Screen | Pane::Updates | Pane::About)) && !dozing;
+        let wanted = pane_wants || klipper::shown(&self.state) || job_running;
+        // Klipper stopped alone asks seldom while Klipper is shut down or in error.
+        let slow = !pane_wants
+            && !job_running
+            && matches!(self.state.printer.klippy, Klippy::Shutdown | Klippy::Error)
+            && !u.status.as_ref().is_some_and(|s| s.busy || s.check_running);
+        let wait = if slow {
+            STOPPED_STATUS_POLL.saturating_sub(Duration::from_secs_f64(vo_status::POLL_IDLE_SECS))
+        } else {
+            Duration::ZERO
+        };
+        // Once at start, Moonraker or not: the printer's model and a USB installer this screen started come with it.
+        if !self.sys.start_asked && !self.sys.status_busy {
             self.sys.start_asked = true;
             self.poll_status();
         }
         if wanted && !self.sys.status_wanted {
             self.state.system.updates.fresh = false;
             self.poll_status();
-        } else if wanted && self.sys.next_status.is_some_and(|at| now >= at) {
+        } else if wanted && self.sys.next_status.is_some_and(|at| now >= at + wait) {
             self.sys.next_status = None;
             self.poll_status();
         }
@@ -423,7 +464,7 @@ impl App {
             } else {
                 self.sleep_caselight(print_running);
             }
-            self.saver_load();
+            self.saver_load(false);
             self.apply_backlight();
         }
     }
@@ -670,6 +711,33 @@ impl App {
         }
     }
 
+    /// A finger went down: where a drag of Settings → Screen starts from.
+    pub(super) fn screen_press(&mut self) {
+        let local = &mut self.view.settings;
+        local.screen_drag_from = (self.view.tab == Tab::Settings && local.screen_rows_visible() && local.ask.is_none())
+            .then_some(local.screen_scroll);
+    }
+
+    /// Dragging Settings → Screen scrolls only its overflowing rows.
+    pub(super) fn screen_drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        let local = &mut self.view.settings;
+        if self.view.tab != Tab::Settings
+            || !local.screen_rows_visible()
+            || local.ask.is_some()
+            || !settings::screen::viewport().contains(from.0, from.1)
+        {
+            return;
+        }
+        let Some(base) = local.screen_drag_from else { return };
+        let ui =
+            crate::ui::frame::Ui::new(&self.renderer.fonts, &self.look.theme, None).language(self.state.language());
+        let scroll = (base + from.1 - to.1).clamp(0.0, settings::screen::max_scroll(&ui, &self.state));
+        if scroll != local.screen_scroll {
+            local.screen_scroll = scroll;
+            self.dirty = true;
+        }
+    }
+
     pub(super) fn timelapse_reply(&mut self, v: Option<&Value>) {
         self.sys.timelapse_inflight = false;
         self.dirty = true;
@@ -734,6 +802,8 @@ impl App {
             Act::Pane(p) => {
                 local.pane = p;
                 local.picker = false;
+                local.screen_scroll = 0.0;
+                local.screen_drag_from = None;
                 local.ask = None;
                 local.page = 0;
                 local.time_zone = None;
@@ -838,7 +908,7 @@ impl App {
             Act::SaverPicker(open) => {
                 local.picker = open;
                 if open {
-                    self.saver_load();
+                    self.saver_load(true);
                 }
                 // The page's drawings, or the row's for the screensaver chosen there, after this frame.
                 self.saver_previews();
@@ -846,6 +916,7 @@ impl App {
             Act::Saver(saver) => {
                 self.state.system.prefs.screensaver = saver;
                 self.send(commands::screensaver(saver));
+                self.saver_load(false);
             }
             Act::ScreenApp(app) => {
                 if !self.state.system.updates.screen_disabled() {
@@ -1040,18 +1111,33 @@ impl App {
 
     /// A status-service answer.
     pub(super) fn status_reply(&mut self, r: Reply) {
-        self.dirty = true;
         let now = crate::data::format::now();
         let answered = r.result.as_ref().is_ok_and(ok);
-        match r.call {
-            Call::Status => {
-                self.sys.status_busy = false;
-                self.status_answer(r.result, now);
-                // The zone may have been changed elsewhere, as in VO UI, while About shows it.
-                if self.visible_pane() == Some(Pane::About) {
-                    self.load_time_zone();
-                }
+        if r.call == Call::Status {
+            // Asked every 10 seconds while a page shows it: a frame only when something it shows changed.
+            let shown = |app: &App| {
+                let (s, v) = (&app.state, &app.view);
+                (s.system.updates.clone(), s.twelve_hour, s.identity.model.clone(), v.tab, v.settings.pane)
+            };
+            let before = shown(self);
+            self.sys.status_busy = false;
+            self.status_answer(r.result, now);
+            self.dirty |= shown(self) != before;
+            // The zone may have been changed elsewhere, as in VO UI, while About shows it: read again when the
+            // printer's zone isn't the one shown.
+            let tz = &self.state.system.time_zone;
+            let shown_zone = tz.info.as_ref().map(|i| i.zone.clone());
+            if self.visible_pane() == Some(Pane::About)
+                && tz.setting.is_none()
+                && vo_common::tz::printer_zone_name().is_some_and(|z| Some(z) != shown_zone)
+            {
+                self.load_time_zone();
             }
+            return;
+        }
+        self.dirty = true;
+        match r.call {
+            Call::Status => {}
             Call::CheckNow => {
                 let u = &mut self.state.system.updates;
                 u.check_now_pending = false;
@@ -1409,9 +1495,7 @@ impl App {
             MrReq::KlippyState => {
                 let k = Klippy::parse(v["klippy_state"].as_str().unwrap_or(""));
                 if k == Klippy::Ready {
-                    if !self.listing {
-                        self.klippy_ready();
-                    }
+                    self.klippy_said_ready();
                 } else {
                     self.state.printer.klippy = k;
                 }
@@ -1638,6 +1722,22 @@ mod tests {
         app.timelapse_press();
         app.timelapse_drag((400.0, 100.0), (400.0, 470.0));
         assert_eq!(app.view.settings.timelapse.as_ref().unwrap().top, 0);
+    }
+
+    #[test]
+    fn dragging_settings_screen_reaches_its_lower_rows() {
+        let mut app = app("tests/fixtures/settings-screen.json");
+        app.screen_press();
+        app.screen_drag((400.0, 300.0), (400.0, 0.0));
+        assert!(app.view.settings.screen_scroll > 0.0);
+        app.screen_press();
+        app.screen_drag((400.0, 300.0), (400.0, 480.0));
+        assert_eq!(app.view.settings.screen_scroll, 0.0);
+        app.settings_act(Act::EditName);
+        app.screen_press();
+        app.screen_drag((400.0, 300.0), (400.0, 0.0));
+        assert_eq!(app.view.settings.screen_scroll, 0.0, "the name keyboard does not scroll hidden settings");
+        assert_eq!(app.view.settings.screen_drag_from, None);
     }
 
     #[test]

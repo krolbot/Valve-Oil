@@ -109,13 +109,13 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, job: &Job) {
         let h = (row.y - GAP - top).min(8.0 + 2.0 * lh(14.0) + 8.0);
         printing::message_box(ui, Rect::new(inner.x, top, inner.w, h), &message, true);
     }
-    let half = (row.w - GAP) / 2.0;
-    let done = Rect::new(row.x + half + GAP, row.y, half, row.h);
+    let repeat = Label::new(ui.tr("Print again"), 16.0).icon(Icon::RotateCcw, 20.0);
+    let first = ((row.w - GAP) / 2.0).max(repeat.width(ui));
+    let (again, done) = row.split_left(first, GAP);
     // Print again only for a file in the G-code folder: QIDI's power-loss copy outside it isn't one to start.
     if !job.filename.starts_with('/') {
-        let again = Label::new(ui.tr("Print again"), 16.0).icon(Icon::RotateCcw, 20.0);
         let action = Action::PrintAgain(job.filename.clone());
-        widgets::button(ui, Rect::new(row.x, row.y, half, row.h), ButtonKind::Primary, again, action, true);
+        widgets::button(ui, again, ButtonKind::Primary, repeat, action, true);
     }
     let label = Label::new(ui.tr("Done"), 16.0).icon(Icon::Check, 20.0);
     widgets::button(ui, done, ButtonKind::Plain, label, Action::Print(PrintAction::Done), true);

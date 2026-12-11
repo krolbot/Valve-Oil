@@ -21,7 +21,9 @@
 //! - `GET live`, a WebSocket from the same origin
 //!
 //! POSTs need the `X-Valve-Oil: status` header and a JSON body, and a same-origin Origin when a browser sends one.
-//! Each request runs on a thread of its own, as `ThreadingHTTPServer` ran them.
+//! Each request runs on a thread of its own, as `ThreadingHTTPServer` ran them. `GET api/status` pollers share one
+//! answer: one is made at a time, and one made within the last second is sent as it is, which is inside Klipper's own
+//! status pass. Any POST makes the next answer fresh.
 
 mod accel;
 mod body;
@@ -41,8 +43,9 @@ mod util;
 pub(crate) mod wifi;
 mod zip;
 
-use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use vo_http::{ActionCheck, HttpError, Reply, Request, Server};
@@ -79,6 +82,8 @@ const ROUTES: [&str; 16] = [
     "usb-install",
 ];
 const GET_ONLY: [&str; 3] = ["status", "support-bundle", "wifi"];
+/// How long one `GET api/status` answer serves every poller.
+const SHARED_SECONDS: f64 = 1.0;
 
 /// Why a request was refused.
 #[derive(Debug)]
@@ -122,6 +127,46 @@ struct Service {
     diagnostics: Diagnostics,
     checks: CheckNow,
     wifi: Wifi,
+    shared: Shared,
+}
+
+/// The status answer the GET pollers share.
+#[derive(Default)]
+struct Shared {
+    /// Held while an answer is made, so pollers that ask meanwhile wait for it instead of making their own.
+    making: Mutex<()>,
+    /// The last answer, when it was made, and the generation it was made in.
+    last: Mutex<Option<(Instant, u64, Value)>>,
+    /// Moves on with each POST, so no answer made before one is shared after it.
+    generation: AtomicU64,
+}
+
+impl Shared {
+    fn fresh(&self, max_age: Duration) -> Option<Value> {
+        let last = self.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (at, generation, body) = last.as_ref()?;
+        (*generation == self.generation.load(Ordering::SeqCst) && at.elapsed() < max_age).then(|| body.clone())
+    }
+
+    /// An answer made within `max_age`, or a new one from `make`.
+    fn get(&self, max_age: Duration, make: impl FnOnce() -> Value) -> Value {
+        if let Some(body) = self.fresh(max_age) {
+            return body;
+        }
+        let _making = self.making.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(body) = self.fresh(max_age) {
+            return body;
+        }
+        let generation = self.generation.load(Ordering::SeqCst);
+        let body = make();
+        *self.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some((Instant::now(), generation, body.clone()));
+        body
+    }
+
+    fn forget(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 pub fn main(args: &[String]) -> u8 {
@@ -159,6 +204,7 @@ pub fn main(args: &[String]) -> u8 {
         diagnostics,
         checks,
         wifi: Wifi::new(),
+        shared: Shared::default(),
     });
     server.serve(move |mut request| {
         if request.method() == "GET" && request.path() == "/live" {
@@ -183,9 +229,18 @@ impl Service {
     fn answer(&self, request: &mut Request) -> Reply {
         match request.method() {
             "GET" => self.get(request),
-            "POST" => self
-                .post(request)
-                .unwrap_or_else(|refusal| reply(refusal, route(request.path()))),
+            "POST" => {
+                let reply = self
+                    .post(request)
+                    .unwrap_or_else(|refusal| reply(refusal, route(request.path())));
+                // Whatever the POST changed shows in the next answer. A refused one (4xx) started nothing, so the units'
+                // states it kept stay good.
+                self.shared.forget();
+                if !(400..500).contains(&reply.status()) {
+                    units::forget();
+                }
+                reply
+            }
             method => crate::addons::unsupported(method),
         }
     }
@@ -196,11 +251,27 @@ impl Service {
 
     fn get(&self, request: &Request) -> Reply {
         match route(request.path()) {
-            Some("status") => Reply::json(200, &self.status()),
+            Some("status") => Reply::json(
+                200,
+                &self
+                    .shared
+                    .get(vo_common::clock::seconds(SHARED_SECONDS), || self.status()),
+            ),
             Some("support-bundle") => self.support_bundle(),
-            Some("diagnostics") => Reply::json(200, &self.diagnostics.current()),
+            Some("diagnostics") => {
+                let body = self.diagnostics.current_json();
+                let length = body.len();
+                Reply::stream(
+                    200,
+                    "application/json",
+                    Box::new(std::io::Cursor::new(Bytes(body))),
+                    length,
+                )
+                .header("Cache-Control", "no-store")
+            }
             Some("wifi") => Reply::json(200, &self.wifi.body(None)),
-            Some("time-zone") => Reply::json(200, &time_zone::body()),
+            Some("time-zone") => Reply::bytes(200, "application/json", time_zone::body_json().into_bytes())
+                .header("Cache-Control", "no-store"),
             Some("clock") => Reply::json(200, &json!({ "clock": clock::status() })),
             Some(_) => Reply::error(405, "Use POST.").header("Allow", "POST"),
             None => Reply::error(404, "Not found."),
@@ -278,16 +349,10 @@ impl Service {
                 if !body.keys().all(|key| key == "use" || key == "source") {
                     return Err(bad_screen());
                 }
-                let status = self.status();
+                let (status, live) = body::status_and_live(&self.jobs, &self.checks);
                 let busy = self.jobs.busy() || status["run"]["state"] == json!("running");
                 let checking = status["check"]["running"] == json!(true);
-                let blocked = screen::blockers(
-                    choice,
-                    &live::live_printer(),
-                    busy,
-                    checking,
-                    live::installer_lock_held(),
-                );
+                let blocked = screen::blockers(choice, &live, busy, checking, live::installer_lock_held());
                 if !blocked.is_empty() {
                     return Err(Refusal::conflict("The touchscreen app can't be switched now", blocked));
                 }
@@ -389,6 +454,15 @@ impl Service {
                 &format!("attachment; filename=\"{}\"", support::bundle_name(&status)),
             )
             .header("Cache-Control", "no-store")
+    }
+}
+
+/// Shared bytes sent as they are.
+struct Bytes(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for Bytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
     }
 }
 

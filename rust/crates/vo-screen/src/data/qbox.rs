@@ -96,16 +96,50 @@ fn text(v: &Value) -> Option<String> {
     v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from)
 }
 
-/// Firmware 01.01.07.01's resolved filament for a slot.
-fn resolved(p: &Printer, index: usize) -> Option<&Value> {
-    if index == EXTERNAL_SLOT {
-        return p.get("multi_color_controller", "extra").get("filament_info").filter(|v| !v.is_null());
+/// Firmware 01.01.07.01's resolved filament for a slot: one object, or the keys `multi_color_controller` flattens
+/// it into.
+pub(crate) enum Resolved<'a> {
+    Whole(&'a Value),
+    /// `multi_color_controller.box` and the key prefix, such as `box1_filament_info_2_` for slot 2C.
+    Flat(&'a Value, String),
+}
+
+impl<'a> Resolved<'a> {
+    pub(crate) fn get(&self, field: &str) -> &'a Value {
+        static NULL: Value = Value::Null;
+        match self {
+            Resolved::Whole(info) => info.get(field),
+            Resolved::Flat(box_status, prefix) => box_status.get(format!("{prefix}{field}").as_str()),
+        }
+        .unwrap_or(&NULL)
     }
-    let infos = p.get("box_extras", "boxes").get(index / 4)?.get("filament_info")?.as_array()?;
+}
+
+/// Firmware 01.01.07.01's resolved filament for a slot. `multi_color_controller.box` carries `box_extras.boxes`
+/// flattened, `boxes[1].filament_info[2].filament_id` as `box1_filament_info_2_filament_id`, and sends only the keys
+/// that change, so the screen subscribes `box_extras` without its `boxes` list, which is resent whole on any change.
+pub(crate) fn resolved(p: &Printer, index: usize) -> Option<Resolved<'_>> {
+    if index == EXTERNAL_SLOT {
+        return p
+            .get("multi_color_controller", "extra")
+            .get("filament_info")
+            .filter(|v| !v.is_null())
+            .map(Resolved::Whole);
+    }
+    let (number, slot) = (index / 4, (index % 4) as u64);
+    let flat = p.get("multi_color_controller", "box");
+    let position = |i: u64| flat.get(format!("box{number}_filament_info_{i}_index").as_str());
+    if let Some(i) =
+        (0..4).find(|&i| position(i).and_then(Value::as_u64) == Some(slot)).or_else(|| position(slot).map(|_| slot))
+    {
+        return Some(Resolved::Flat(flat, format!("box{number}_filament_info_{i}_")));
+    }
+    let infos = p.get("box_extras", "boxes").get(number)?.get("filament_info")?.as_array()?;
     infos
         .iter()
-        .find(|i| i.get("index").and_then(Value::as_u64) == Some((index % 4) as u64))
+        .find(|i| i.get("index").and_then(Value::as_u64) == Some(slot))
         .or_else(|| infos.get(index % 4))
+        .map(Resolved::Whole)
 }
 
 /// Earlier firmware's numeric IDs resolved through QIDI's `officiall_filas_list.cfg` (`list`, by section).
@@ -213,14 +247,14 @@ pub fn derive(p: &Printer, list: Option<&FilamentList>) -> BoxState {
             let present = index == EXTERNAL_SLOT || p.num(&stepper, "runout_button") == Some(0.0);
             let info = match resolved(p, index) {
                 Some(info) => Info {
-                    name: text(&info["filament_str"]),
-                    kind: text(&info["filament_type"]),
-                    vendor: text(&info["vendor_str"]),
-                    color: color(&info["color_rgb_str"]),
-                    filament_id: id_text(&info["filament_id"]),
-                    min_temp: number(&info["min_temp"]),
-                    max_temp: number(&info["max_temp"]),
-                    box_max_temp: number(&info["box_max_temp"]),
+                    name: text(info.get("filament_str")),
+                    kind: text(info.get("filament_type")),
+                    vendor: text(info.get("vendor_str")),
+                    color: color(info.get("color_rgb_str")),
+                    filament_id: id_text(info.get("filament_id")),
+                    min_temp: number(info.get("min_temp")),
+                    max_temp: number(info.get("max_temp")),
+                    box_max_temp: number(info.get("box_max_temp")),
                 },
                 None => legacy(p, list, index),
             };

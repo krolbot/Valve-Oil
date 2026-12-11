@@ -351,14 +351,17 @@ fn slot_panel(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
     } else {
         slot_buttons(b, slot).into_iter().map(|(l, i, a, on)| (l, i, a.into(), on)).collect()
     };
-    let n = list.len().max(1) as f32;
-    let w = (buttons.w - 8.0 * (n - 1.0)) / n;
-    for (k, (label, icon, action, on)) in list.into_iter().enumerate() {
-        let br = Rect::new(buttons.x + k as f32 * (w + 8.0), buttons.y, w, 52.0);
-        // Load is the primary button while it can run, as VO UI's `btn-primary`.
-        let kind = if (failed && k == 0) || (label == "Load" && on) { ButtonKind::Primary } else { ButtonKind::Plain };
-        widgets::button(ui, br, kind, Label::new(ui.tr(label), 15.0).icon(icon, 18.0), action, on);
-    }
+    let actions: Vec<_> = list
+        .into_iter()
+        .enumerate()
+        .map(|(k, (label, icon, action, on))| {
+            // Load is the primary button while it can run, as VO UI's `btn-primary`.
+            let kind =
+                if (failed && k == 0) || (label == "Load" && on) { ButtonKind::Primary } else { ButtonKind::Plain };
+            (kind, Label::new(ui.tr(label), 15.0).icon(icon, 18.0), action, on)
+        })
+        .collect();
+    widgets::button_row(ui, buttons, 8.0, &actions);
 }
 
 /// The slot's overline, its name (the edit button when the filament can be set), and its details or a note.
@@ -538,12 +541,15 @@ fn external_card(ui: &mut Ui<Action>, b: &BoxModel) {
     } else {
         slot_buttons(b, slot).into_iter().map(|(l, i, a, on)| (l, i, a.into(), on)).collect()
     };
-    let n = list.len().max(1) as f32;
-    let w = (buttons.w - 8.0 * (n - 1.0)) / n;
-    for (k, (label, icon, action, on)) in list.into_iter().enumerate() {
-        let br = Rect::new(buttons.x + k as f32 * (w + 8.0), buttons.y, w, 52.0);
-        // Load is the primary button while it can run, as VO UI's `btn-primary`.
-        let kind = if (failed && k == 0) || (label == "Load" && on) { ButtonKind::Primary } else { ButtonKind::Plain };
-        widgets::button(ui, br, kind, Label::new(ui.tr(label), 15.0).icon(icon, 18.0), action, on);
-    }
+    let actions: Vec<_> = list
+        .into_iter()
+        .enumerate()
+        .map(|(k, (label, icon, action, on))| {
+            // Load is the primary button while it can run, as VO UI's `btn-primary`.
+            let kind =
+                if (failed && k == 0) || (label == "Load" && on) { ButtonKind::Primary } else { ButtonKind::Plain };
+            (kind, Label::new(ui.tr(label), 15.0).icon(icon, 18.0), action, on)
+        })
+        .collect();
+    widgets::button_row(ui, buttons, 8.0, &actions);
 }

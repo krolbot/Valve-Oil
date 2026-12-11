@@ -33,8 +33,9 @@ export function toggleScreenWindow() {
   setScreenPopped(!screenWindow.get().popped)
 }
 
-export function setScreenGeometry(g: Partial<ScreenWindowGeometry>) {
+/** Moves or sizes the window; `save` false skips storing it, for the moves of a drag that stores where it ends. */
+export function setScreenGeometry(g: Partial<ScreenWindowGeometry>, save = true) {
   const geometry = { ...screenWindow.get().geometry, ...g }
-  saveLocal(KEY, JSON.stringify(geometry))
+  if (save) saveLocal(KEY, JSON.stringify(geometry))
   screenWindow.set((s) => ({ ...s, geometry }))
 }

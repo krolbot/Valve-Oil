@@ -82,12 +82,16 @@ function PopOutWindow() {
     if (!d) return
     const dx = e.clientX - d.x
     const dy = e.clientY - d.y
-    if (d.kind === 'move') setGeometry({ x: d.start.x + dx, y: d.start.y + dy })
-    else if (d.kind === 'se') setGeometry({ w: Math.max(MIN_W, d.start.w + dx), h: Math.max(MIN_H, d.start.h + dy) })
-    else if (d.kind === 'n') setGeometry({ h: Math.max(MIN_H, d.start.h - dy) })
-    else setGeometry({ w: Math.max(MIN_W, d.start.w - dx) })
+    if (d.kind === 'move') setGeometry({ x: d.start.x + dx, y: d.start.y + dy }, false)
+    else if (d.kind === 'se') setGeometry({ w: Math.max(MIN_W, d.start.w + dx), h: Math.max(MIN_H, d.start.h + dy) }, false)
+    else if (d.kind === 'n') setGeometry({ h: Math.max(MIN_H, d.start.h - dy) }, false)
+    else setGeometry({ w: Math.max(MIN_W, d.start.w - dx) }, false)
   }
-  const end = () => (drag.current = null)
+  // The place is stored once, where the drag ends.
+  const end = () => {
+    if (drag.current) setGeometry({})
+    drag.current = null
+  }
   const handlers = (kind: 'move' | 'se' | 'n' | 'w') => ({ onPointerDown: begin(kind), onPointerMove: move, onPointerUp: end, onPointerCancel: end })
 
   const iconButton = (label: string, icon: React.ReactNode, onClick: () => void, on = false) => (

@@ -8,7 +8,7 @@ and `--screensaver NAME` answers the VO screen's saved preferences with that scr
 that sleep time), so standby can be measured with each one without saving a choice on the printer.
 
     python3 print_relay.py --listen /tmp/vo-print.sock [--moonraker ~/printer_data/comms/moonraker.sock]
-        [--file 3DBenchy.gcode.3mf] [--status print|real] [--screensaver clock|off|logo|gallery|spools|stats|rain] [--sleep 1]
+        [--file 3DBenchy.gcode.3mf] [--status print|real] [--screensaver clock|off|logo|gallery|spools|stats|rain] [--sleep 5|10|30]
 
 Then run the VO screen with VO_MOONRAKER_SOCKET=/tmp/vo-print.sock. Stdlib only, Python 3.7 or later.
 """

@@ -14,7 +14,7 @@ use crate::screens::Action;
 use crate::ui::frame::Ui;
 use crate::ui::picker::{self, Choice};
 use crate::ui::toggle;
-use crate::ui::widgets::{self, ButtonKind, Label, CONTROL};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, CONTROL, SEMIBOLD};
 
 /// `vo_motors_off_minutes`' choices (`MOTORS_OFF_MINUTES` in VO UI's `state/vo-settings.ts`); 0 is never.
 pub const MOTORS_OFF_CHOICES: [u32; 5] = [0, 5, 10, 30, 60];
@@ -67,12 +67,22 @@ fn alert_rows(p: &Printer) -> (bool, bool) {
 const ROW: f32 = 61.0;
 const GAP: f32 = 12.0;
 
+fn control_row_height(ui: &Ui<Action>, width: f32, title: &'static str, controls: f32) -> f32 {
+    let needed = ui.measure(ui.tr(title), &TextStyle::new(16.0, SEMIBOLD)) + controls + GAP;
+    ROW + if needed > width - 32.0 { lh(16.0) + 6.0 } else { 0.0 }
+}
+
+fn control_row(ui: &mut Ui<Action>, card: Rect, title: &'static str) -> Rect {
+    if card.h > ROW {
+        row(ui, Rect::new(card.x, card.y, card.w, card.h - ROW + 12.0), title, None, true);
+        Rect::new(card.x + 16.0, card.bottom() - ROW + 6.0, card.w - 32.0, ROW - 12.0)
+    } else {
+        row(ui, card, title, None, true)
+    }
+}
+
 pub fn draw(ui: &mut Ui<Action>, s: &State) {
     let c = CONTENT;
-    let card = Rect::new(c.x, c.y, c.w, ROW);
-    widgets::card(ui, card);
-
-    let r = row(ui, card, "Motors off when idle", None, true);
     let enabled = s.printer.klippy == Klippy::Ready && s.printer.has("vo_motors_off");
     let chosen = motors_off_minutes(&s.printer);
     let labels: Vec<String> = MOTORS_OFF_CHOICES
@@ -84,7 +94,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
         })
         .collect();
     let widths: Vec<f32> = labels.iter().map(|l| 32.0 + ui.measure(l, &TextStyle::new(16.0, CONTROL))).collect();
-    let mut x = r.right() - widths.iter().sum::<f32>() - 6.0 * (widths.len() - 1) as f32;
+    let controls_w = widths.iter().sum::<f32>() + 6.0 * (widths.len() - 1) as f32;
+    let card = Rect::new(c.x, c.y, c.w, control_row_height(ui, c.w, "Motors off when idle", controls_w));
+    widgets::card(ui, card);
+    let r = control_row(ui, card, "Motors off when idle");
+    let mut x = r.right() - controls_w;
     for ((minutes, label), w) in MOTORS_OFF_CHOICES.iter().zip(&labels).zip(&widths) {
         let kind = if *minutes == chosen { ButtonKind::On } else { ButtonKind::Plain };
         let b = Rect::new(x, r.center_y() - 22.0, *w, 44.0);
@@ -96,20 +110,28 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
     let ready = s.printer.klippy == Klippy::Ready;
     let (has_tune, has_light) = alert_rows(&s.printer);
     if has_tune {
-        let rows = if has_light { 2.0 } else { 1.0 };
-        let card = Rect::new(c.x, y, c.w, ROW * rows);
-        widgets::card(ui, card);
-        let r = row(ui, Rect::new(c.x, y, c.w, ROW), "External spool load tune", None, true);
         let chosen = tune(&s.printer);
-        let play_label = Label::new("Play", 16.0).icon(Icon::Play, 16.0);
-        let play_w = 32.0 + 16.0 + 8.0 + ui.measure("Play", &TextStyle::new(16.0, CONTROL));
+        let name = TUNES.iter().find(|(id, _)| *id == chosen).map_or("", |(_, n)| *n);
+        let play_label = Label::new(ui.tr("Play"), 16.0).icon(Icon::Play, 16.0);
+        let play_w = 32.0 + 16.0 + 8.0 + ui.measure(ui.tr("Play"), &TextStyle::new(16.0, CONTROL));
+        let tune_w = 56.0 + ui.measure(ui.tr(name), &TextStyle::new(16.0, CONTROL));
+        let height = control_row_height(ui, c.w, "External spool load tune", play_w + 8.0 + tune_w);
+        let card = Rect::new(c.x, y, c.w, height + if has_light { ROW } else { 0.0 });
+        widgets::card(ui, card);
+        let r = control_row(ui, Rect::new(c.x, y, c.w, height), "External spool load tune");
         let play = Rect::new(r.right() - play_w, r.center_y() - 22.0, play_w, 44.0);
         let can_play = ready && chosen != "off";
         widgets::button(ui, play, ButtonKind::Plain, play_label, Action::Settings(Act::PlayTune), can_play);
-        let name = TUNES.iter().find(|(id, _)| *id == chosen).map_or("", |(_, n)| *n);
-        open_button(ui, play.x - 8.0, r.center_y(), name, Action::Settings(Act::Choose(Some(Choose::Tune))), ready);
+        open_button(
+            ui,
+            play.x - 8.0,
+            r.center_y(),
+            ui.tr(name),
+            Action::Settings(Act::Choose(Some(Choose::Tune))),
+            ready,
+        );
         if has_light {
-            let at = Rect::new(c.x, y + ROW, c.w, ROW);
+            let at = Rect::new(c.x, y + height, c.w, ROW);
             let r = row(ui, at, "Light the RGB light while a load waits", None, false);
             let on = alert_light(&s.printer);
             let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
@@ -123,9 +145,9 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
         widgets::card(ui, card);
         let r = row(ui, card, "Timelapse", None, true);
         let shown = match &s.timelapse.settings {
-            Some(_) if s.timelapse.enabled() => "On",
-            Some(_) => "Off",
-            None => "Settings",
+            Some(_) if s.timelapse.enabled() => ui.tr("On"),
+            Some(_) => ui.tr("Off"),
+            None => ui.tr("Settings"),
         };
         open_button(ui, r.right(), r.center_y(), shown, Action::Settings(Act::Timelapse), s.connected);
     }
@@ -140,13 +162,13 @@ pub fn choices(ui: &mut Ui<Action>, s: &State, choose: Option<Choose>) {
     let list: Vec<Choice<Action>> = TUNES
         .iter()
         .map(|(id, name)| Choice {
-            label: name,
+            label: ui.tr(name),
             action: Action::Settings(Act::Tune(id.to_string())),
             chosen: *id == chosen,
         })
         .collect();
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
-    picker::picker(ui, screen, "External spool load tune", &list, Action::Settings(Act::Choose(None)));
+    picker::picker(ui, screen, ui.tr("External spool load tune"), &list, Action::Settings(Act::Choose(None)));
 }
 
 #[cfg(test)]

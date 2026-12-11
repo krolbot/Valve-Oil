@@ -99,9 +99,9 @@ impl Handler for NoHandler {}
 type Answer = Box<dyn FnOnce(Result<Value, Error>) + Send>;
 type Pending = HashMap<u64, Answer>;
 
-/// A large answer (Moonraker's temperature store, a long file list) grows the read buffer; past this, the buffer
-/// gives the memory back once the answer is read.
-const KEEP_BUFFER: usize = 1024 * 1024;
+/// A large answer (Moonraker's temperature store, Klipper's configuration, a long file list) grows the read buffer;
+/// past this, the buffer gives the memory back once the answer is read, as such answers come a few times a day.
+const KEEP_BUFFER: usize = 128 * 1024;
 
 struct Inner {
     writer: Mutex<UnixStream>,
@@ -306,22 +306,23 @@ impl Connection {
     }
 
     fn dispatch(&self, raw: &[u8], handler: &Arc<dyn Handler>) {
-        if let Ok(Head {
-            method: Some(method),
-            id: false,
-        }) = serde_json::from_slice::<Head>(raw)
-        {
-            if !handler.takes(&method) {
-                return;
-            }
-        }
-        let Ok(Value::Object(mut message)) = serde_json::from_slice::<Value>(raw) else {
+        let Some(mut message) = Message::read(raw, handler.as_ref()) else {
             return;
         };
-        if let Some(method) = message.get("method").and_then(Value::as_str).map(str::to_string) {
-            match message.remove("id") {
+        if let Some(method) = message.method.take() {
+            match message.id.take() {
                 Some(id) => {
-                    let params = match message.remove("params") {
+                    // A request whose params came after a method the handler doesn't take as a notification: read
+                    // again whole, as requests are rare.
+                    let params = if message.skipped {
+                        match serde_json::from_slice::<Value>(raw) {
+                            Ok(mut whole) => whole.get_mut("params").map(Value::take),
+                            Err(_) => return,
+                        }
+                    } else {
+                        message.params.take()
+                    };
+                    let params = match params {
                         None | Some(Value::Null) => Value::Object(Map::new()),
                         Some(params) => params,
                     };
@@ -342,17 +343,18 @@ impl Connection {
                         }
                     });
                 }
-                None => handler.notification(self, &method, message.remove("params")),
+                None if message.skipped || !handler.takes(&method) => {}
+                None => handler.notification(self, &method, message.params.take()),
             }
             return;
         }
-        let Some(id) = message.get("id").and_then(Value::as_u64) else {
+        let Some(id) = message.id.as_ref().and_then(Value::as_u64) else {
             return;
         };
         let Some(answer) = self.take_pending(id) else {
             return;
         };
-        let result = match message.remove("error") {
+        let result = match message.error.take() {
             Some(error) => {
                 let error = error.as_object().cloned().unwrap_or_default();
                 Err(Error::Rpc(RpcError {
@@ -360,50 +362,76 @@ impl Connection {
                     message: error.get("message").and_then(Value::as_str).unwrap_or("").to_string(),
                 }))
             }
-            None => Ok(message.remove("result").unwrap_or(Value::Null)),
+            None => Ok(message.result.take().unwrap_or(Value::Null)),
         };
         answer(result);
     }
 }
 
-/// A message's `method` and whether it has an `id`, read without building the rest.
-struct Head {
+/// A message read in one pass. Once its `method` is read, a notification the handler doesn't take has its `params`
+/// skipped rather than built: Moonraker writes `method` before `params`, so process stats and the like each second
+/// cost a scan and no allocation.
+#[derive(Default)]
+struct Message {
+    /// The method, when it is text.
     method: Option<String>,
-    id: bool,
+    id: Option<Value>,
+    params: Option<Value>,
+    result: Option<Value>,
+    error: Option<Value>,
+    /// `params` was skipped for a method the handler doesn't take.
+    skipped: bool,
 }
 
-impl<'de> serde::Deserialize<'de> for Head {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Head, D::Error> {
-        struct Fields;
-        impl<'de> serde::de::Visitor<'de> for Fields {
-            type Value = Head;
+impl Message {
+    /// The message in `raw`, or None when it isn't one JSON object.
+    fn read(raw: &[u8], handler: &dyn Handler) -> Option<Message> {
+        let mut de = serde_json::Deserializer::from_slice(raw);
+        let message = serde::de::DeserializeSeed::deserialize(Seed(handler), &mut de).ok()?;
+        de.end().ok()?;
+        Some(message)
+    }
+}
 
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a JSON-RPC message")
-            }
+struct Seed<'h>(&'h dyn Handler);
 
-            fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Head, M::Error> {
-                let mut head = Head {
-                    method: None,
-                    id: false,
-                };
-                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
-                    match key.as_ref() {
-                        // A method that isn't text is taken whole, as before.
-                        "method" => head.method = map.next_value::<Value>()?.as_str().map(str::to_string),
-                        "id" => {
-                            head.id = true;
-                            map.next_value::<serde::de::IgnoredAny>()?;
-                        }
-                        _ => {
-                            map.next_value::<serde::de::IgnoredAny>()?;
-                        }
+impl<'de> serde::de::DeserializeSeed<'de> for Seed<'_> {
+    type Value = Message;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<Message, D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for Seed<'_> {
+    type Value = Message;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a JSON-RPC message")
+    }
+
+    fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Message, M::Error> {
+        let mut message = Message::default();
+        while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+            match key.as_ref() {
+                // A method that isn't text makes the message an answer, as before.
+                "method" => message.method = map.next_value::<Value>()?.as_str().map(str::to_string),
+                "id" => message.id = Some(map.next_value()?),
+                "params" => match &message.method {
+                    Some(method) if message.id.is_none() && !self.0.takes(method) => {
+                        map.next_value::<serde::de::IgnoredAny>()?;
+                        message.skipped = true;
                     }
+                    _ => message.params = Some(map.next_value()?),
+                },
+                "result" => message.result = Some(map.next_value()?),
+                "error" => message.error = Some(map.next_value()?),
+                _ => {
+                    map.next_value::<serde::de::IgnoredAny>()?;
                 }
-                Ok(head)
             }
         }
-        deserializer.deserialize_map(Fields)
+        Ok(message)
     }
 }
 
@@ -546,23 +574,42 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_messages_head_is_read_without_the_rest() {
-        let head = |raw: &str| {
-            serde_json::from_str::<Head>(raw)
-                .map(|head| (head.method, head.id))
-                .ok()
+    fn a_notification_not_taken_is_read_without_its_params() {
+        let agent = Agent {
+            notified: Mutex::new(Vec::new()),
         };
+        let read = |raw: &str| Message::read(raw.as_bytes(), &agent).map(|m| (m.method, m.id, m.params, m.skipped));
         assert_eq!(
-            head(r#"{"jsonrpc":"2.0","method":"notify_proc_stat_update","params":[{"a":[1,{"b":null}]}]}"#),
-            Some((Some("notify_proc_stat_update".into()), false))
+            read(r#"{"jsonrpc":"2.0","method":"notify_proc_stat_update","params":[{"a":[1,{"b":null}]}]}"#),
+            Some((Some("notify_proc_stat_update".into()), None, None, true))
         );
         assert_eq!(
-            head(r#"{"method":"notify_\u0073tatus","id":null}"#),
-            Some((Some("notify_status".into()), true))
+            read(r#"{"jsonrpc":"2.0","method":"notify_status_update","params":[{"x":1}]}"#),
+            Some((
+                Some("notify_status_update".into()),
+                None,
+                Some(json!([{"x": 1}])),
+                false
+            ))
         );
-        assert_eq!(head(r#"{"id":3,"result":{}}"#), Some((None, true)));
-        assert_eq!(head(r#"{"method":5}"#), Some((None, false)));
-        assert_eq!(head("[1]"), None);
+        // Params before the method are read, as nothing says yet whether they're wanted.
+        assert_eq!(
+            read(r#"{"params":[1],"method":"notify_proc_stat_update"}"#),
+            Some((Some("notify_proc_stat_update".into()), None, Some(json!([1])), false))
+        );
+        assert_eq!(
+            read(r#"{"method":"notify_\u0073tatus","id":null}"#),
+            Some((Some("notify_status".into()), Some(Value::Null), None, false))
+        );
+        assert_eq!(read(r#"{"id":3,"result":{}}"#).map(|m| m.1), Some(Some(json!(3))));
+        assert_eq!(read(r#"{"method":5}"#).map(|m| m.0), Some(None));
+        // A request named like a notification not taken: its params are read again when it turns out to have an id.
+        assert_eq!(
+            read(r#"{"method":"notify_proc_stat_update","params":[1],"id":9}"#),
+            Some((Some("notify_proc_stat_update".into()), Some(json!(9)), None, true))
+        );
+        assert!(read("[1]").is_none());
+        assert!(read(r#"{"id":3} x"#).is_none(), "one object only");
     }
 
     #[test]

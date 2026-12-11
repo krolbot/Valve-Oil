@@ -22,8 +22,6 @@ const TOOLHEAD_EVERY: std::time::Duration = std::time::Duration::from_millis(500
 
 /// What a print screen's request was for.
 pub enum Reply {
-    /// The subscription again, with or without what Objects needs.
-    Subscribe,
     Resume,
     Continue,
 }
@@ -108,10 +106,8 @@ impl App {
                 self.view.print.toolhead = Some((at, now));
             }
         }
+        // The subscription follows `extra` at the end of the loop's pass (App::subscription_tick).
         if showing == !self.state.printer.extra.is_empty() {
-            return;
-        }
-        if !(self.state.connected && self.listing && self.state.printer.klippy == Klippy::Ready) {
             return;
         }
         let printer = &mut self.state.printer;
@@ -121,8 +117,6 @@ impl App {
             printer.extra = Map::new();
             printer.status.remove("toolhead");
         }
-        let sub = printer.subscription();
-        self.request("printer.objects.subscribe", sub, Req::Print(Reply::Subscribe));
     }
 
     /// A finger went down: where a drag of Objects' list starts from.
@@ -147,7 +141,7 @@ impl App {
         if !objects::list_rect().contains(from.0, from.1) {
             return;
         }
-        let count = objects::parts(&self.state.printer).len();
+        let (count, _) = objects::count(&self.state.printer);
         let last = count.saturating_sub(objects::rows_shown());
         let rows = ((from.1 - to.1) / objects::ROW).round() as isize;
         let top = (base as isize + rows).clamp(0, last as isize) as usize;
@@ -283,13 +277,12 @@ impl App {
         }
     }
 
-    pub(super) fn print_reply(&mut self, why: Reply, result: Result<Value, String>) {
+    /// A resume or continue was answered, either way: its button is pressable again.
+    pub(super) fn print_reply(&mut self, why: Reply) {
         self.dirty = true;
-        match (why, result) {
-            (Reply::Subscribe, Ok(v)) => self.state.printer.merge(&v["status"]),
-            (Reply::Resume, _) => self.view.print.resume_sent = None,
-            (Reply::Continue, _) => self.view.print.continuing = None,
-            _ => {}
+        match why {
+            Reply::Resume => self.view.print.resume_sent = None,
+            Reply::Continue => self.view.print.continuing = None,
         }
     }
 }

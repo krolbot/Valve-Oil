@@ -16,7 +16,10 @@
  },
  "view": {
   "tab": "settings",
-  "pane": "screen"
+  "pane": "screen",
+  "screen": {
+   "scroll": 999
+  }
  },
  "status": {
   "webhooks": {
@@ -101,6 +104,6 @@
   }
  },
  "updates": {
-  "screen_error": "screen service stopped unexpectedly"
+  "screen_error": "screen service stopped unexpectedly while the display driver was updating the framebuffer"
  }
 }

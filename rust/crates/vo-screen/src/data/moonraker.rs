@@ -12,6 +12,10 @@ use vo_common::{clock, paths};
 use vo_moonraker::rpc::{Connection, Error, Handler};
 
 const BACKOFF_SECONDS: [f64; 6] = [0.25, 0.5, 1.0, 2.0, 5.0, 10.0];
+/// A connection that stays up this long starts the waits over; one that closes sooner, as when Moonraker accepts and
+/// then fails while it starts or stops, keeps growing them, so the screen doesn't send its connect requests four times
+/// a second.
+const STABLE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What the connection hands the app.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +64,11 @@ impl Handler for Notifications {
             None => Value::Array(vec![]),
         };
         (self.deliver)(Incoming::Notify { method: method.to_string(), params });
+    }
+
+    /// Notifications the app doesn't take are dropped after reading their method, not built whole.
+    fn takes(&self, method: &str) -> bool {
+        (self.wanted)(method)
     }
 }
 
@@ -115,10 +124,13 @@ impl Moonraker {
         let mut attempt = 0;
         loop {
             if let Ok(connection) = Connection::connect(&self.path, handler.clone()) {
-                attempt = 0;
+                let up = std::time::Instant::now();
                 *self.connection.lock().unwrap_or_else(|e| e.into_inner()) = Some(connection.clone());
                 (self.deliver)(Incoming::Connected);
                 connection.wait_closed();
+                if up.elapsed() >= STABLE {
+                    attempt = 0;
+                }
                 *self.connection.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 (self.deliver)(Incoming::Disconnected);
             }

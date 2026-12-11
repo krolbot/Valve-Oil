@@ -26,6 +26,9 @@ use super::Refusal;
 pub const STATE_DIR: &str = "/home/qidi/.cache/valve-oil/status";
 pub const PYTHON: &str = "/usr/bin/python3";
 const LOG_LINES: usize = 200;
+/// How long after a job succeeded its log still goes out with the status: the pages show a successful update for a day
+/// at most, and a running or failed one until it is closed.
+const LOG_KEPT_SECONDS: f64 = 25.0 * 3600.0;
 /// installer/runtime/update_now.py: the run records this job's ID in the status file's run.
 const JOB_ENV: &str = "VO_STATUS_JOB";
 const CHECK_TIME_LIMIT: Duration = Duration::from_secs(300);
@@ -302,6 +305,38 @@ pub fn usb_install_command(zip: &str) -> Vec<String> {
 pub struct Jobs {
     lock: Arc<Mutex<()>>,
     files: JobFiles,
+    /// The log's last lines, with the identity of the log they were read from, so an unchanged log isn't read again.
+    tail: Arc<Mutex<Option<KeptTail>>>,
+}
+
+/// A log file's identity and size: (device, inode, size, modification time in nanoseconds).
+type LogKey = (u64, u64, u64, i64, i64);
+type KeptTail = (LogKey, Vec<String>);
+/// An answer, with the identity of the record it was made from.
+type KeptAnswer = (Option<LogKey>, Arc<Vec<u8>>);
+
+fn log_key(path: &Path) -> Option<LogKey> {
+    use std::os::unix::fs::MetadataExt;
+    let info = fs::metadata(path).ok()?;
+    Some((info.dev(), info.ino(), info.len(), info.mtime(), info.mtime_nsec()))
+}
+
+/// Whether a job's log goes out with the status: always, except for a job that succeeded over [`LOG_KEPT_SECONDS`]
+/// ago while the status file's run neither runs nor failed, which no page shows any more.
+fn log_wanted(job: &Object, run: &Object, now: f64) -> bool {
+    if job.get("state") != Some(&json!("succeeded")) {
+        return true;
+    }
+    if matches!(
+        run.get("state").and_then(Value::as_str),
+        Some("running" | "failed" | "interrupted")
+    ) {
+        return true;
+    }
+    match job.get("finished_at").and_then(Value::as_str).and_then(parse_utc) {
+        Some(finished) => now - finished as f64 <= LOG_KEPT_SECONDS,
+        None => true,
+    }
 }
 
 impl Jobs {
@@ -309,6 +344,7 @@ impl Jobs {
         let jobs = Jobs {
             lock: Arc::new(Mutex::new(())),
             files: JobFiles::new(STATE_DIR),
+            tail: Arc::new(Mutex::new(None)),
         };
         fs::create_dir_all(&jobs.files.dir)?;
         if let Some(job) = jobs
@@ -347,7 +383,7 @@ impl Jobs {
                 let _ = self.files.write(&Value::Object(job.clone()));
             }
         }
-        let lines = self.files.log_tail(LOG_LINES);
+        let lines = self.log_tail();
         let message = lines
             .iter()
             .rev()
@@ -366,10 +402,29 @@ impl Jobs {
             "finished_at".into(),
             job.get("finished_at").cloned().unwrap_or(Value::Null),
         );
-        out.insert("log".into(), json!(lines));
+        let log = if log_wanted(&job, &run, unix_time()) {
+            json!(lines)
+        } else {
+            json!([])
+        };
+        out.insert("log".into(), log);
         out.insert("message".into(), json!(message));
         out.insert("run_id".into(), json!(text(job.get("run_id"))));
         Some(out)
+    }
+
+    /// The log's last [`LOG_LINES`] lines, read again only when the log changed.
+    fn log_tail(&self) -> Vec<String> {
+        let key = log_key(&self.files.log);
+        let mut kept = self.tail.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let (Some(key), Some((kept_key, lines))) = (key, kept.as_ref()) {
+            if key == *kept_key {
+                return lines.clone();
+            }
+        }
+        let lines = self.files.log_tail(LOG_LINES);
+        *kept = key.map(|key| (key, lines.clone()));
+        lines
     }
 
     pub fn busy(&self) -> bool {
@@ -694,6 +749,9 @@ impl CheckNow {
 #[derive(Clone)]
 pub struct Diagnostics {
     lock: Arc<Mutex<()>>,
+    /// The last `GET api/diagnostics` answer, with the identity of the record it was made from: the record holds the
+    /// whole report, up to 2 MB, and stays the same between checks.
+    answer: Arc<Mutex<Option<KeptAnswer>>>,
 }
 
 fn diagnostics_file() -> PathBuf {
@@ -708,6 +766,7 @@ impl Diagnostics {
     pub fn new() -> Diagnostics {
         let diagnostics = Diagnostics {
             lock: Arc::new(Mutex::new(())),
+            answer: Arc::new(Mutex::new(None)),
         };
         let mut check = diagnostics.read();
         if check.get("state") == Some(&json!("running")) {
@@ -740,6 +799,20 @@ impl Diagnostics {
             return idle();
         }
         Value::Object(check)
+    }
+
+    /// [`Self::current`] as the JSON `GET api/diagnostics` sends, made again only when the record changed.
+    pub fn current_json(&self) -> Arc<Vec<u8>> {
+        let key = log_key(&diagnostics_file());
+        let mut answer = self.answer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((kept, body)) = answer.as_ref() {
+            if key.is_some() && *kept == key {
+                return Arc::clone(body);
+            }
+        }
+        let body = Arc::new(vo_common::pyjson::dumps(&self.current()).into_bytes());
+        *answer = Some((key, Arc::clone(&body)));
+        body
     }
 
     pub fn start(&self, since: &Value, status: Value) -> Result<Value, Refusal> {

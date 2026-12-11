@@ -1,28 +1,64 @@
 // Shake&Tune's saved results for Motion: each tool's folder in config/vo_shaketune/, its results newest first, and
-// the newest one read for the tool rail. A result file never changes once written, so a read is kept by its path.
+// the newest one read for the tool rail. A result file never changes once written, so a read is kept by its path, and
+// the browser may keep the file too.
 import { useEffect, useMemo, useState } from 'react'
 import { client } from '../../../state/printer'
-import { useDirectory } from '../../../state/files'
+import { useFolder } from '../tune-dirs'
 import { parseResult, resultEntries, resultTool, SHAKETUNE_ROOT, shakeTuneFolder, type ResultEntry, type ShakeTuneResult, type ShakeTuneTool } from '../shaketune'
 import { t } from '../../../i18n'
 
-const cache = new Map<string, Promise<ShakeTuneResult>>()
+/**
+ * Reads kept by path, the most recently used last, up to `size` of them. A parsed vibrations result holds about a
+ * megabyte, so a tab that browses many results keeps only the last few; one dropped is read again when opened.
+ */
+export class PathCache<T> {
+  private map = new Map<string, Promise<T>>()
 
-export function readResult(path: string): Promise<ShakeTuneResult> {
-  let p = cache.get(path)
-  if (!p) {
-    p = (async () => {
-      const r = await fetch(client.fileUrl(SHAKETUNE_ROOT, path), { cache: 'no-store' })
-      if (!r.ok) throw new Error(t('tune.shaketune.read_failed', { status: r.status }))
-      const parsed = parseResult(await r.json(), resultTool(path) ?? undefined)
-      if (!parsed) throw new Error(t('tune.shaketune.not_a_result'))
-      return parsed
-    })()
-    cache.set(path, p)
-    p.catch(() => cache.delete(path))
+  constructor(
+    private read: (path: string) => Promise<T>,
+    readonly size = 6,
+  ) {}
+
+  get(path: string): Promise<T> {
+    let p = this.map.get(path)
+    if (p) {
+      this.map.delete(path)
+      this.map.set(path, p)
+      return p
+    }
+    p = this.read(path)
+    this.map.set(path, p)
+    p.catch(() => {
+      if (this.map.get(path) === p) this.map.delete(path)
+    })
+    while (this.map.size > this.size) this.map.delete(this.map.keys().next().value!)
+    return p
   }
-  return p
+
+  delete(path: string) {
+    this.map.delete(path)
+  }
+
+  /** Forgets the reads under `folder` whose files are no longer listed in it. */
+  keepOnly(folder: string, paths: ReadonlySet<string>) {
+    for (const path of [...this.map.keys()]) if (path.startsWith(`${folder}/`) && !paths.has(path)) this.map.delete(path)
+  }
+
+  has(path: string) {
+    return this.map.has(path)
+  }
 }
+
+const cache = new PathCache<ShakeTuneResult>(async (path) => {
+  // A result's name is its time, so the file never changes; the browser's own cache may answer.
+  const r = await fetch(client.fileUrl(SHAKETUNE_ROOT, path))
+  if (!r.ok) throw new Error(t('tune.shaketune.read_failed', { status: r.status }))
+  const parsed = parseResult(await r.json(), resultTool(path) ?? undefined)
+  if (!parsed) throw new Error(t('tune.shaketune.not_a_result'))
+  return parsed
+})
+
+export const readResult = (path: string): Promise<ShakeTuneResult> => cache.get(path)
 
 /** Deletes a result through Moonraker's server.files.delete_file. */
 export const deleteResult = (path: string) => {
@@ -32,11 +68,15 @@ export const deleteResult = (path: string) => {
 
 export const resultUrl = (path: string) => client.fileUrl(SHAKETUNE_ROOT, path)
 
-/** A tool's results, newest first. */
+/** A tool's results, newest first, from the folder listing every card showing the tool shares. */
 export function useResults(tool: ShakeTuneTool) {
-  const { dir, loading } = useDirectory(SHAKETUNE_ROOT, shakeTuneFolder(tool))
-  const entries = useMemo<ResultEntry[]>(() => resultEntries(tool, (dir?.files ?? []).map((f) => ({ filename: f.name, modified: f.modified }))), [tool, dir])
-  return { entries, loading: loading && !dir }
+  const folder = shakeTuneFolder(tool)
+  const { files, loading } = useFolder(SHAKETUNE_ROOT, folder)
+  const entries = useMemo<ResultEntry[]>(() => resultEntries(tool, (files ?? []).map((f) => ({ filename: f.name, modified: f.modified }))), [tool, files])
+  useEffect(() => {
+    if (files) cache.keepOnly(folder, new Set(files.map((f) => f.path)))
+  }, [folder, files])
+  return { entries, loading }
 }
 
 /** A result read from its path; null while it loads or when it can't be read. */

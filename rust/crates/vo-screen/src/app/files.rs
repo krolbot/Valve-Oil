@@ -2,8 +2,10 @@
 //! folder (`server.files.get_directory`), print history (`server.history.list`), each file's metadata
 //! (`server.files.metadata`, and `server.files.metascan` once for a file that doesn't name its tools), the bed mesh
 //! profiles, each tool's source, and Start print. Metadata is asked for only for files on the screen (or every file
-//! of the folder while sorting by time), a few at a time; pictures are decoded one at a time and only for files on
-//! the screen. Everything is dropped when the operator leaves Files.
+//! of the folder while sorting by time, whose times are kept until each file changes), a few at a time and one at a
+//! time while a print runs; pictures are decoded one at a time and only for files on the screen, and a screen's worth
+//! more are kept for scrolling back. Leaving Files keeps the print history, the files' times, the metadata of the
+//! files on the screen, and a small folder's listing; answers that come after are dropped.
 
 use super::{App, Event, Req};
 use crate::data::commands::{self, Call};
@@ -16,11 +18,19 @@ use crate::screens::print_setup::{self, Setup};
 use crate::screens::Tab;
 use crate::ui::frame::Ui;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 
 /// Metadata requests in flight at once.
 const META_AT_ONCE: usize = 4;
+/// While a print runs, so Moonraker keeps its time for the print.
+const META_AT_ONCE_PRINTING: usize = 1;
+/// Files' metadata kept while Files shows, the files on the screen and the latest answered (about 0.5 kB each).
+const META_KEPT: usize = 48;
+/// The most files and folders a listing may hold to be kept when the operator leaves Files (about 150 B each).
+const LISTING_KEPT: usize = 300;
+/// Pictures kept off the screen, at least, for scrolling back; at most a screen's worth more.
+const THUMBS_SPARE: usize = 6;
 /// While sorting by time, the order is redone after this many answers, and when the last arrives.
 const RESORT_EVERY: usize = 25;
 
@@ -28,7 +38,8 @@ const RESORT_EVERY: usize = 25;
 pub enum FilesReq {
     Listing(String),
     History(usize),
-    Meta(String),
+    /// A file's metadata, for its card and its time; the file's modified time in the listing it was asked from.
+    Meta(String, f64),
     /// The print setup's metadata, read again whatever is cached, as VO UI's dialog does.
     SetupMeta(String),
     Rescan(String),
@@ -49,6 +60,8 @@ pub struct Decoded {
     path: String,
     size: u32,
     image: Option<Image>,
+    /// [`Work::decodes`] when it was started: a picture decoded for a Files that was left since is dropped.
+    run: u32,
 }
 
 /// Files' requests and workers under way.
@@ -67,6 +80,9 @@ pub struct Work {
     /// Pictures wanted: path, size, file.
     thumbs: Vec<(String, u32, PathBuf)>,
     decoding: bool,
+    /// Counts the times Files was left or Moonraker reconnected, which forget a decode under way: one that never ends,
+    /// as on a pulled USB stick, doesn't hold back the next visit's pictures.
+    decodes: u32,
     start: Vec<StartStep>,
     choice_sent: bool,
     /// The file Start print is starting, kept should the operator leave the print setup meanwhile.
@@ -76,24 +92,42 @@ pub struct Work {
     rescanned: HashSet<String>,
     /// Pictures that couldn't be decoded, not tried again while Files is shown.
     failed: HashSet<(String, u32)>,
+    /// The files on the screen at the last frame, with the size their pictures are drawn at.
+    visible: Vec<(String, u32)>,
+    /// How far through the listing's files the time sort's requests have gone.
+    cursor: usize,
+    /// Files whose metadata was answered, oldest first, for keeping the latest [`META_KEPT`].
+    meta_seen: VecDeque<String>,
+    /// Pictures decoded or shown, least recently first.
+    thumb_seen: VecDeque<(String, u32)>,
 }
 
 impl App {
     /// Back to nothing in flight, as after Moonraker reconnects.
     pub(super) fn files_reset(&mut self) {
         let rescanned = std::mem::take(&mut self.files.rescanned);
-        self.files = Work { rescanned, ..Work::default() };
+        let decodes = self.files.decodes.wrapping_add(1);
+        // A kept listing is read again, and metadata asked again, since files may have changed meanwhile. Times are
+        // kept by each file's modified time.
+        self.files = Work { rescanned, decodes, relist: true, ..Work::default() };
+        let setup = self.view.setup.as_ref().map(|s| s.filename.as_str());
+        self.state.files.meta.retain(|k, _| Some(k.as_str()) == setup);
         if let Some(setup) = self.view.setup.as_mut() {
             setup.starting = false;
         }
     }
 
-    /// Drops what Files held, when the operator leaves it.
+    /// Drops what Files held, when the operator leaves it. The print history stays, kept current by Moonraker's
+    /// history notices, so the next visit doesn't read it again.
     fn files_drop(&mut self) {
-        self.state.files = files::Files::default();
+        let shown: Vec<String> = self.files.visible.iter().map(|(p, _)| p.clone()).collect();
+        self.state.files.leave(&shown, LISTING_KEPT);
         self.files.thumbs.clear();
         self.files.failed.clear();
-        self.files.history_read = false;
+        self.files.thumb_seen.clear();
+        self.files.meta_seen.clear();
+        self.files.decoding = false;
+        self.files.decodes = self.files.decodes.wrapping_add(1);
     }
 
     /// After the rail changes screens.
@@ -260,13 +294,14 @@ impl App {
         match r {
             FilesReq::Listing(path) => {
                 self.files.listing = None;
-                if path == self.view.files.path {
-                    let listing = parse_listing(&path, &v);
-                    let names: HashSet<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();
-                    self.state.files.meta.retain(|k, _| names.contains(k.as_str()));
-                    self.state.files.listing = Some(listing);
+                if self.view.tab != Tab::Files {
+                    // Left meanwhile: read again the next visit.
+                    self.files.relist = true;
+                } else if path == self.view.files.path {
+                    self.state.files.set_listing(parse_listing(&path, &v));
                     self.state.files.error = None;
                     self.state.files.sort(self.view.files.sort);
+                    self.files.cursor = 0;
                 }
             }
             FilesReq::History(start) => {
@@ -276,7 +311,8 @@ impl App {
                 }
                 self.state.files.history.extend(jobs.iter().filter_map(PastPrint::parse));
                 let next = start + HISTORY_PAGE;
-                if jobs.len() == HISTORY_PAGE && next < HISTORY_JOBS && self.view.tab == Tab::Files {
+                let more = jobs.len() == HISTORY_PAGE && next < HISTORY_JOBS;
+                if more && self.view.tab == Tab::Files {
                     self.request(
                         "server.history.list",
                         json!({"limit": HISTORY_PAGE, "start": next, "order": "desc"}),
@@ -284,25 +320,35 @@ impl App {
                     );
                 } else {
                     self.files.history = false;
+                    // Left before the last page: read whole the next visit.
+                    if more {
+                        self.files.history_read = false;
+                    }
                 }
             }
-            FilesReq::Meta(path) => {
-                self.files.metas.remove(&path);
-                self.files.answered += 1;
+            FilesReq::Meta(path, modified) => {
                 let meta = FileMeta::parse(&path, &v);
-                self.state.files.meta.insert(path, Some(meta));
-                self.resort_by_time();
+                let timed = files::Timed { modified, estimated: meta.estimated_time };
+                self.state.files.times.insert(path.clone(), timed);
+                self.meta_answered(path, Some(meta));
             }
             FilesReq::SetupMeta(path) | FilesReq::Rescan(path) => {
+                if self.view.tab != Tab::Files {
+                    return;
+                }
                 let meta = FileMeta::parse(&path, &v);
                 let named = !meta.tools.is_empty();
                 self.state.files.meta.insert(path.clone(), Some(meta));
-                let has_box = qbox::derive(&self.state.printer, None).box_count > 0;
+                let has_box = qbox::box_count(&self.state.printer) > 0;
                 if let Some(setup) = self.view.setup.as_mut().filter(|s| s.filename == path) {
                     // Matched again for what the file now says, as VO UI matches once per file's tools.
                     setup.matched = false;
                 }
-                if has_box && !named && self.files.rescanned.insert(path.clone()) {
+                // Moonraker's extractor runs as a process of its own: not while a print runs, and not for a file
+                // whose metadata says the extractor already looked for its tools.
+                let looked = v.get("referenced_tools").is_some();
+                let printing = self.state.printer.job_active();
+                if has_box && !named && !looked && !printing && self.files.rescanned.insert(path.clone()) {
                     self.request(
                         "server.files.metascan",
                         json!({ "filename": path }),
@@ -331,12 +377,8 @@ impl App {
                 }
             }
             FilesReq::History(_) => self.files.history = false,
-            FilesReq::Meta(path) => {
-                self.files.metas.remove(&path);
-                self.files.answered += 1;
-                self.state.files.meta.insert(path, None);
-                self.resort_by_time();
-            }
+            // Not kept as the file's time: asked again the next visit.
+            FilesReq::Meta(path, _) => self.meta_answered(path, None),
             FilesReq::SetupMeta(path) => {
                 self.state.files.meta.entry(path).or_insert(None);
             }
@@ -355,22 +397,48 @@ impl App {
         }
     }
 
-    fn resort_by_time(&mut self) {
-        if self.view.files.sort == Sort::Time
-            && (self.files.metas.is_empty() || self.files.answered.is_multiple_of(RESORT_EVERY))
-        {
-            self.state.files.sort(Sort::Time);
+    /// A file's metadata was answered, or refused (None). A frame is drawn only when the file is on the screen or
+    /// the order changed; otherwise the next requests go at once.
+    fn meta_answered(&mut self, path: String, meta: Option<FileMeta>) {
+        self.files.metas.remove(&path);
+        self.files.answered += 1;
+        if self.view.tab != Tab::Files {
+            return;
+        }
+        let shown = self.files.visible.iter().any(|(p, _)| *p == path);
+        self.state.files.meta.insert(path.clone(), meta);
+        self.files.meta_seen.push_back(path);
+        if shown | self.resort_by_time() {
+            self.dirty = true;
+        } else {
+            self.files_ask();
         }
     }
 
+    /// Redoes the time order every [`RESORT_EVERY`] answers and with the last; true when it did.
+    fn resort_by_time(&mut self) -> bool {
+        let due = self.files.metas.is_empty() || self.files.answered.is_multiple_of(RESORT_EVERY);
+        if self.view.files.sort == Sort::Time && due {
+            let before = std::mem::take(&mut self.state.files.order);
+            self.state.files.sort(Sort::Time);
+            return self.state.files.order != before;
+        }
+        false
+    }
+
     pub(super) fn files_done(&mut self, d: Decoded) {
+        if d.run != self.files.decodes {
+            return;
+        }
         self.files.decoding = false;
+        let key = (d.path, d.size);
         match d.image {
             Some(image) => {
-                self.state.files.thumbs.insert((d.path, d.size), std::rc::Rc::new(image));
+                self.state.files.thumbs.insert(key.clone(), std::rc::Rc::new(image));
+                self.files.thumb_seen.push_back(key);
             }
             None => {
-                self.files.failed.insert((d.path, d.size));
+                self.files.failed.insert(key);
             }
         }
         self.dirty = true;
@@ -386,6 +454,8 @@ impl App {
                 continue;
             };
             self.state.files.meta.remove(path);
+            let inside = format!("{path}/");
+            self.state.files.times.retain(|p, _| p != path && !p.starts_with(&inside));
             self.state.files.thumbs.retain(|(p, _), _| p != path);
             // Only a change in the folder shown, or to the folder itself, reads it again.
             if parent(path) == shown || path == shown || shown.starts_with(&format!("{path}/")) {
@@ -510,28 +580,16 @@ impl App {
                 self.state.files.sort(self.view.files.sort);
             }
             let (paths, size) = screen::visible_files(&self.state, &self.view.files);
-            // The files on the screen first, then, while sorting by time, every file of the folder.
-            let room = META_AT_ONCE.saturating_sub(self.files.metas.len());
-            let missing = |p: &&String| !self.state.files.meta.contains_key(*p) && !self.files.metas.contains(*p);
-            let mut ask: Vec<String> = paths.iter().filter(missing).take(room).cloned().collect();
-            if self.view.files.sort == Sort::Time && ask.len() < room {
-                if let Some(listing) = &self.state.files.listing {
-                    let rest = listing.files.iter().map(|f| &f.path).filter(missing).filter(|p| !ask.contains(*p));
-                    ask.extend(rest.take(room - ask.len()).cloned().collect::<Vec<_>>());
-                }
-            }
-            for path in ask {
-                self.files.metas.insert(path.clone());
-                let req = Req::Files(FilesReq::Meta(path.clone()));
-                self.request("server.files.metadata", json!({ "filename": path }), req);
-            }
+            self.files.visible = paths.iter().map(|p| (p.clone(), size)).collect();
+            self.files_ask();
+            self.prune_meta();
             for p in paths {
                 keep.push((p.clone(), size));
                 want.push((p, size));
             }
         }
-        // Pictures off the screen go; the ones on it are decoded, one at a time.
-        self.state.files.thumbs.retain(|k, _| keep.contains(k));
+        self.prune_thumbs(&keep);
+        // The pictures on the screen are decoded, one at a time.
         let root = self.roots.get("gcodes").cloned();
         self.files.thumbs = want
             .into_iter()
@@ -545,16 +603,102 @@ impl App {
         self.decode_next();
     }
 
+    /// Asks the metadata of the files on the screen, then while sorting by time the times of the folder's files not
+    /// known yet, from where the last ask stopped, a few at a time (one while a print runs).
+    fn files_ask(&mut self) {
+        if !self.state.connected || self.view.setup.is_some() {
+            return;
+        }
+        let at_once = if self.state.printer.job_active() { META_AT_ONCE_PRINTING } else { META_AT_ONCE };
+        let mut room = at_once.saturating_sub(self.files.metas.len());
+        let mut ask: Vec<(String, f64)> = Vec::new();
+        let f = &self.state.files;
+        let listing = f.listing.as_ref().filter(|l| l.path == self.view.files.path);
+        for (path, _) in &self.files.visible {
+            if room == 0 {
+                break;
+            }
+            if !f.meta.contains_key(path) && !self.files.metas.contains(path) && !ask.iter().any(|(p, _)| p == path) {
+                let modified =
+                    listing.and_then(|l| l.files.iter().find(|e| e.path == *path)).map_or(0.0, |e| e.modified);
+                ask.push((path.clone(), modified));
+                room -= 1;
+            }
+        }
+        if self.view.files.sort == Sort::Time {
+            if let Some(listing) = listing {
+                while room > 0 && self.files.cursor < listing.files.len() {
+                    let e = &listing.files[self.files.cursor];
+                    self.files.cursor += 1;
+                    let known = f.time(e).is_some() || self.files.metas.contains(&e.path);
+                    if !known && !ask.iter().any(|(p, _)| *p == e.path) {
+                        ask.push((e.path.clone(), e.modified));
+                        room -= 1;
+                    }
+                }
+            }
+        }
+        for (path, modified) in ask {
+            self.files.metas.insert(path.clone());
+            let req = Req::Files(FilesReq::Meta(path.clone(), modified));
+            self.request("server.files.metadata", json!({ "filename": path }), req);
+        }
+    }
+
+    /// Keeps the metadata of the files on the screen and of the latest answered, [`META_KEPT`] in all, once the time
+    /// sort's requests are done (until then, each new order can bring any file onto the screen).
+    fn prune_meta(&mut self) {
+        let listed = self.state.files.listing.as_ref().map_or(0, |l| l.files.len());
+        let sweeping =
+            self.view.files.sort == Sort::Time && (self.files.cursor < listed || !self.files.metas.is_empty());
+        if sweeping {
+            return;
+        }
+        let meta = &mut self.state.files.meta;
+        let mut turns = self.files.meta_seen.len();
+        while meta.len() > META_KEPT && turns > 0 {
+            turns -= 1;
+            let Some(path) = self.files.meta_seen.pop_front() else { break };
+            if self.files.visible.iter().any(|(p, _)| *p == path) {
+                self.files.meta_seen.push_back(path);
+            } else {
+                meta.remove(&path);
+            }
+        }
+    }
+
+    /// Keeps the pictures in `keep`, on the screen, and the latest others, as many as on the screen and at least
+    /// [`THUMBS_SPARE`], for scrolling back without decoding them again.
+    fn prune_thumbs(&mut self, keep: &[(String, u32)]) {
+        let seen = &mut self.files.thumb_seen;
+        let thumbs = &mut self.state.files.thumbs;
+        seen.retain(|k| thumbs.contains_key(k) && !keep.contains(k));
+        seen.extend(keep.iter().filter(|k| thumbs.contains_key(*k)).cloned());
+        let most = keep.len() + keep.len().max(THUMBS_SPARE);
+        while thumbs.len() > most {
+            let Some(k) = seen.pop_front() else { break };
+            if keep.contains(&k) {
+                seen.push_back(k);
+                break;
+            }
+            thumbs.remove(&k);
+        }
+        // Pictures not in the record (none, unless something else put them in) go with the rest off the screen.
+        if thumbs.len() > most {
+            thumbs.retain(|k, _| keep.contains(k));
+        }
+    }
+
     fn decode_next(&mut self) {
         if self.files.decoding || self.files.thumbs.is_empty() {
             return;
         }
         let (path, size, file) = self.files.thumbs.remove(0);
         self.files.decoding = true;
-        let tx = self.tx.clone();
+        let (tx, run) = (self.tx.clone(), self.files.decodes);
         let started = std::thread::Builder::new().name("thumbnail".into()).stack_size(256 * 1024).spawn(move || {
             let image = files::decode_thumb(&file, size);
-            let _ = tx.send(Event::Files(Decoded { path, size, image }));
+            let _ = tx.send(Event::Files(Decoded { path, size, image, run }));
         });
         if started.is_err() {
             self.files.decoding = false;
@@ -687,6 +831,192 @@ mod tests {
         assert_eq!(app.view.setup.as_ref().unwrap().from, Tab::Home);
         app.act(Action::Files(FilesAction::Back));
         assert_eq!(app.view.tab, Tab::Home);
-        assert!(app.state.files.listing.is_none(), "leaving Files lets go of what it held");
+        let f = &app.state.files;
+        assert!(
+            f.thumbs.is_empty() && f.meta("planter_ribbed.gcode").is_none(),
+            "leaving Files lets go of what it held"
+        );
+    }
+
+    #[test]
+    fn leaving_files_forgets_a_decode_that_never_ends() {
+        let mut app = app();
+        app.files.decoding = true;
+        let stuck = app.files.decodes;
+        app.view.tab = Tab::Home;
+        app.files_tab();
+        assert!(!app.files.decoding, "the next visit's pictures aren't held back");
+        let late = Decoded { path: "a.gcode".into(), size: 64, image: None, run: stuck };
+        app.files.decoding = true;
+        app.files_done(late);
+        assert!(app.files.decoding && app.files.failed.is_empty(), "the old decode's answer is dropped");
+    }
+
+    #[test]
+    fn print_history_is_kept_across_visits() {
+        let mut app = app();
+        app.files.history_read = true;
+        let job = json!({"job_id": "1", "filename": "a.gcode", "status": "completed", "start_time": 1.0});
+        app.state.files.history = PastPrint::parse(&job).into_iter().collect();
+        app.view.tab = Tab::Home;
+        app.files_tab();
+        assert!(app.files.history_read && app.state.files.history.len() == 1);
+        app.files_history(&json!([{"action": "added", "job": {"job_id": "2", "filename": "b.gcode", "status": "in_progress", "start_time": 2.0}}]));
+        assert_eq!(app.state.files.history.len(), 2, "kept current while away");
+    }
+
+    /// Files showing a root folder of `n` files sorted by print time, connected.
+    fn time_sorted(n: usize) -> App {
+        let (tx, _rx) = mpsc::channel();
+        let mr =
+            Moonraker::start(PathBuf::from("/nonexistent/vo-screen-files-test.sock"), tx.clone(), Event::Moonraker);
+        let mut app = App::new(Box::new(MemoryPanel::new(800, 480)), mr, tx, Instant::now());
+        let (state, view) = crate::fixture::load(Path::new("tests/fixtures/files-grid.json")).unwrap();
+        app.state = state;
+        app.view = view;
+        app.state.connected = true;
+        app.state.files = files::Files::default();
+        app.view.tab = Tab::Files;
+        app.view.setup = None;
+        app.view.files.path = String::new();
+        app.view.files.sort = Sort::Time;
+        app.files_reply(FilesReq::Listing(String::new()), listing(n, 1.0));
+        app.files.history_read = true;
+        app
+    }
+
+    fn listing(n: usize, modified: f64) -> Value {
+        let files: Vec<Value> =
+            (0..n).map(|i| json!({"filename": format!("part{i}.gcode"), "modified": modified + i as f64})).collect();
+        json!({ "dirs": [], "files": files })
+    }
+
+    fn asked_meta(app: &App) -> Vec<(u64, String)> {
+        app.pending
+            .iter()
+            .filter_map(|(id, r)| match r {
+                Req::Files(FilesReq::Meta(p, _)) => Some((*id, p.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Frames until no metadata is asked, each answered with a time from the file's number; how many were asked.
+    fn sweep(app: &mut App) -> usize {
+        let mut asked = 0;
+        loop {
+            app.files_fetch();
+            let pending = asked_meta(app);
+            if pending.is_empty() {
+                return asked;
+            }
+            for (id, path) in pending {
+                asked += 1;
+                let n: f64 = path.trim_start_matches("part").trim_end_matches(".gcode").parse().unwrap();
+                app.moonraker(Incoming::Reply { id, result: Ok(json!({"estimated_time": 1000.0 - n})) });
+            }
+        }
+    }
+
+    fn listings_asked(app: &App) -> usize {
+        app.pending.values().filter(|r| matches!(r, Req::Files(FilesReq::Listing(_)))).count()
+    }
+
+    #[test]
+    fn sorting_by_time_asks_each_file_once_across_visits() {
+        let mut app = time_sorted(120);
+        assert_eq!(sweep(&mut app), 120);
+        assert_eq!(app.state.files.order[0], 119, "the shortest first");
+        assert!(app.state.files.meta.len() <= META_KEPT, "only the latest files' metadata is held");
+        app.view.tab = Tab::Home;
+        app.files_tab();
+        app.view.tab = Tab::Files;
+        app.pending.clear();
+        assert_eq!(sweep(&mut app), 0, "the next visit asks nothing");
+        assert_eq!(listings_asked(&app), 0, "a small folder's listing is kept");
+        assert_eq!(app.state.files.order[0], 119);
+    }
+
+    #[test]
+    fn a_changed_file_is_asked_again_alone() {
+        let mut app = time_sorted(40);
+        sweep(&mut app);
+        app.pending.clear();
+        let change = json!([{"action": "modify_file", "item": {"root": "gcodes", "path": "part7.gcode"}}]);
+        app.files_changed(&change);
+        app.files.listed_at = None;
+        app.files_fetch();
+        assert_eq!(listings_asked(&app), 1, "the folder is read again");
+        app.pending.clear();
+        let mut changed = listing(40, 1.0);
+        changed["files"][7]["modified"] = json!(500.0);
+        app.files_reply(FilesReq::Listing(String::new()), changed);
+        let asked: Vec<String> = {
+            sweep(&mut app);
+            app.state.files.times.iter().filter(|(_, t)| t.modified == 500.0).map(|(p, _)| p.clone()).collect()
+        };
+        assert_eq!(asked, ["part7.gcode"]);
+    }
+
+    #[test]
+    fn a_running_print_asks_one_file_at_a_time() {
+        let mut app = time_sorted(20);
+        app.state.printer.merge(&json!({"print_stats": {"state": "printing"}}));
+        app.files_fetch();
+        assert_eq!(asked_meta(&app).len(), 1);
+    }
+
+    #[test]
+    fn answers_after_leaving_files_are_dropped() {
+        let mut app = time_sorted(20);
+        app.files_fetch();
+        let (id, path) = asked_meta(&app).pop().unwrap();
+        app.view.tab = Tab::Home;
+        app.files_tab();
+        app.moonraker(Incoming::Reply { id, result: Ok(json!({"estimated_time": 5.0})) });
+        assert!(app.state.files.meta(&path).is_none(), "no card metadata kept");
+        assert!(app.state.files.times.contains_key(&path), "the time is, for the next visit's order");
+        app.files.listing = Some(String::new());
+        app.files_reply(FilesReq::Listing(String::new()), listing(3, 1.0));
+        assert_eq!(app.state.files.listing.as_ref().unwrap().files.len(), 20, "a late listing isn't taken");
+        assert!(app.files.relist);
+    }
+
+    #[test]
+    fn no_metadata_rescan_while_printing_or_for_a_file_already_scanned_for_tools() {
+        let mut app = app();
+        app.state.printer.merge(&json!({"save_variables": {"variables": {"box_count": 1}}}));
+        let rescans = |app: &App| app.pending.values().filter(|r| matches!(r, Req::Files(FilesReq::Rescan(_)))).count();
+        app.files_reply(FilesReq::SetupMeta("a.gcode".into()), json!({"referenced_tools": []}));
+        assert_eq!(rescans(&app), 0);
+        app.state.printer.merge(&json!({"print_stats": {"state": "printing"}}));
+        app.files_reply(FilesReq::SetupMeta("b.gcode".into()), json!({}));
+        assert_eq!(rescans(&app), 0);
+        app.state.printer.merge(&json!({"print_stats": {"state": "standby"}}));
+        app.files_reply(FilesReq::SetupMeta("b.gcode".into()), json!({}));
+        assert_eq!(rescans(&app), 1);
+    }
+
+    #[test]
+    fn a_screen_of_pictures_is_kept_for_scrolling_back() {
+        let mut app = time_sorted(4);
+        let img = || std::rc::Rc::new(Image::from_bgra(1, 1, 1, vec![0, 0, 0, 255]));
+        for i in 0..20 {
+            let key = (format!("old{i}.gcode"), 64);
+            app.state.files.thumbs.insert(key.clone(), img());
+            app.files.thumb_seen.push_back(key);
+        }
+        let keep: Vec<(String, u32)> = (0..2).map(|i| (format!("part{i}.gcode"), 64)).collect();
+        for k in &keep {
+            app.state.files.thumbs.insert(k.clone(), img());
+        }
+        app.prune_thumbs(&keep);
+        let thumbs = &app.state.files.thumbs;
+        assert_eq!(thumbs.len(), 2 + THUMBS_SPARE);
+        assert!(keep.iter().all(|k| thumbs.contains_key(k)));
+        assert!(
+            thumbs.contains_key(&("old19.gcode".to_string(), 64))
+                && !thumbs.contains_key(&("old0.gcode".to_string(), 64))
+        );
     }
 }

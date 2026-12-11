@@ -9,6 +9,7 @@ import json
 import os
 import signal
 import socket
+import time
 
 from installer.tests.interface.addons_printer import (
     ADDONS_SH,
@@ -16,6 +17,8 @@ from installer.tests.interface.addons_printer import (
     LISTED,
     MANIFEST,
     POST_HEADERS,
+    SERVICE_STATES_SECONDS,
+    SHOWN_PRINT_STATE_SECONDS,
     STATE_DIR,
     AddonsCase,
     entry,
@@ -107,12 +110,28 @@ class Addons(AddonsCase):
             lambda: self.printer.write("/home/qidi/vo-addons/tailscale/.vo-addon.json", "{}"),
             lambda: self.printer.write("/etc/systemd/system/vo-tailscale.service", ""),
             lambda: self.printer.write("/home/qidi/octoeverywhere-env", ""),
+            lambda: self.printer.path("/var/lib/tailscale").mkdir(parents=True),
         )
         for number, change in enumerate(changes, start=2):
             change()
             # A load already running when the change landed read what it depends on before it, so the next request
             # starts another.
             self.wait_until(lambda: self.get() and self.lists() >= number, f"reload {number}")
+
+    def test_other_files_in_the_home_folder_dont_read_the_list_again(self) -> None:
+        # The home folder changes with every shell's history and every upload; only the paths add-ons installed
+        # outside Valve Oil use count.
+        self.printer.path("/home/qidi").mkdir(parents=True, exist_ok=True)
+        self.start()
+        self.get()
+        self.printer.write("/home/qidi/.bash_history", "ls\n")
+        self.printer.path("/home/qidi/printer_data/gcodes").mkdir(parents=True, exist_ok=True)
+        os.utime(self.printer.path("/home/qidi"), (9, 9))
+        self.get()
+        # A reload runs beside the answer; give one the time to show.
+        time.sleep(1)
+        self.get()
+        self.assertEqual(self.lists(), 1)
 
     def test_the_list_is_kept_across_starts_until_what_it_reads_changes(self) -> None:
         # addons.sh list takes seconds of the printer's CPU, so a start doesn't run it when the list kept from the last
@@ -137,7 +156,8 @@ class Addons(AddonsCase):
         self.assertEqual(self.lists(), 3)
 
     def test_an_installed_addons_service_state_is_read_when_asked_for(self) -> None:
-        # The list's service state is as old as the list; each answer reads it from systemd again, for all at once.
+        # The list's service state is as old as the list; answers read it from systemd again, for all at once, once
+        # the states they kept are 9 s old.
         listed = [entry("octoeverywhere"), {**entry("tailscale", "installed"), "service": {"name": "tailscaled",
                                                                                            "active": "active"}},
                   {**entry("zerotier", "installed"), "service": {"name": "zerotier-one", "active": "active"}}]
@@ -149,26 +169,59 @@ class Addons(AddonsCase):
             return [item["service"] and item["service"]["active"] for item in self.get()[1]["addons"]]
 
         self.assertEqual(states(), [None, "active", "inactive"])
+        reads = len(self.printer.calls("systemctl"))
         self.printer.set_fake_state("systemctl", {"units": {"tailscaled.service": "failed",
                                                             "zerotier-one.service": "activating"}})
+        self.assertEqual(states(), [None, "active", "inactive"])
+        self.assertEqual(len(self.printer.calls("systemctl")), reads)
+        time.sleep(SERVICE_STATES_SECONDS * self.time_scale * 1.1)
         self.assertEqual(states(), [None, "failed", "activating"])
         self.assertEqual(self.printer.calls("systemctl")[-1],
                          ["systemctl", "is-active", "tailscaled.service", "zerotier-one.service"])
         self.assertEqual(self.lists(), 1)
 
+    def test_an_addon_change_reads_the_service_states_again(self) -> None:
+        listed = [{**entry("tailscale", "installed"), "service": {"name": "tailscaled", "active": "active"}}]
+        self.printer.set_fake_state("addons.sh", {"list": {"addons": listed}})
+        self.printer.set_fake_state("systemctl", {"units": {"tailscaled.service": "active"}})
+        self.start()
+        self.assertEqual(self.get()[1]["addons"][0]["service"]["active"], "active")
+        self.printer.set_fake_state("systemctl", {"units": {"tailscaled.service": "inactive"}})
+        status, body = self.post("/api/addons/tailscale/remove")
+        self.assertEqual(status, 202)
+        self.wait_until(lambda: self.get()[1]["job"]["state"] != "running", "the change finished")
+        self.assertEqual(self.get()[1]["addons"][0]["service"]["active"], "inactive")
+
     def test_printer_busy_follows_prints_and_calibrations_but_not_heaters(self) -> None:
+        # The page's answer shows a print state at most 2 s old.
         self.start()
         for print_state, idle_state, busy in (("printing", "Printing", True), ("paused", "Idle", True),
                                               ("standby", "Printing", True), ("standby", "Ready", False),
                                               ("complete", "Idle", False)):
             self.moonraker.objects = {"print_stats": {"state": print_state}, "idle_timeout": {"state": idle_state}}
             with self.subTest(print_state=print_state, idle_state=idle_state):
+                time.sleep(SHOWN_PRINT_STATE_SECONDS * self.time_scale * 1.1)
                 self.assertEqual(self.get()[1]["printer_busy"], busy)
         self.assertIn(("GET", "/printer/objects/query?print_stats=state&idle_timeout=state", ""),
                       self.moonraker.requests)
         # A Moonraker that doesn't answer doesn't block: a stopped Klipper can't be printing.
         self.moonraker.stop_http()
+        time.sleep(SHOWN_PRINT_STATE_SECONDS * self.time_scale * 1.1)
         self.assertFalse(self.get()[1]["printer_busy"])
+
+    def test_answers_close_together_share_one_print_state(self) -> None:
+        self.start()
+        query = ("GET", "/printer/objects/query?print_stats=state&idle_timeout=state", "")
+        self.get()
+        asked = self.moonraker.requests.count(query)
+        self.get()
+        self.get()
+        self.assertEqual(self.moonraker.requests.count(query), asked)
+        # An action still asks Klipper first.
+        self.moonraker.objects = {"print_stats": {"state": "printing"}, "idle_timeout": {"state": "Printing"}}
+        status, _ = self.post("/api/addons/octoeverywhere/install")
+        self.assertEqual(status, 409)
+        self.assertEqual(self.moonraker.requests.count(query), asked + 1)
 
     def test_unknown_paths_and_methods(self) -> None:
         self.start()

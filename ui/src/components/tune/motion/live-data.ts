@@ -4,12 +4,14 @@
 import { levelLog, TRACE_SCALE, type SpectrumFrame, type TracesFrame } from './live-protocol'
 
 export const TRACE_SECONDS = 2.5
-/** Waterfall rows kept: 20 s of 10 spectra a second. */
-export const WATERFALL_ROWS = 200
+/** Waterfall rows kept: the 10 s of 10 spectra a second the waterfall shows. */
+export const WATERFALL_ROWS = 100
 /** The level meters' window, in seconds. */
 const RMS_SECONDS = 0.4
 /** How fast the drawn spectrum follows a new frame, in seconds. */
 const EASE_SECONDS = 0.07
+/** An easing step under this (log10 of power, a few thousandths of a pixel) has arrived: it snaps to the frame. */
+const EASED = 1e-4
 /** A running test's response keeps the largest power within this of the excitation frequency. */
 export const RESPONSE_HALF_WIDTH = 1.5
 
@@ -45,7 +47,10 @@ export class LiveData {
   shown: Record<Plane, Float32Array> = { x: new Float32Array(0), y: new Float32Array(0), z: new Float32Array(0), sum: new Float32Array(0) }
   /** The highest of the sum's levels since peak hold was reset, as log10 of power. */
   hold: Float32Array = new Float32Array(0)
-  /** The waterfall's rows (the sum's levels), oldest overwritten first; `rowCount` counts every row taken. */
+  /**
+   * The waterfall's rows (the sum's levels), oldest overwritten first; `rowCount` counts every row taken. Each is a
+   * copy, so a row doesn't keep the whole message it came in alive.
+   */
   rows: (Uint16Array | null)[] = new Array(WATERFALL_ROWS).fill(null)
   rowCount = 0
   /** Each axis's last seconds in mm/s², a ring written at `written`. */
@@ -63,8 +68,12 @@ export class LiveData {
   trackResponse = false
   /** Frozen: frames are still taken, the drawing stays as it is. */
   frozen = false
+  /** Called when anything drawn changes, so the scope's animation frame runs again. */
+  onChange: (() => void) | null = null
   private target: Record<Plane, Float32Array> = { x: new Float32Array(0), y: new Float32Array(0), z: new Float32Array(0), sum: new Float32Array(0) }
   private lastTick = 0
+  /** Bins the drawing reads, which are the only ones eased. */
+  private eased = 0
 
   get bins() {
     return this.spectrum?.sum.length ?? 0
@@ -87,14 +96,19 @@ export class LiveData {
       for (let i = 0; i < n; i++) t[i] = levelLog(src[i])
       if (fresh) this.shown[p].set(t)
     }
+    if (fresh) this.eased = n
     if (this.hold.length !== n) this.hold = new Float32Array(n).fill(-Infinity)
     const sum = this.target.sum
     for (let i = 0; i < n; i++) if (sum[i] > this.hold[i]) this.hold[i] = sum[i]
     this.spectrum = f
     this.version++
-    this.rows[this.rowCount % WATERFALL_ROWS] = f.sum
+    const slot = this.rowCount % WATERFALL_ROWS
+    let row = this.rows[slot]
+    if (!row || row.length !== n) row = this.rows[slot] = new Uint16Array(n)
+    row.set(f.sum)
     this.rowCount++
     if (this.trackResponse && f.freq != null) this.addResponse(f)
+    this.onChange?.()
   }
 
   private addResponse(f: SpectrumFrame) {
@@ -145,32 +159,53 @@ export class LiveData {
       this.rms[a] = win ? Math.sqrt(s / win) : 0
       this.rmsPeak[a] = Math.max(this.rms[a], this.rmsPeak[a] * 0.94)
     }
+    this.onChange?.()
   }
 
-  /** Eases the drawn spectrum towards the newest frame; call once per animation frame. */
-  tick(now: number) {
-    const dt = this.lastTick ? Math.min(0.25, (now - this.lastTick) / 1000) : 1
+  /**
+   * Eases the drawn spectrum towards the newest frame; call once per animation frame, with the frame's own step when
+   * the caller keeps one. Only bins below `upTo` are eased, since nothing reads the rest. Returns whether it's still
+   * moving: once every step is too small to see, the drawn spectrum snaps to the frame and stays.
+   */
+  tick(now: number, dt?: number, upTo = Infinity): boolean {
+    if (dt == null) dt = this.lastTick ? Math.min(0.25, (now - this.lastTick) / 1000) : 1
     this.lastTick = now
-    if (this.frozen) return
+    if (this.frozen) return false
+    const n = Math.min(this.shown.sum.length, upTo)
+    // Bins the drawing didn't read until now start at the frame.
+    if (n > this.eased) for (const p of PLANES) this.shown[p].set(this.target[p].subarray(this.eased, n), this.eased)
+    this.eased = n
     const k = 1 - Math.exp(-dt / EASE_SECONDS)
+    let most = 0
     for (const p of PLANES) {
       const s = this.shown[p]
       const t = this.target[p]
-      for (let i = 0; i < s.length; i++) s[i] += (t[i] - s[i]) * k
+      for (let i = 0; i < n; i++) {
+        const step = (t[i] - s[i]) * k
+        s[i] += step
+        if (step > most) most = step
+        else if (-step > most) most = -step
+      }
     }
+    if (most >= EASED) return true
+    for (const p of PLANES) this.shown[p].set(this.target[p].subarray(0, n))
+    return false
   }
 
   /** The stream stopped: the levels fall to nothing rather than stay at their last reading. */
   quiet() {
     for (const a of ['x', 'y', 'z'] as const) this.rms[a] = this.rmsPeak[a] = 0
+    this.onChange?.()
   }
 
   resetHold() {
     this.hold.fill(-Infinity)
+    this.onChange?.()
   }
 
   clearResponse() {
     this.response = null
+    this.onChange?.()
   }
 
   /** Forgets everything, as after a reconnect to a different stream. */
@@ -184,5 +219,6 @@ export class LiveData {
       this.traces[a].fill(0)
       this.rms[a] = this.rmsPeak[a] = 0
     }
+    this.onChange?.()
   }
 }

@@ -10,7 +10,7 @@ use super::qbox::BoxAction;
 use super::{Action, Tab};
 use crate::data::format;
 use crate::data::printer::{rate_text, trend, Heater, Klippy, Trend};
-use crate::data::qbox::{self, BoxState, EXTERNAL_SLOT};
+use crate::data::qbox::{BoxState, EXTERNAL_SLOT};
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
@@ -29,13 +29,15 @@ const HEAT_TILE: f32 = 104.0;
 
 pub fn draw(ui: &mut Ui<Action>, s: &State) {
     let c = CONTENT;
-    let b = qbox::derive(&s.printer, s.filament_list.as_ref());
+    // Derived once a frame: the loaded card's buttons need the whole model, the rest its Box state.
+    let model = crate::data::box_model::derive(s);
+    let b = &model.base;
     let (heaters_row, rest) = c.split_top(HEATER_ROW, GAP);
     let fans = crate::data::control::fans(&s.printer);
     let box_heat = b.climates.iter().any(|c| c.target.is_some_and(|t| t > 0.0));
     let middle = if !fans.is_empty() || box_heat {
         let (middle, strip) = rest.split_bottom(STRIP_ROW, GAP);
-        fans_strip(ui, strip, s, &b, &fans);
+        fans_strip(ui, strip, s, b, &fans);
         middle
     } else {
         rest
@@ -44,7 +46,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
     let third = (c.w - 2.0 * GAP) / 3.0;
     let (last, loaded) = middle.split_right(third, GAP);
     last_print(ui, last, s);
-    loaded_card(ui, loaded, s, &b);
+    loaded_card(ui, loaded, s, &model);
 }
 
 /// The heater tiles, one column each (three on a Max 4: nozzle, bed, chamber), and Preheat, or Cool down while any
@@ -119,7 +121,8 @@ fn idle_tile(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     let base = baseline(inner.y + 27.0, 30.0, 30.0);
     let reading = temp.map_or("—".to_string(), |v| format!("{v:.0}°"));
     let log = s.printer.logs.get(&h.object);
-    let doing = match log.and_then(|l| trend(&l.temps, target)) {
+    let trend = log.and_then(|l| trend(&l.temps, target));
+    let doing = match trend {
         Some(Trend::Holding) => ui.tr("Holding").to_string(),
         Some(Trend::Eta(secs)) => match s.language() {
             crate::data::i18n::Language::English => format!("Heating · {}", format::duration(secs, s.language())),
@@ -137,7 +140,7 @@ fn idle_tile(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     let doing = if ui.measure(&doing, &small) <= room {
         doing
     } else {
-        match log.and_then(|l| trend(&l.temps, target)) {
+        match trend {
             Some(Trend::Eta(secs)) => format::duration(secs, s.language()),
             Some(Trend::Rate(r)) => rate_text(r),
             _ => doing,
@@ -241,16 +244,10 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
         );
     }
     let ready = s.printer.klippy == Klippy::Ready && !s.printer.job_active();
-    let first = (buttons.w - 8.0) * 1.4 / 2.4;
+    let repeat = Label::new(ui.tr("Print again"), 16.0).icon(Icon::RotateCcw, 18.0);
+    let first = ((buttons.w - 8.0) * 1.4 / 2.4).max(repeat.width(ui));
     let (again, files) = buttons.split_left(first, 8.0);
-    widgets::button(
-        ui,
-        again,
-        ButtonKind::Primary,
-        Label::new(ui.tr("Print again"), 16.0).icon(Icon::RotateCcw, 18.0),
-        Action::PrintAgain(job.filename.clone()),
-        ready,
-    );
+    widgets::button(ui, again, ButtonKind::Primary, repeat, Action::PrintAgain(job.filename.clone()), ready);
     widgets::button(
         ui,
         files,
@@ -263,7 +260,8 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
 
 /// The mockups' `LoadedGauge`: the filament feeding the toolhead, its spool, what's left on it when Spoolman knows,
 /// and Unload.
-fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState) {
+fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, model: &crate::data::box_model::BoxModel) {
+    let b = &model.base;
     let t = ui.theme;
     let (ink, ink_2, ink_3) = (t.ink, t.ink_2, t.ink_3);
     widgets::card(ui, r);
@@ -341,13 +339,12 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState) {
     let _ = y;
     // Only what fits where the filament is, as the Box tab shows it: Unload and Eject at the toolhead. With nothing
     // loaded, the Box tab, where every slot loads; with no Box, the external spool's Load or Unload.
-    let model = crate::data::box_model::derive(s);
     let row = Rect::new(inner.x, inner.bottom() - 44.0, inner.w, 44.0);
     let shown_slot = slot.map(|sl| sl.index).or((b.box_count == 0).then_some(EXTERNAL_SLOT));
     let mut buttons: Vec<(&str, Icon, BoxAction, bool)> = Vec::new();
     if let Some(sl) = shown_slot.and_then(|i| model.slot(i)) {
-        let shown = crate::data::box_model::shown_buttons(&model, sl);
-        let a = crate::data::box_model::slot_actions(&model, sl);
+        let shown = crate::data::box_model::shown_buttons(model, sl);
+        let a = crate::data::box_model::slot_actions(model, sl);
         if shown.load {
             buttons.push(("Load", Icon::ArrowDownToLine, BoxAction::Load(sl.index), a.load));
         }

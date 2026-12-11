@@ -135,22 +135,47 @@ fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintVi
     let message = s.printer.text("print_stats", "message").trim().to_string();
     let resuming = s.printer.get("vo_pause_timeout", "resuming").as_bool() == Some(true);
     let paused = job.state == JobState::Paused && !resuming;
-    if let Some(reason) = pause_reason(s).filter(|_| paused) {
+    if let Some(reason) = paused.then(|| pause_reason(s)).flatten() {
         pause_card(ui, tiles, &reason);
     } else if paused && !message.is_empty() {
         message_box(ui, tiles, &message, false);
     } else {
-        let tile_w = (inner.w - 3.0 * 8.0) / 4.0;
-        for (i, (k, v, unit, sub)) in live_tiles(s, job, meta).iter().enumerate() {
-            live_tile(ui, Rect::new(inner.x + i as f32 * (tile_w + 8.0), tiles.y, tile_w, 77.0), k, v, unit, sub);
+        let values = live_tiles(s, job, meta);
+        let minimum: Vec<f32> = values
+            .iter()
+            .map(|(k, _, _, sub)| {
+                20.0 + ui
+                    .measure(&k.to_uppercase(), &widgets::SECTION_LABEL)
+                    .max(ui.measure(sub, &TextStyle::new(13.0, 400)))
+            })
+            .collect();
+        let widths = widgets::row_widths(inner.w - 3.0 * 8.0, &minimum);
+        let mut x = inner.x;
+        for ((k, v, unit, sub), width) in values.iter().zip(widths) {
+            live_tile(ui, Rect::new(x, tiles.y, width, tiles.h), k, v, unit, sub);
+            x += width + 8.0;
         }
     }
 
     // Pause or Resume, Tune, Cancel.
     let row = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
-    let w = (row.w - 2.0 * GAP) / 3.0;
-    pause_button(ui, Rect::new(row.x, row.y, w, row.h), s, job, view);
-    tune_cancel(ui, Rect::new(row.x + w + GAP, row.y, row.w - w - GAP, row.h), s);
+    let ready = s.printer.klippy == crate::data::printer::Klippy::Ready;
+    let pause = pause_control(ui, s, job, view);
+    widgets::button_row(
+        ui,
+        row,
+        GAP,
+        &[
+            pause,
+            (
+                ButtonKind::Plain,
+                Label::new(ui.tr("Tune"), 16.0).icon(Icon::SlidersHorizontal, 20.0),
+                Action::Tune,
+                ready,
+            ),
+            (ButtonKind::Danger, Label::new(ui.tr("Cancel"), 16.0).icon(Icon::X, 20.0), Action::Cancel, ready),
+        ],
+    );
 }
 
 /// The mockups' `ThumbFill` in `pic` (150 square): the slicer's picture faded, filled in from the bottom up to
@@ -184,7 +209,12 @@ pub fn thumb_fill(ui: &mut Ui<Action>, pic: Rect, s: &State, filename: &str, fra
 }
 
 /// Pause, or while paused Resume, or "Resuming…" from the tap until Klipper's resume ends (VO UI's job card).
-pub fn pause_button(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintView) {
+fn pause_control(
+    ui: &Ui<Action>,
+    s: &State,
+    job: &Job,
+    view: &PrintView,
+) -> (ButtonKind, Label<'static>, Action, bool) {
     let ready = s.printer.klippy == crate::data::printer::Klippy::Ready;
     let paused = job.state == JobState::Paused;
     let resuming =
@@ -196,17 +226,26 @@ pub fn pause_button(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &P
     } else {
         (Label::new(ui.tr("Pause"), 16.0).icon(Icon::Pause, 20.0), Action::Pause, ButtonKind::Plain)
     };
-    widgets::button(ui, r, kind, label, action, ready && !resuming);
+    (kind, label, action, ready && !resuming)
 }
 
 /// Tune and Cancel side by side in `r`, 12 apart. Holding Cancel cancels at once; a tap asks first.
 pub fn tune_cancel(ui: &mut Ui<Action>, r: Rect, s: &State) {
     let ready = s.printer.klippy == crate::data::printer::Klippy::Ready;
-    let w = (r.w - GAP) / 2.0;
-    let tune = Label::new(ui.tr("Tune"), 16.0).icon(Icon::SlidersHorizontal, 20.0);
-    widgets::button(ui, Rect::new(r.x, r.y, w, r.h), ButtonKind::Plain, tune, Action::Tune, ready);
-    let cancel = Label::new(ui.tr("Cancel"), 16.0).icon(Icon::X, 20.0);
-    widgets::button(ui, Rect::new(r.x + w + GAP, r.y, w, r.h), ButtonKind::Danger, cancel, Action::Cancel, ready);
+    widgets::button_row(
+        ui,
+        r,
+        GAP,
+        &[
+            (
+                ButtonKind::Plain,
+                Label::new(ui.tr("Tune"), 16.0).icon(Icon::SlidersHorizontal, 20.0),
+                Action::Tune,
+                ready,
+            ),
+            (ButtonKind::Danger, Label::new(ui.tr("Cancel"), 16.0).icon(Icon::X, 20.0), Action::Cancel, ready),
+        ],
+    );
 }
 
 /// Klipper's message in a warning box (red for an error), as many lines as fit.
@@ -330,7 +369,7 @@ fn live_tiles(s: &State, job: &Job, meta: Option<&FileMeta>) -> [(String, String
     let fan = p.num(part, "speed").map_or("—".to_string(), |v| format!("{:.0}", v * 100.0));
     let aux = p
         .num("fan_generic auxiliary_cooling_fan", "speed")
-        .map_or(String::new(), |v| format!("{} {:.0}%", crate::data::i18n::text(s.language(), "Aux"), v * 100.0));
+        .map_or(String::new(), |v| format!("{} {:.0}%", crate::data::i18n::text(s.language(), "Aux fan"), v * 100.0));
     [
         (
             crate::data::i18n::text(s.language(), "Speed").into(),

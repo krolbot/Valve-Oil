@@ -18,8 +18,8 @@ mod remote;
 mod spoolman;
 mod web;
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 use vo_http::{ActionCheck, HttpError, Reply, Request, Server};
@@ -79,9 +79,33 @@ impl From<HttpError> for Refusal {
     }
 }
 
-/// Moonraker's HTTP API.
+/// How old a print state the pages are shown may be. Starting a change reads it again.
+const SHOWN_STATE_SECONDS: f64 = 2.0;
+
+/// Moonraker's HTTP API through one client for the whole service, whose connections are kept open between requests.
 pub fn moonraker() -> Client {
-    Client::new(&vo_common::net::local(vo_moonraker::URL))
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| Client::new(&vo_common::net::local(vo_moonraker::URL)))
+        .clone()
+}
+
+/// The print state ([`MOONRAKER_PRINT_STATS`]'s `status`) for a page, read at most [`SHOWN_STATE_SECONDS`] ago, so the
+/// add-on list and the Spoolman card polled together ask Moonraker once; None when Moonraker didn't answer.
+pub fn shown_print_state() -> Option<Value> {
+    static LAST: Mutex<Option<(Instant, Option<Value>)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((at, state)) = last.as_ref() {
+        if at.elapsed() < vo_common::clock::seconds(SHOWN_STATE_SECONDS) {
+            return state.clone();
+        }
+    }
+    let state = moonraker()
+        .get_json(MOONRAKER_PRINT_STATS, Duration::from_secs(2))
+        .ok()
+        .map(|answer| answer["result"]["status"].clone());
+    *last = Some((Instant::now(), state.clone()));
+    state
 }
 
 /// Whether a print is running or paused, or Klipper is running G-code, such as a calibration, which idle_timeout
@@ -165,7 +189,10 @@ impl Service {
         }
         let mut body = Map::new();
         body.insert("busy".into(), json!(self.jobs.busy()));
-        body.insert("printer_busy".into(), json!(printer_busy()));
+        body.insert(
+            "printer_busy".into(),
+            json!(shown_print_state().is_some_and(|status| busy_state(&status))),
+        );
         body.insert(
             "addons".into(),
             Value::Array(entries.into_iter().map(Value::Object).collect()),

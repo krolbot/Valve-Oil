@@ -425,29 +425,48 @@ impl Server {
             }
         }
         let history = self.account.history();
+        /// What the page is told once the session is its own.
+        enum Told {
+            Ended(Reason),
+            Locked,
+            Attached(Vec<u8>),
+        }
         {
-            let mut inner = session.lock();
-            // A shell that exited between `find` and here: the page is told it ended, as its own page was.
-            if let Some(reason) = inner.ended {
-                let _ = page.peer.send_json(&ended_message(reason));
-                return;
-            }
-            if let Some(other) = inner.peer.take() {
-                if other.id != page.peer.id {
-                    let _ = other.send_json(&json!({"type": "elsewhere"}));
-                    other.close_with(1000);
+            // No output comes between what is replayed and what follows it.
+            let _sending = session.sending();
+            let (other, told) = {
+                let mut inner = session.lock();
+                // A shell that exited between `find` and here: the page is told it ended, as its own page was.
+                if let Some(reason) = inner.ended {
+                    (None, Told::Ended(reason))
+                } else {
+                    let other = inner.peer.take().filter(|other| other.id != page.peer.id);
+                    inner.peer = Some(Arc::clone(&page.peer));
+                    inner.detached_since = None;
+                    let told = if inner.locked {
+                        Told::Locked
+                    } else {
+                        Told::Attached(Session::replay(&inner))
+                    };
+                    (other, told)
                 }
+            };
+            if let Some(other) = other {
+                let _ = other.send_json(&json!({"type": "elsewhere"}));
+                other.close_with(1000);
             }
-            inner.peer = Some(Arc::clone(&page.peer));
-            inner.detached_since = None;
-            if inner.locked {
-                let _ = page.peer.send_json(&json!({"type": "locked"}));
-            } else {
-                let attached = json!({"type": "attached", "session": session.key, "history": history});
-                if page.peer.send_json(&attached).is_ok() {
-                    let replay = Session::replay(&inner);
-                    if !replay.is_empty() {
-                        let _ = page.peer.send_binary(replay);
+            match told {
+                Told::Ended(reason) => {
+                    let _ = page.peer.send_json(&ended_message(reason));
+                    return;
+                }
+                Told::Locked => {
+                    let _ = page.peer.send_json(&json!({"type": "locked"}));
+                }
+                Told::Attached(replay) => {
+                    let attached = json!({"type": "attached", "session": session.key, "history": history});
+                    if page.peer.send_json(&attached).is_ok() && !replay.is_empty() {
+                        let _ = page.peer.send_binary(&replay);
                     }
                 }
             }
@@ -515,17 +534,15 @@ impl Server {
             log(&format!("a shell ended ({} running)", state.sessions.len()));
             self.note_idle(&mut state);
         }
-        let peer = {
+        let (peer, reason) = {
             let mut inner = session.lock();
             let reason = inner.ending.unwrap_or(Reason::Exit(code));
             inner.ended = Some(reason);
-            let peer = inner.peer.take();
-            if let Some(peer) = &peer {
-                let _ = peer.send_json(&ended_message(reason));
-            }
-            peer
+            (inner.peer.take(), reason)
         };
-        drop(peer);
+        if let Some(peer) = peer {
+            let _ = peer.send_json(&ended_message(reason));
+        }
     }
 
     fn running(&self, session: &Arc<Session>) -> bool {
@@ -584,10 +601,16 @@ impl Server {
                 log("a shell no page showed for 10 minutes was ended");
                 self.end(session, Reason::Detached);
             } else if lock_now {
-                let mut inner = session.lock();
-                inner.locked = true;
-                if let Some(peer) = &inner.peer {
-                    let _ = peer.send_json(&json!({"type": "locked"}));
+                let peer = {
+                    let mut inner = session.lock();
+                    inner.locked = true;
+                    inner.peer.clone()
+                };
+                if let Some(peer) = peer {
+                    // From a thread of its own, so a page that stopped reading doesn't hold up the timers.
+                    std::thread::spawn(move || {
+                        let _ = peer.send_json(&json!({"type": "locked"}));
+                    });
                 }
                 log("a shell locked after 30 minutes without typing");
             }

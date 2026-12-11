@@ -46,7 +46,7 @@ Choose the screensaver under **Screensaver** in the same places:
 | **Stats** | Hours printed, filament used, and prints since the first print in the history, with this week's hours. |
 | **Rain** | Lines from the last print's G-code running down the screen. |
 
-Every one but **Off** keeps moving, so nothing stays lit in one place long enough to burn into the screen. **Clock**, **Gallery**, **Spools**, and **Stats** drift a few pixels each minute and swap sides as they go. One with nothing to show yet, such as **Gallery** before any print has finished, shows the clock.
+Every one but **Off** keeps moving, so nothing stays lit in one place long enough to burn into the screen. **Clock** glides across the screen and bounces off its edges. **Gallery**, **Spools**, and **Stats** drift a few pixels each minute and swap sides as they go. One with nothing to show yet, such as **Gallery** before any print has finished, shows the clock.
 
 ## Moving an axis that isn't homed
 

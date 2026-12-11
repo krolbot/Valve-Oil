@@ -151,13 +151,15 @@ mod tests {
         assert_eq!(pace.due(), None);
     }
 
-    /// The event loop's sampling, drawing, and waking, as `App::run` does them, over events at times from `t0`: the
+    /// The event loop's timers, sampling, drawing, and waking, as `App::run` does them, over events at times from `t0`: the
     /// times frames were drawn at, until `until`.
     fn frames(app: &mut App, t0: Instant, events: Vec<(u64, Event)>, until: u64) -> Vec<u64> {
         let mut events = events.into_iter().peekable();
         let mut now = t0;
         let mut drawn = Vec::new();
         loop {
+            app.timers(now);
+            app.clock_tick(now);
             app.sample_if_due(now);
             if app.draw_if_due(now) {
                 drawn.push((now - t0).as_millis() as u64);
@@ -254,6 +256,77 @@ mod tests {
         ];
         let drawn = frames(&mut app, t0, events, 999);
         assert_eq!(drawn, [0, 150, 180], "the press and the tap show at once, and nothing is left for 500 ms");
+    }
+
+    fn app_on(t0: Instant, fixture: &str) -> App {
+        let mut app = app(t0);
+        let (state, view) = crate::fixture::load(&Path::new("tests/fixtures").join(fixture)).unwrap();
+        app.state = state;
+        app.view = view;
+        app
+    }
+
+    #[test]
+    fn a_drag_draws_at_most_once_a_panel_frame_and_ends_where_the_finger_did() {
+        let t0 = Instant::now();
+        let mut app = app_on(t0, "print-setup-external.json");
+        let touch = |at: u64, t: Touch| (at, Event::Touch(t, t0 + ms(at)));
+        // Down, then a report every 4 ms, 2 px up each, and up where the last report was.
+        let mut events = vec![touch(100, Touch::Down(600.0, 400.0))];
+        events.extend((1..=50).map(|i| touch(100 + i * 4, Touch::Move(600.0, 400.0 - i as f32 * 2.0))));
+        events.push(touch(310, Touch::Up(600.0, 300.0)));
+        let drawn = frames(&mut app, t0, events, 400);
+        let during: Vec<u64> = drawn.iter().copied().filter(|&t| t > 100 && t < 310).collect();
+        assert!(during.len() >= 5, "the drag shows as it goes: {drawn:?}");
+        assert!(during.windows(2).all(|w| w[1] - w[0] >= 16), "at most one frame each 16 ms: {drawn:?}");
+        // As far as one drag over the whole way scrolls it, to the column's end.
+        let mut whole = app_on(t0, "print-setup-external.json");
+        whole.gestured(crate::panel::touch::Gesture::Press(600.0, 400.0));
+        whole.gestured(crate::panel::touch::Gesture::Drag { from: (600.0, 400.0), to: (600.0, 300.0) });
+        let end = whole.view.setup.as_ref().unwrap().scroll;
+        assert!(end > 50.0);
+        assert_eq!(app.view.setup.as_ref().unwrap().scroll, end, "scrolled as far as the finger moved");
+    }
+
+    #[test]
+    fn the_light_preview_holds_still_while_printing() {
+        let t0 = Instant::now();
+        let mut app = app_on(t0, "control-lights.json");
+        app.state.printer.merge(&json!({"gcode_macro VO_LIGHT_EFFECT": {"effect": "rainbow"}}));
+        assert!(app.light_animating(), "a moving effect animates between prints");
+        let drawn = frames(&mut app, t0, Vec::new(), 300);
+        assert_eq!(drawn, [0, 75, 150, 225, 300], "every 75 ms");
+        app.view.control.light_picker = true;
+        assert!(app.light_animating(), "the effect picker animates between prints");
+        app.state.printer.merge(&json!({"print_stats": {"state": "printing", "filename": "a.gcode"}}));
+        assert!(!app.light_animating(), "nothing animates while printing");
+        let t1 = t0 + ms(300);
+        let drawn = frames(&mut app, t1, Vec::new(), 2000);
+        assert!(drawn.len() <= 3, "only the second's sample draws: {drawn:?}");
+        // And what a frame shows doesn't move with the time, within a minute of the top bar's clock.
+        app.state.now = 1796589130.0;
+        let look = crate::screens::Look::new(&app.state.identity);
+        let fonts = crate::gfx::text::Fonts::new();
+        let a = crate::screens::build(&app.state, &look, &app.view, &fonts, None);
+        app.state.now += 0.6;
+        let b = crate::screens::build(&app.state, &look, &app.view, &fonts, None);
+        let hashes =
+            |f: &crate::ui::frame::Frame<crate::screens::Action>| f.items.iter().map(|i| i.hash).collect::<Vec<_>>();
+        assert_eq!(hashes(&a), hashes(&b));
+    }
+
+    #[test]
+    fn the_clock_screensaver_draws_four_frames_a_second_with_the_updates_among_them() {
+        let t0 = Instant::now();
+        let mut app = app_on(t0, "saver-clock.json");
+        app.view.standby = true;
+        // Klipper's updates once a second, 400 ms into each, as a print's status would come.
+        let events = (0..4).map(|n| (400 + n * 1000, status(n))).collect();
+        let drawn = frames(&mut app, t0, events, 3999);
+        let wakes: Vec<u64> = drawn.iter().copied().filter(|&t| t >= 1400).collect();
+        // From the second update on, the Clock's frames follow it a quarter second apart: four frames a second, and the
+        // update's wake is one of them.
+        assert_eq!(wakes, [1400, 1650, 1900, 2150, 2400, 2650, 2900, 3150, 3400, 3650, 3900], "{drawn:?}");
     }
 
     #[test]

@@ -8,6 +8,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::paths::host;
@@ -70,9 +71,30 @@ pub fn name_from_link(target: &str) -> Option<String> {
     zone(name).map(|_| name.to_string())
 }
 
-/// The printer's zone name: the `/etc/localtime` link's, else `/etc/timezone`'s, when the printer knows it.
+/// The printer's zone name: the `/etc/localtime` link's, else `/etc/timezone`'s, when the printer knows it. Read again
+/// only when the link, the zone file it leads to, or `/etc/timezone` changed, as reading it parses the zone file.
 pub fn printer_zone_name() -> Option<String> {
-    zone_name_at(&host(LOCALTIME), &host(TIMEZONE))
+    type Key = (Option<PathBuf>, Option<(u64, i64, i64)>, Option<(u64, i64, i64)>);
+    static KEPT: Mutex<Option<(Key, Option<String>)>> = Mutex::new(None);
+    let (localtime, timezone) = (host(LOCALTIME), host(TIMEZONE));
+    let identity = |info: fs::Metadata| {
+        use std::os::unix::fs::MetadataExt;
+        (info.ino(), info.mtime(), info.mtime_nsec())
+    };
+    let key: Key = (
+        fs::read_link(&localtime).ok(),
+        fs::metadata(&localtime).ok().map(identity),
+        fs::metadata(&timezone).ok().map(identity),
+    );
+    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((kept_key, name)) = kept.as_ref() {
+        if *kept_key == key {
+            return name.clone();
+        }
+    }
+    let name = zone_name_at(&localtime, &timezone);
+    *kept = Some((key, name.clone()));
+    name
 }
 
 fn zone_name_at(localtime: &Path, timezone: &Path) -> Option<String> {
@@ -140,9 +162,22 @@ pub fn twelve_hour(country: &str) -> bool {
 }
 
 /// The country of the zone `name`, as `zone.tab` lists it, else the first `zone1970.tab` gives it; None for a zone
-/// neither lists, such as UTC.
+/// neither lists, such as UTC. The last answer is kept while both tables stay the same.
 pub fn country(name: &str) -> Option<String> {
-    country_in(&host(ZONEINFO), name)
+    type Key = (String, Option<SystemTime>, Option<SystemTime>);
+    static KEPT: Mutex<Option<(Key, Option<String>)>> = Mutex::new(None);
+    let root = host(ZONEINFO);
+    let modified = |table: &str| fs::metadata(root.join(table)).and_then(|info| info.modified()).ok();
+    let key: Key = (name.to_string(), modified("zone.tab"), modified("zone1970.tab"));
+    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((kept_key, country)) = kept.as_ref() {
+        if *kept_key == key {
+            return country.clone();
+        }
+    }
+    let country = country_in(&root, name);
+    *kept = Some((key, country.clone()));
+    country
 }
 
 fn country_in(root: &Path, name: &str) -> Option<String> {

@@ -8,32 +8,50 @@
 //! the disk. Only the program's read-only mappings are dropped, and only those holding nothing but the file's own
 //! bytes, so nothing the process wrote is lost.
 
-/// Drops the program's read-only pages from this process. Returns the kilobytes that were resident in them.
+/// Drops the program's read-only pages from this process. Returns the kilobytes that were resident in them when
+/// `measure` asks (for the log), else 0.
+///
+/// The program's mappings don't change once it has started, so `/proc/self/smaps`, which the kernel builds by walking
+/// every mapping's pages, is read the first time to find them, and again only to measure.
 #[cfg(target_os = "linux")]
-pub fn trim_program() -> u64 {
+pub fn trim_program(measure: bool) -> u64 {
+    static RANGES: std::sync::OnceLock<Vec<(usize, usize)>> = std::sync::OnceLock::new();
+    if let Some(ranges) = RANGES.get().filter(|_| !measure) {
+        for &(start, end) in ranges {
+            // SAFETY: as below; the ranges are the program's own read-only mappings found the first time.
+            unsafe { libc::madvise(start as *mut libc::c_void, end - start, libc::MADV_DONTNEED) };
+        }
+        return 0;
+    }
     let Ok(exe) = std::fs::read_link("/proc/self/exe") else { return 0 };
     let Ok(smaps) = std::fs::read_to_string("/proc/self/smaps") else { return 0 };
     let exe = exe.to_string_lossy();
     let mut dropped = 0;
+    let mut ranges = Vec::new();
     for (range, perms, path, rss, anonymous) in mappings(&smaps) {
-        if path != exe || perms.contains('w') || anonymous != 0 || rss == 0 {
+        if path != exe || perms.contains('w') || anonymous != 0 {
             continue;
         }
         let Some((start, end)) = range.split_once('-') else { continue };
         let (Ok(start), Ok(end)) = (usize::from_str_radix(start, 16), usize::from_str_radix(end, 16)) else {
             continue;
         };
+        ranges.push((start, end));
+        if rss == 0 {
+            continue;
+        }
         // SAFETY: the range is one of this process's own read-only, file-backed mappings holding only the file's
         // bytes; MADV_DONTNEED unmaps its pages, and the next access maps them again from the file.
         if unsafe { libc::madvise(start as *mut libc::c_void, end - start, libc::MADV_DONTNEED) } == 0 {
             dropped += rss;
         }
     }
+    let _ = RANGES.set(ranges);
     dropped
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn trim_program() -> u64 {
+pub fn trim_program(_measure: bool) -> u64 {
     0
 }
 

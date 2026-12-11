@@ -855,9 +855,13 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let (grid, bottom) = rest.split_bottom(68.0, 12.0);
     widgets::card(ui, bottom);
     let row = bottom.inset_xy(12.0, 8.0);
-    widgets::section_label(ui, row.x, row.center_y() - lh(11.0) / 2.0, ui.tr("Home"));
-    let mut x = row.x + 52.0 + 8.0;
-    let (axis_w, gap, all_w) = if show_unhomed { (48.0, 4.0, 52.0) } else { (64.0, 8.0, 96.0) };
+    let heading = ui.tr("Homing");
+    let heading_w = ui.measure(&heading.to_uppercase(), &widgets::SECTION_LABEL).max(52.0);
+    widgets::section_label(ui, row.x, row.center_y() - lh(11.0) / 2.0, heading);
+    let mut x = row.x + heading_w + 12.0;
+    let all_w = if show_unhomed { 52.0 } else { row_button_width(ui, "All", 16.0, 18.0, 12.0).max(96.0) };
+    let axis_w = if show_unhomed { 48.0 } else { (64.0 - (heading_w - 52.0 + all_w - 96.0) / 3.0).max(44.0) };
+    let gap = if show_unhomed { 4.0 } else { 8.0 };
     for (axis, cmd) in [("X", "G28 X"), ("Y", "G28 Y"), ("Z", "G28 Z")] {
         let r = Rect::new(x, row.y, axis_w, 52.0);
         widgets::button(ui, r, ButtonKind::Plain, Label::new(axis, 16.0), ui_act(Act::Home(cmd)), !busy);
@@ -877,6 +881,12 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         } else {
             row_button_width(ui, "Motors off", 15.0, 18.0, 16.0)
         };
+        let unhomed_w = if show_unhomed {
+            32.0 + ui.measure(ui.tr("No homing"), &TextStyle::new(15.0, CONTROL)) + 8.0
+        } else {
+            0.0
+        };
+        let mw = mw.min(right - all.right() - 8.0 - unhomed_w);
         let motors = Rect::new(right - mw, row.y, mw, 52.0);
         let can_off = !busy && control::steppers_on(p);
         if show_unhomed {
@@ -884,7 +894,7 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
                 ui,
                 motors,
                 ButtonKind::Plain,
-                Label::new(ui.tr("Motors off"), 15.0),
+                Label::new(ui.tr("Motors off"), 15.0).stacked(),
                 ui_act(Act::MotorsOff),
                 can_off,
             );
@@ -1384,6 +1394,17 @@ pub fn print_progress(s: &State) -> Option<f64> {
     (job.state.active() && s.printer.klippy == crate::data::printer::Klippy::Ready).then(|| job.progress())
 }
 
+/// The moment the effect previews show, in ms: now between prints, offset by 2250 ms so whole-minute fixture
+/// timestamps show every effect mid-cycle while live time sweeps smoothly. During a print the previews hold still at
+/// that mid-cycle moment, so the screen doesn't redraw them while it prints.
+pub fn led_time(now: f64, printing: bool) -> f64 {
+    if printing {
+        2250.0
+    } else {
+        now * 1000.0 + 2250.0
+    }
+}
+
 fn draw_led_strip(ui: &mut Ui<Action>, s: &State, r: Rect, effect: Option<Effect>, st: LightState) {
     let (inset, line) = (ui.theme.inset, ui.theme.line);
     ui.push(Step::Box {
@@ -1397,9 +1418,8 @@ fn draw_led_strip(ui: &mut Ui<Action>, s: &State, r: Rect, effect: Option<Effect
     let gap = 3.0;
     let seg_w = (r.w - pad * 2.0 - gap * (count as f32 - 1.0)) / count as f32;
     let seg_h = (r.h - pad * 2.0).max(4.0);
-    // Offset by 2250 ms so whole-minute fixture timestamps show every effect mid-cycle while live time sweeps smoothly.
-    let t_ms = s.now * 1000.0 + 2250.0;
     let progress = print_progress(s);
+    let t_ms = led_time(s.now, progress.is_some());
     for i in 0..count {
         let sx = r.x + pad + i as f32 * (seg_w + gap);
         let fill =

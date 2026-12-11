@@ -4,7 +4,7 @@ import { Activity, AudioWaveform, Axis3d, Infinity as BeltIcon, Vibrate } from '
 import { usePrinter } from '../../../state/printer'
 import type { ShakeTuneResult } from '../shaketune'
 import { MOTION_TOOLS, type MotionTool } from './motion-tools'
-import { summary } from './rail-summary'
+import { needsResult, summary } from './rail-summary'
 import { readResult, useResults } from './results'
 import { t, type MessageKey } from '../../../i18n'
 
@@ -35,10 +35,10 @@ export function ToolRail({ tool, onSelect, live, running }: { tool: MotionTool; 
   )
 }
 
-/** The newest result of a tool, read once. */
-function useNewest(tool: Exclude<MotionTool, 'live'>) {
+/** The newest result of a tool, read once; none is read while `wanted` is false. */
+function useNewest(tool: Exclude<MotionTool, 'live'>, wanted: boolean) {
   const { entries } = useResults(tool)
-  const path = entries[0]?.path ?? null
+  const path = wanted ? (entries[0]?.path ?? null) : null
   const [result, setResult] = useState<{ path: string; r: ShakeTuneResult } | null>(null)
   useEffect(() => {
     if (!path) return
@@ -55,8 +55,9 @@ function useNewest(tool: Exclude<MotionTool, 'live'>) {
 }
 
 function ToolValue({ tool }: { tool: Exclude<MotionTool, 'live'> }) {
-  const r = useNewest(tool)
   const cfg = usePrinter((s) => s.settings.input_shaper) as Record<string, unknown> | undefined
+  // A saved shaper is what the input shaper's summary shows, so its result file isn't downloaded for it.
+  const r = useNewest(tool, needsResult(tool, cfg))
   const text = summary(tool, r, cfg)
   return <span className="vl">{text ?? '—'}</span>
 }

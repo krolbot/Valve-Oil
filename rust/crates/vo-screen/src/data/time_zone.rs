@@ -34,8 +34,15 @@ pub fn region(name: &str) -> &str {
 
 /// The regions to pick from: the named ones that have zones, in order, then UTC.
 pub fn regions(zones: &[String]) -> Vec<&'static str> {
-    let mut out: Vec<&'static str> =
-        tz::REGIONS.iter().copied().filter(|r| zones.iter().any(|z| region(z) == *r)).collect();
+    // One pass over the zones, since the Time zone page asks every frame.
+    let mut present = vec![false; tz::REGIONS.len()];
+    for z in zones {
+        let r = region(z);
+        if let Some(i) = tz::REGIONS.iter().position(|named| *named == r) {
+            present[i] = true;
+        }
+    }
+    let mut out: Vec<&'static str> = tz::REGIONS.iter().zip(&present).filter(|(_, p)| **p).map(|(r, _)| *r).collect();
     out.push(UTC_REGION);
     out
 }
@@ -79,7 +86,7 @@ pub struct TimeZone {
     /// The clock being picked (`zone`, `12`, or `24`), and the printer's refusal of the last pick.
     pub clock_setting: Option<String>,
     pub clock_error: String,
-    /// Zones read for their clocks, kept while the screen runs.
+    /// Zones read for their clocks, kept while the Time zone page shows ([`TimeZone::forget_clocks`]).
     read: RefCell<HashMap<String, Option<Zone>>>,
 }
 
@@ -89,10 +96,22 @@ impl TimeZone {
         TimeZone { info: parse(v), loaded: true, ..TimeZone::default() }
     }
 
+    /// Lets go of the zones read for the Time zone page's clocks, all but the printer's own.
+    pub fn forget_clocks(&self) {
+        let mut read = self.read.borrow_mut();
+        if read.len() > 1 {
+            let own = self.info.as_ref().map(|i| i.zone.as_str());
+            read.retain(|name, _| Some(name.as_str()) == own);
+        }
+    }
+
     /// The time at `epoch` in the zone `name`, as the clock shows it, or None when the printer doesn't know it.
     pub fn clock(&self, name: &str, epoch: f64, twelve: bool, language: super::i18n::Language) -> Option<String> {
         let mut read = self.read.borrow_mut();
-        let zone = read.entry(name.to_string()).or_insert_with(|| tz::zone(name)).as_ref()?;
+        if !read.contains_key(name) {
+            read.insert(name.to_string(), tz::zone(name));
+        }
+        let zone = read.get(name)?.as_ref()?;
         let time = epoch.floor() as i64;
         let (_, _, _, hour, minute, _) = tz::civil(time + zone.offset(time));
         Some(super::format::hour_minute(hour, minute, twelve, language))

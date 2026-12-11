@@ -10,7 +10,7 @@ use crate::gfx::icons::{Icons, Mask};
 use crate::gfx::image::Image;
 use crate::gfx::text::{Fonts, TextStyle};
 use std::rc::Rc;
-use tiny_skia::{FillRule, Paint, Path, PathBuilder, PixmapMut, Stroke, StrokeDash, Transform};
+use tiny_skia::{FillRule, Paint, Path, PathBuilder, PixmapMut, Transform};
 
 /// Cached layers kept at most; a screen has a few spools.
 const LAYER_LIMIT: usize = 48;
@@ -248,6 +248,86 @@ fn blend(dst: u32, src: u32, a: u32) -> u32 {
     0xff00_0000 | rb | g << 8
 }
 
+/// [`blend`] over a whole span at one alpha, four pixels a step on aarch64: the dim behind every dialog blends the whole
+/// panel, and one pixel at a time is about three times as slow there. Gives the same bytes as [`blend`].
+#[inline]
+fn blend_span(span: &mut [u32], src: u32, a: u32) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use std::arch::aarch64::*;
+        let mut chunks = span.chunks_exact_mut(4);
+        // SAFETY: NEON is part of every aarch64 core; each load and store covers the four u32s of a four-u32 chunk.
+        unsafe {
+            let s = vreinterpretq_u8_u32(vdupq_n_u32(src));
+            // src * a + 128 for each byte, worked out once; each channel then adds dst * (255 - a), which stays below
+            // 65,536, and (v + (v >> 8)) >> 8 is `blend`'s rounding, taken as the high byte of a narrowing add.
+            let lo_s = vmlal_u8(vdupq_n_u16(128), vget_low_u8(s), vdup_n_u8(a as u8));
+            let hi_s = vmlal_u8(vdupq_n_u16(128), vget_high_u8(s), vdup_n_u8(a as u8));
+            let ia = vdup_n_u8((255 - a) as u8);
+            let opaque = vdupq_n_u32(0xff00_0000);
+            for c in &mut chunks {
+                let d = vreinterpretq_u8_u32(vld1q_u32(c.as_ptr()));
+                let lo = vmlal_u8(lo_s, vget_low_u8(d), ia);
+                let hi = vmlal_u8(hi_s, vget_high_u8(d), ia);
+                let lo = vaddhn_u16(lo, vshrq_n_u16(lo, 8));
+                let hi = vaddhn_u16(hi, vshrq_n_u16(hi, 8));
+                let out = vorrq_u32(vreinterpretq_u32_u8(vcombine_u8(lo, hi)), opaque);
+                vst1q_u32(c.as_mut_ptr(), out);
+            }
+        }
+        chunks.into_remainder().iter_mut().for_each(|p| *p = blend(*p, src, a));
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    span.iter_mut().for_each(|p| *p = blend(*p, src, a));
+}
+
+/// `src` (an opaque packed color at alpha `ca`) through a row of coverage bytes onto the opaque pixels of `to`: each
+/// pixel blended at `c * ca / 255`, as [`blend`] does it. On aarch64, four pixels a step where any is covered: text
+/// is drawn this way, and the Clock screensaver's big digits are most of what it draws. Gives the same bytes as a
+/// pixel at a time, since every pixel the canvas holds is opaque.
+#[inline]
+fn blend_mask(to: &mut [u32], from: &[u8], src: u32, ca: u32) {
+    let one = |p: &mut u32, c: u8| match (c, ca) {
+        (0, _) => {}
+        (255, 255) => *p = src,
+        _ => *p = blend(*p, src, (c as u32 * ca + 127) / 255),
+    };
+    #[cfg(target_arch = "aarch64")]
+    {
+        use std::arch::aarch64::*;
+        let mut to_chunks = to.chunks_exact_mut(4);
+        let mut from_chunks = from.chunks_exact(4);
+        // SAFETY: NEON is part of every aarch64 core; each load and store covers the four u32s of a four-u32 chunk.
+        unsafe {
+            let s = vreinterpretq_u8_u32(vdupq_n_u32(src));
+            let (s_lo, s_hi) = (vget_low_u8(s), vget_high_u8(s));
+            let (round, opaque, full) = (vdupq_n_u16(128), vdupq_n_u32(0xff00_0000), vdup_n_u8(255));
+            for (p, c) in (&mut to_chunks).zip(&mut from_chunks) {
+                let cov = u32::from_ne_bytes([c[0], c[1], c[2], c[3]]);
+                if cov == 0 {
+                    continue;
+                }
+                let alpha = |c: u8| if ca == 255 { c as u32 } else { (c as u32 * ca + 127) / 255 };
+                // Each pixel's alpha in all four of its bytes.
+                let a = [alpha(c[0]), alpha(c[1]), alpha(c[2]), alpha(c[3])].map(|a| a * 0x0101_0101);
+                let a = vreinterpretq_u8_u32(vld1q_u32(a.as_ptr()));
+                let (a_lo, a_hi) = (vget_low_u8(a), vget_high_u8(a));
+                let d = vreinterpretq_u8_u32(vld1q_u32(p.as_ptr()));
+                let lo = vmlal_u8(vmlal_u8(round, s_lo, a_lo), vget_low_u8(d), vsub_u8(full, a_lo));
+                let hi = vmlal_u8(vmlal_u8(round, s_hi, a_hi), vget_high_u8(d), vsub_u8(full, a_hi));
+                let lo = vaddhn_u16(lo, vshrq_n_u16(lo, 8));
+                let hi = vaddhn_u16(hi, vshrq_n_u16(hi, 8));
+                let out = vorrq_u32(vreinterpretq_u32_u8(vcombine_u8(lo, hi)), opaque);
+                vst1q_u32(p.as_mut_ptr(), out);
+            }
+        }
+        let (to, from) = (to_chunks.into_remainder(), from_chunks.remainder());
+        to.iter_mut().zip(from).for_each(|(p, &c)| one(p, c));
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    to.iter_mut().zip(from).for_each(|(p, &c)| one(p, c));
+}
+
 /// A premultiplied `src` scaled by `k` (0 to 256) over the opaque `dst`.
 #[inline]
 fn over(dst: u32, src: u32, k: u32) -> u32 {
@@ -407,24 +487,6 @@ impl<'a> Canvas<'a> {
         self.pixmap.fill_path(path, &paint(color), rule, t, None);
     }
 
-    /// Strokes a path `width` wide with round joins and caps, dashed as `dash` (on, off) when given. tiny-skia's
-    /// stroker is slow on the printers' cores; lines and circles have their own [`Canvas::polyline`] and
-    /// [`Canvas::circle`].
-    pub fn stroke_path(&mut self, path: &Path, color: Color, width: f32, dash: Option<(f32, f32)>) {
-        let mut stroke = Stroke {
-            width,
-            line_join: tiny_skia::LineJoin::Round,
-            line_cap: tiny_skia::LineCap::Round,
-            ..Stroke::default()
-        };
-        if let Some((on, off)) = dash {
-            stroke.line_cap = tiny_skia::LineCap::Butt;
-            stroke.dash = StrokeDash::new(vec![on, off], 0.0);
-        }
-        let t = self.transform();
-        self.pixmap.stroke_path(path, &paint(color), &stroke, t, None);
-    }
-
     /// A rectangle in one color, its edges anti-aliased.
     pub fn fill_rect(&mut self, r: Rect, color: Color) {
         self.shade_rrect(r, [0.0; 4], None, color);
@@ -467,7 +529,7 @@ impl<'a> Canvas<'a> {
                 match alpha {
                     0 => {}
                     255 => fill_span(span, src),
-                    a => span.iter_mut().for_each(|p| *p = blend(*p, src, a)),
+                    a => blend_span(span, src, a),
                 }
             };
             if shape.middle(py) && hole.as_ref().is_none_or(|h| h.middle(py)) {
@@ -654,7 +716,8 @@ impl<'a> Canvas<'a> {
 
     /// Draws what `draw` draws inside `bounds` from a cached layer, made the first time by drawing it over black and
     /// over white and reading its colors and coverage from the two. For steps that take long to draw and come back
-    /// unchanged, such as spools, when a screen is drawn again.
+    /// unchanged, such as spools, when a screen is drawn again. `draw` draws with the box's top-left corner at the
+    /// origin, so a layer is kept wherever it's placed, and a spool that scrolls by whole pixels is drawn once.
     pub fn layer(&mut self, key: u64, bounds: IRect, draw: impl Fn(&mut Canvas)) {
         if bounds.is_empty() {
             return;
@@ -665,8 +728,9 @@ impl<'a> Canvas<'a> {
             None => {
                 let n = (bounds.w * bounds.h) as usize;
                 let (mut black, mut white) = (vec![0u32; n], vec![0u32; n]);
+                let at = IRect::new(0, 0, bounds.w, bounds.h);
                 for (buf, bg) in [(&mut black, Color::BLACK), (&mut white, Color::WHITE)] {
-                    let mut c = Canvas::new(buf, bounds, self.fonts, self.icons);
+                    let mut c = Canvas::new(buf, at, self.fonts, self.icons);
                     c.clear(bg);
                     draw(&mut c);
                 }
@@ -740,13 +804,7 @@ impl<'a> Canvas<'a> {
         for row in target.y..target.bottom() {
             let from = &coverage[(row - y) as usize * w + (target.x - x) as usize..][..target.w as usize];
             let to = &mut px[(row - oy) as usize * stride + (target.x - ox) as usize..][..target.w as usize];
-            for (p, &c) in to.iter_mut().zip(from) {
-                match (c, ca) {
-                    (0, _) => {}
-                    (255, 255) => *p = src,
-                    _ => *p = blend(*p, src, (c as u32 * ca + 127) / 255),
-                }
-            }
+            blend_mask(to, from, src, ca);
         }
     }
 
@@ -821,6 +879,51 @@ mod tests {
         data
     }
 
+    #[test]
+    fn a_mask_blends_as_each_pixel_does() {
+        let dst: Vec<u32> = (0..1003u32).map(|i| 0xff00_0000 | i.wrapping_mul(2_654_435_761)).collect();
+        let cov: Vec<u8> = (0..1003u32)
+            .map(|i| match i % 7 {
+                0 | 1 => 0,
+                2 => 255,
+                _ => (i * 37 % 256) as u8,
+            })
+            .collect();
+        for ca in [255, 254, 153, 31, 1] {
+            for src in [0xff00_0000, 0xffff_ffff, 0xff12_3456, 0xfff2_b05a] {
+                let want: Vec<u32> = dst
+                    .iter()
+                    .zip(&cov)
+                    .map(|(&d, &c)| match (c, ca) {
+                        (0, _) => d,
+                        (255, 255) => src,
+                        _ => blend(d, src, (c as u32 * ca + 127) / 255),
+                    })
+                    .collect();
+                for len in [0, 3, 4, 9, 1003] {
+                    let mut got = dst[..len].to_vec();
+                    blend_mask(&mut got, &cov[..len], src, ca);
+                    assert_eq!(got, want[..len], "alpha {ca}, color {src:08x}, {len} pixels");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_span_blends_as_each_pixel_does() {
+        let dst: Vec<u32> = (0..1003u32).map(|i| i.wrapping_mul(2_654_435_761)).collect();
+        for a in [1, 31, 128, 153, 200, 254] {
+            for src in [0xff00_0000, 0xffff_ffff, 0xff12_3456, 0xfff2_b05a] {
+                let want: Vec<u32> = dst.iter().map(|&d| blend(d, src, a)).collect();
+                for len in [0, 3, 4, 7, 1003] {
+                    let mut got = dst[..len].to_vec();
+                    blend_span(&mut got, src, a);
+                    assert_eq!(got, want[..len], "alpha {a}, color {src:08x}, {len} pixels");
+                }
+            }
+        }
+    }
+
     impl Canvas<'_> {
         /// Fills a rounded rectangle, less a rounded hole when given, by each pixel's coverage. Pixels well inside are
         /// filled without working out their coverage, so a box costs little more than its pixels.
@@ -886,7 +989,7 @@ mod tests {
                         match flat_cov {
                             0 => {}
                             255 => span.fill(src),
-                            a => span.iter_mut().for_each(|p| *p = blend(*p, src, a)),
+                            a => blend_span(span, src, a),
                         }
                         x = end;
                         continue;
@@ -964,8 +1067,8 @@ mod tests {
         }
     }
 
-    /// Drawing a region gives the same pixels as cutting that region out of the whole screen. (tiny-skia's own
-    /// strokes don't, which is one reason damage grows to hold every step it touches.)
+    /// Drawing a region gives the same pixels as cutting that region out of the whole screen, for every kind of drawing
+    /// but tiny-skia's polygon fill, so damage grows an area only to hold a polygon whole (`ui::damage`).
     #[test]
     fn regions_match_the_whole() {
         let scene = |c: &mut Canvas| {
@@ -981,6 +1084,13 @@ mod tests {
             c.icon(crate::gfx::icons::Icon::House, 80.0, 20.0, 24.0, Color::hex(0xf2b05a));
             c.polyline(&[(12.0, 65.0), (60.0, 61.3), (105.0, 66.7)], 2.0, Color::hex(0x3987e5), None);
             c.circle(40.0, 40.0, 12.0, Some(Color::hex(0xf2f2f2)), Some((Color::hex(0xf2b05a), 1.5, Some((3.0, 3.0)))));
+            c.highlight(40.0, 40.0, 9.0, (36.0, 35.0, 14.4), 0.25, 0.6);
+            c.layer(7, IRect::new(62, 28, 30, 30), |c| {
+                c.circle(15.3, 15.2, 10.0, Some(Color::hex(0x3987e5)), Some((Color::hex(0xffffff), 1.0, None)))
+            });
+            let bgra: Vec<u8> = (0..20 * 20 * 4).map(|i| (i * 37 % 251) as u8 | 3).collect();
+            let picture = Image::from_bgra(9, 20, 20, bgra);
+            c.image(&picture, 15, 45, Rect::new(15.0, 45.0, 20.0, 20.0), [6.0; 4], 0.8);
         };
         let whole = draw(IRect::new(0, 0, 120, 80), scene);
         let part_rect = IRect::new(17, 23, 70, 45);

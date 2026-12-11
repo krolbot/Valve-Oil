@@ -82,7 +82,8 @@ impl<'a, A: Clone + PartialEq> Ui<'a, A> {
     /// Adds a line of text that was just measured: `width` is `self.measure(&text, &style)`.
     pub fn push_text(&mut self, x: f32, baseline: f32, text: String, style: TextStyle, color: Color, width: f32) {
         debug_assert_eq!(width.to_bits(), self.measure(&text, &style).to_bits(), "{text:?} measured otherwise");
-        self.items.push(Item::text(x, baseline, text, style, color, width));
+        let ink = self.fonts.ink(&text, &style);
+        self.items.push(Item::text(x, baseline, text, style, color, width, ink));
     }
 
     /// Adds a step recorded before, as a cached sparkline is.
@@ -93,6 +94,39 @@ impl<'a, A: Clone + PartialEq> Ui<'a, A> {
     /// Makes `r` a touch target for `action`, above the targets recorded before it.
     pub fn hit(&mut self, r: Rect, action: A) {
         self.hits.push((r, action));
+    }
+
+    /// Where the recording is, to [`Ui::rewind`] to.
+    pub fn mark(&self) -> (usize, usize) {
+        (self.items.len(), self.hits.len())
+    }
+
+    /// Drops what was recorded after `mark`.
+    pub fn rewind(&mut self, (items, hits): (usize, usize)) {
+        self.items.truncate(items);
+        self.hits.truncate(hits);
+    }
+
+    /// How many touch targets are recorded so far, to [`Ui::clip_hits`] the ones recorded after.
+    pub fn hit_count(&self) -> usize {
+        self.hits.len()
+    }
+
+    /// Cuts the touch targets recorded since the `from`th to `to`, dropping those wholly outside it: what scrolled
+    /// out of view can't be tapped.
+    pub fn clip_hits(&mut self, from: usize, to: Rect) {
+        let mut i = from;
+        while i < self.hits.len() {
+            let r = self.hits[i].0;
+            let (x, y) = (r.x.max(to.x), r.y.max(to.y));
+            let (right, bottom) = (r.right().min(to.right()), r.bottom().min(to.bottom()));
+            if right > x && bottom > y {
+                self.hits[i].0 = Rect::new(x, y, right - x, bottom - y);
+                i += 1;
+            } else {
+                self.hits.remove(i);
+            }
+        }
     }
 
     /// Whether `action`'s target is held down now.
@@ -148,6 +182,8 @@ pub struct Renderer {
     /// An emptied list for the next frame to record into ([`Renderer::spare`]).
     spare: Vec<Item>,
     scratch: Vec<u32>,
+    /// The steps that touch the area being drawn, so each band looks only at those.
+    shortlist: Vec<usize>,
     tallies: super::damage::Tallies,
     whole: bool,
     scale: Scale,
@@ -174,6 +210,7 @@ impl Renderer {
             last: Vec::new(),
             spare: Vec::new(),
             scratch: Vec::new(),
+            shortlist: Vec::new(),
             tallies: super::damage::Tallies::default(),
             whole: true,
             scale: Scale::of_800x480(),
@@ -224,6 +261,9 @@ impl Renderer {
         let mut stats = DrawStats { areas: areas.len(), damage_micros, ..DrawStats::default() };
         for area in &areas {
             stats.pixels += area.area();
+            self.shortlist.clear();
+            self.shortlist
+                .extend(items.iter().enumerate().filter(|(_, item)| item.bounds.intersects(area)).map(|(i, _)| i));
             // A band of rows at a time, small enough to stay in the core's cache while it's drawn and copied out.
             let rows = (BAND_PIXELS / area.w.max(1)).max(1);
             let mut y = area.y;
@@ -238,12 +278,15 @@ impl Renderer {
                 {
                     let mut canvas = Canvas::new(buf, band, &self.fonts, &self.icons);
                     // Steps under one that paints the whole band in one opaque color can't show, nor can the page.
-                    let first = items.iter().rposition(|item| item.step.opaque_over(&band));
+                    let list = &self.shortlist;
+                    let first = list.iter().rposition(|&i| items[i].step.opaque_over(&band));
                     if first.is_none() {
                         canvas.clear(background);
                     }
-                    for item in items[first.unwrap_or(0)..].iter().filter(|item| item.bounds.intersects(&band)) {
-                        item.step.draw(&mut canvas);
+                    for &i in &list[first.unwrap_or(0)..] {
+                        if items[i].bounds.intersects(&band) {
+                            items[i].step.draw(&mut canvas);
+                        }
                     }
                 }
                 let copying = Instant::now();

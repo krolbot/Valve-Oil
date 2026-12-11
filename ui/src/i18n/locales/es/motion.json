@@ -100,6 +100,7 @@
     "paused": "Vista en vivo en pausa",
     "resume": "Reanudar",
     "printing": "La vista en vivo espera a que termine la impresión",
+    "printing_reason": "Hay una impresión en curso o en pausa.",
     "unavailable": "Vista en vivo no disponible"
   },
   "result": {

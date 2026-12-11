@@ -1,9 +1,11 @@
 //! Which parts of the screen a new frame changes.
 //!
-//! The steps in one frame and not the other mark where pixels change. Each such area is then grown until every step
-//! touching it lies entirely inside it, so each step is drawn whole, except boxes, whose pixels are worked out one by
-//! one so drawing one cut to the area is exact, and steps hidden in the area under a later opaque box (a dialog's
-//! card). Areas that meet are merged. A frame identical to the last gives no areas and costs nothing to draw.
+//! The steps in one frame and not the other mark where pixels change. Every step but a polygon is drawn by the
+//! canvas's own per-pixel code, which gives the same pixels cut to any area as drawn whole, so an area is grown only
+//! to hold a polygon it touches whole (tiny-skia fills those), unless the polygon is hidden there under a later opaque
+//! box (a dialog's card). Areas that meet are merged when their union isn't much bigger than they are; areas that
+//! overlap are each drawn from the page up, so the overlap comes out the same. A frame identical to the last gives no
+//! areas and costs nothing to draw.
 
 use super::step::{Item, Step};
 use crate::gfx::geom::IRect;
@@ -12,6 +14,9 @@ use crate::gfx::hash::FxHashMap;
 /// Above this share of the screen, the areas are drawn as one, if that one isn't much bigger than they are together.
 const WHOLE_SHARE: f64 = 0.6;
 const WHOLE_SLACK: f64 = 1.2;
+/// Two areas that meet are drawn as their union only when it is at most one and a half times the two, plus
+/// [`MERGE_SPARE`] pixels: a toolhead's crosshairs, two lines across the plate, stay two lines rather than the plate.
+const MERGE_SPARE: i64 = 4096;
 
 /// The tallies [`damage`] counts steps in, kept between frames so a frame doesn't allocate them again.
 #[derive(Default)]
@@ -42,15 +47,11 @@ pub fn damage_with(tallies: &mut Tallies, old: &[Item], new: &[Item], screen: IR
                 if !bounds.intersects(area) || area.contains_rect(&bounds) {
                     continue;
                 }
+                // Every step but a polygon is drawn exactly when cut to the area (`canvas`'s `regions_match_the_whole`).
+                if !matches!(item.step, Step::Polygon { .. }) {
+                    continue;
+                }
                 let touched = bounds.intersect(area);
-                if item.step.flat_covers(&touched) {
-                    continue;
-                }
-                // A box's pixels are worked out one by one from its shape, so drawing it cut to the area is exact
-                // anywhere, rings and corners too: a dialog's card over a changing screen isn't drawn whole each time.
-                if matches!(item.step, Step::Box { .. }) {
-                    continue;
-                }
                 // Hidden there under a later opaque box (a dialog's card over the screen): its pixels in the area
                 // don't show, so it needn't be drawn whole.
                 if new[i + 1..].iter().any(|above| above.step.opaque_over(&touched)) {
@@ -102,14 +103,16 @@ fn changed(tallies: &mut Tallies, old: &[Item], new: &[Item]) -> Vec<IRect> {
     out
 }
 
-/// Rectangles that overlap or touch, merged into their union until none do.
+/// Rectangles that overlap or touch, merged into their union until none do, unless the union is much bigger than the
+/// two (1.5 times their areas, and a little).
 fn merge(mut rects: Vec<IRect>) -> Vec<IRect> {
     let mut i = 0;
     while i < rects.len() {
         let mut j = i + 1;
         let mut merged = false;
         while j < rects.len() {
-            if rects[i].grow(1).intersects(&rects[j]) {
+            let (a, b) = (rects[i], rects[j]);
+            if a.grow(1).intersects(&b) && 2 * a.union(&b).area() <= 3 * (a.area() + b.area()) + 2 * MERGE_SPARE {
                 let r = rects.swap_remove(j);
                 rects[i] = rects[i].union(&r);
                 merged = true;
@@ -131,6 +134,7 @@ mod tests {
     use crate::gfx::geom::Rect;
     use crate::gfx::text::{Fonts, TextStyle};
     use crate::ui::step::Ring;
+    use std::rc::Rc;
 
     const SCREEN: IRect = IRect::new(0, 0, 800, 480);
 
@@ -172,23 +176,40 @@ mod tests {
         assert!(!area.contains_rect(&new[0].bounds), "the card is drawn cut to the text, not whole: {area:?}");
     }
 
+    fn polygon(fonts: &Fonts, x: f32) -> Item {
+        let points: Rc<[(f32, f32)]> = vec![(x, 100.0), (x + 80.0, 100.0), (x + 40.0, 160.0)].into();
+        Item::new(Step::Polygon { points, fill: Some(Color::hex(0x3987e5)), stroke: None }, fonts)
+    }
+
     #[test]
-    fn grows_to_hold_steps_it_touches() {
+    fn grows_to_hold_only_polygons_it_touches() {
         let fonts = Fonts::new();
-        // A label overlapping the changed text's area is redrawn whole.
+        // A label overlapping the changed text's area is drawn cut to it; a polygon there is drawn whole.
         let label = text(&fonts, 150.0, "Cooling");
+        let shape = polygon(&fonts, 140.0);
+        let old = vec![card(&fonts, 100.0), text(&fonts, 114.0, "41°"), label.clone(), shape.clone()];
+        let new = vec![card(&fonts, 100.0), text(&fonts, 114.0, "141°"), label.clone(), shape.clone()];
+        let areas = damage(&old, &new, SCREEN);
+        assert_eq!(areas.len(), 1);
+        assert!(areas[0].contains_rect(&shape.bounds));
         let old = vec![card(&fonts, 100.0), text(&fonts, 114.0, "41°"), label.clone()];
         let new = vec![card(&fonts, 100.0), text(&fonts, 114.0, "141°"), label.clone()];
         let areas = damage(&old, &new, SCREEN);
-        assert_eq!(areas.len(), 1);
-        assert!(areas[0].contains_rect(&label.bounds));
+        assert!(!areas[0].contains_rect(&label.bounds), "{areas:?}");
+    }
+
+    #[test]
+    fn crossing_lines_stay_apart() {
+        // Two thin lines across a square meet, but their union is the square: they're drawn as two.
+        let merged = merge(vec![IRect::new(0, 200, 400, 1), IRect::new(200, 0, 1, 400)]);
+        assert_eq!(merged.len(), 2);
     }
 
     #[test]
     fn steps_hidden_under_a_dialog_are_not_drawn_whole() {
         let fonts = Fonts::new();
-        // A label under a card laid over it: a change on the card touches the label but doesn't grow to hold it.
-        let label = text(&fonts, 90.0, "Cooling down");
+        // A polygon under a card laid over it: a change on the card touches it but doesn't grow to hold it.
+        let label = polygon(&fonts, 90.0);
         let dialog = card(&fonts, 100.0);
         let old = vec![label.clone(), dialog.clone(), text(&fonts, 114.0, "41°")];
         let new = vec![label.clone(), dialog.clone(), text(&fonts, 114.0, "42°")];
