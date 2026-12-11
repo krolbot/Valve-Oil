@@ -877,12 +877,7 @@ def _execute_install(
     # An automatic update reboots from a check once it has recorded the release; a QIDI firmware update reboots when
     # it ends (firmware_update._end_succeeded).
     if environ.get(LOCK_HELD_ENV) == "1" and not environ.get(safety.FIRMWARE_UPDATE_RUN_ENV):
-        arm_auto_update_reboot_followup(
-            paths,
-            reporter=reporter,
-            environ=environ,
-            run=run,
-        )
+        arm_auto_update_reboot_followup(paths, reporter=reporter, run=run)
     record_installed_build(paths)
     return result
 

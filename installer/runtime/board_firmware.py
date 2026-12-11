@@ -304,7 +304,7 @@ def read_boards(
     only); an install another installer run started (an automatic update, update now, or a firmware update, which set
     LOCK_HELD_ENV) instead checks that earlier read against this release without stopping Klipper, so an unsupported
     board doesn't stop the printer every hour. Boards that can't be read (dry run, Klipper not ready) keep their last
-    recorded state, or are UNREAD.
+    recorded state, unless it was current on an image this release no longer pins, or are UNREAD.
     """
     from .auto_update import LOCK_HELD_ENV
 
@@ -339,7 +339,7 @@ def read_boards(
         box = next((box for box in boxes if f"box{box.number}" == name), None)
         if box is not None and box.usb is None:
             # Klipper can't start with it missing either, so this, not Klipper, is what to tell the operator.
-            statuses[name] = (prior if prior is not None and version in (None, prior.version) else
+            statuses[name] = (prior if still_holds(prior, version, pinned[kind]) else
                               BoardStatus(name, UNREAD, version=version, detail=NOT_CONNECTED.format(BoardStatus(name, UNREAD).label)))
         elif new_install:
             to_read.append(name)
@@ -400,13 +400,23 @@ def read_boards(
     if unread_reason is not None:
         for name in to_read:
             prior = previous.board(name) if previous is not None else None
-            statuses[name] = (prior if prior is not None and versions[name] in (None, prior.version)
+            statuses[name] = (prior if still_holds(prior, versions[name], pinned[kinds[name]])
                               else BoardStatus(name, UNREAD, version=versions[name], detail=unread_reason))
 
     admission = BoardAdmission(package_version=release, printer=printer.id, firmware=firmware,
                                target_firmware=printer.target_firmware.version, new_install=new_install,
                                boards=tuple(statuses[name] for name in names))
     return with_issue_links(paths, admission, printer=printer, box_count=len(boxes))
+
+
+def still_holds(prior, version, pinned):
+    """Whether a board's last recorded state stands for a board that can't be read now.
+
+    It does while Klipper reports no other version for it, unless it was current on a version this release no longer
+    pins: that board needs its new image, and is read before anything is done to it.
+    """
+    return (prior is not None and version in (None, prior.version)
+            and not (prior.state == CURRENT and prior.version != pinned.version))
 
 
 def read_session(paths, reporter, boards, *, environ, input_stream, run, urlopen, sleep, clock, resolve_usb,

@@ -151,13 +151,13 @@ The limits are in `/etc/ssh/sshd_config.d/vo-limits.conf`. If you already have a
 
 ### The `qidi` password
 
-The printer's `qidi` user comes with QIDI's default password, `qiditech`, which is the same on every QIDI printer. Valve Oil doesn't need it for what it does by itself. Automatic updates, **Update now**, **Uninstall**, add-on installs, and the Wi-Fi scan keep working after you change it, because they start as root through `systemd-run`, which QIDI's system lets `qidi` use without a password.
+The printer's `qidi` user comes with QIDI's default password, `qiditech`, which is the same on every QIDI printer. Valve Oil doesn't need it for what it does by itself. Automatic updates, **Update now**, **Uninstall**, add-on installs, the Wi-Fi scan, and the restart after an install or update keep working after you change it, because they start as root through `systemd-run`, which QIDI's system lets `qidi` use without a password.
 
 Change it in Valve Oil UI under **Settings → Password**, which asks for the current one first, or with `passwd` over SSH. After that, the installer and Valve Oil's scripts run over SSH as `qidi` ask for the new one when they need `sudo`.
 
 A new password protects SSH logins and `sudo`. Programs already running on the printer as `qidi` can still get root without it, as QIDI's system allows.
 
-On the Q2, QIDI's system doesn't let `qidi` use `sudo`, but its second account, `mks`, may. There the installer and Valve Oil's scripts run over SSH as `qidi` and reach root through `mks`, as `su mks -c 'sudo …'`, with QIDI's default `mks` password, `makerbase`. On a Q2 whose `mks` password has been changed, they ask for it once: `Enter the password of the mks account to continue:`. The reboot Valve Oil schedules after an install or update can't ask, and doesn't happen then; restart the printer with `systemctl reboot`. Commands in these pages and in Valve Oil's messages that start with `sudo` are refused for `qidi` on the Q2: `systemctl start`, `restart`, and `reboot` work there without `sudo`, and anything else runs as `su mks -c 'sudo …'`.
+On the Q2, QIDI's system doesn't let `qidi` use `sudo`, but its second account, `mks`, may. There the installer and Valve Oil's scripts run over SSH as `qidi` and reach root through `mks`, as `su mks -c 'sudo …'`, with QIDI's default `mks` password, `makerbase`. On a Q2 whose `mks` password has been changed, they ask for it once: `Enter the password of the mks account to continue:`. The reboot Valve Oil schedules after an install or update needs no password, as on the other printers. Commands in these pages and in Valve Oil's messages that start with `sudo` are refused for `qidi` on the Q2. There `systemctl start`, `restart`, and `reboot` work without `sudo`, and anything else runs as `su mks -c 'sudo …'`.
 
 ### What QIDI's touchscreen app still does
 

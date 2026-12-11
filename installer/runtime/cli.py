@@ -476,7 +476,6 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     maybe_schedule_recommended_reboot(
                         paths,
                         reporter=reporter,
-                        input_stream=None,
                         environ=env,
                         require_klipper_idle=True,
                     )
@@ -636,7 +635,6 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             maybe_schedule_recommended_reboot(
                 paths,
                 reporter=reporter,
-                input_stream=None,
                 environ=env,
             )
         reporter.debug(event="cli.complete", mode=args.mode, return_code=0)

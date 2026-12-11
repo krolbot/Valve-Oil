@@ -282,7 +282,7 @@ class BoxFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
 
     def fixture(self, apps, *, unpinned=None, **kwargs):
         """A Max 4 on its target firmware. unpinned: a Plus 5 firmware the Box manifest pins no image for."""
-        manifest, stock, boot = harness.synthetic_manifest("max4-box-valve-oil-v1.json")
+        manifest, stock, boot = harness.synthetic_manifest("max4-box-valve-oil-v2.json")
         if unpinned is not None:
             manifest["targets"].pop(unpinned)
         paths, reporter = harness.printer_home(
@@ -1121,6 +1121,24 @@ class BoardAdmissionTests(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertEqual(sorted(path.relative_to(paths.printer_data_root)
                                 for path in paths.printer_data_root.rglob("*")), before)
+
+    def test_a_board_recorded_current_on_an_earlier_pinned_image_is_not_current_when_it_cannot_be_read(self):
+        # A Box an earlier release brought to its pinned image, which this release pins anew: a dry run, or an install
+        # with Klipper not ready, can't read it, and must not report it current from that earlier record.
+        earlier = image_spec_of("box")["superseded"][0]["version"]
+        paths, printer, reporter = self.fixture({"thr": ("admitted", "patched"), "mcu": ("admitted", "patched"),
+                                                 "box1": ("admitted", "patched")}, existing=True)
+        _, admission = self.preflight(paths, printer, reporter)
+        self.assertEqual({status.state for status in admission.boards}, {board_firmware.CURRENT})
+        board_firmware.admission_path(paths).write_text(replace(admission, boards=tuple(
+            replace(status, version=earlier) if status.board == "box1" else status
+            for status in admission.boards)).to_json())
+        printer.boards["box1"] = ("admitted", earlier)
+        board_printer, admission = self.preflight(paths, printer, reporter, dry_run=True)
+        self.assertEqual((admission.board("box1").state, admission.board("thr").state),
+                         (board_firmware.UNREAD, board_firmware.CURRENT))
+        self.deliver(paths, printer, reporter, board_printer, admission, dry_run=True)
+        self.assertIn("Box 1 would be read, then flashed if it needs its pinned image", reporter.stream.getvalue())
 
     def test_install_reads_boards_before_it_changes_anything_and_decides_on_qidi_updates_from_them(self):
         self.assertTrue(parse_args(["install", "--yes", "--flash-thr-fifo"]).flash_thr_fifo)  # accepted, ignored

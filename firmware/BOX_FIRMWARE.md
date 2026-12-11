@@ -1,6 +1,6 @@
 # Valve Oil QIDI Box firmware
 
-`max4-box-valve-oil-v1` is built from QIDI's USB Box firmware `02.03.01.21`. It fixes how the Box handles a Klipper shutdown and adds two RFID reader commands.
+`max4-box-valve-oil-v2` is built from QIDI's USB Box firmware `02.03.01.21`. It fixes how the Box handles a Klipper shutdown, adds two RFID reader commands, and limits how long the Box waits for an RFID reader.
 
 ## Shutdown fix
 
@@ -17,9 +17,15 @@ Each USB Box has two FM17550 RFID readers, each serving two adjacent slots. QIDI
 
 They replace QIDI's `fm17550_write_card_cb`, `fm17550_init_cb`, `fm17550_read_regs_cb`, and `fm17550_read_fifo_cb` test commands, which no QIDI software sends. QIDI's own tag read, `fm17550_read_card_cb`, is unchanged. The handlers are C in [`box-rfid/`](box-rfid/), compiled into the bodies of the replaced commands, so the firmware size doesn't change.
 
+## RFID reader wait
+
+QIDI's reader exchange waits for the FM17550 to raise one of its interrupt bits and has no time limit of its own. A reader that stops answering partway through an exchange held the Box in that loop, with USB unserviced, until its watchdog reset it, and Klipper reported `Lost communication with MCU 'mcu_boxN'`. Every exchange runs through that routine, QIDI's tag read and both new commands alike.
+
+The fix limits the wait to 200 ms from its start, measured with the cycle counter Klipper's timers use. A wait that runs out ends as the reader's own timer does when no tag answers: error `0x20` and nothing received. The longest exchange Klipper asks for is about 10 ms, and the Box's watchdog takes at least about 350 ms. Two instructions of QIDI's routine call the check, which is C in [`box-rfid/transceive.c`](box-rfid/transceive.c) placed after `fm17550_transceive`.
+
 ## Version
 
-The firmware reports its version as `02.03.01.21-valve-oil.1`, which is QIDI's version, the project name, and a revision that goes up with each new Box firmware. You can see it in `klippy.log` (`Loaded MCU 'mcu_boxN' … (02.03.01.21-valve-oil.1 …`), in Fluidd's system information, and with `./box-firmware.sh status`. Earlier builds, `02.03.01.21-tltg-shutdownfix1` with only the shutdown fix and the development build `02.03.01.21-vo-rfid1`, are replaced by the installer and by `install`.
+The firmware reports its version as `02.03.01.21-valve-oil.2`, which is QIDI's version, the project name, and a revision that goes up with each new Box firmware. You can see it in `klippy.log` (`Loaded MCU 'mcu_boxN' … (02.03.01.21-valve-oil.2 …`), in Fluidd's system information, and with `./box-firmware.sh status`. Earlier builds, `02.03.01.21-valve-oil.1` without the reader wait limit, `02.03.01.21-tltg-shutdownfix1` with only the shutdown fix, and the development build `02.03.01.21-vo-rfid1`, are replaced by the installer and by `install`.
 
 ## Commands
 
@@ -27,7 +33,7 @@ Every install and update, including one run with `--yes` and each release an aut
 
 The hourly update check also notices a USB Box that isn't on this firmware, such as one connected since the last install, from the version Klipper reports, without stopping anything. With automatic updates on and the printer idle, it reads that Box, which stops Klipper and the touchscreen, and flashes it in the same run. With them off, a printer warning says new firmware is waiting for it. A Box the check tried and couldn't flash isn't tried again by later checks until it reports another version; the next install tries again. A QIDI firmware update the installer runs doesn't flash Boxes: QIDI's package resets the Box list in `box.cfg`, and the next install or update check flashes them once the touchscreen has found them again.
 
-The manifest's `targets` pin this image for Max 4 `01.01.07.02`, Plus 5 `01.01.02.02`, and Smart 5 `01.01.02.01`; the Box is the same on those printers. No image is pinned for Q2 `01.01.03.04`, whose package carries Box firmware `02.03.01.13`, so on a Q2 the installer neither reads nor flashes USB Boxes, and every `box-firmware.sh` action stops before touching a Box. Without a readable QIDI firmware manifest it tells the printer by the firmware Valve Oil recorded when it installed; on a printer with neither, it runs as on the other printers.
+The manifest's `targets` pin this image for the Max 4 `01.01.07.02`, the Plus 5 `01.01.02.02`, and the Smart 5 `01.01.02.01`; the Box is the same on those printers. No image is pinned for Q2 `01.01.03.04`, whose package carries Box firmware `02.03.01.13`, so on a Q2 the installer neither reads nor flashes USB Boxes, and every `box-firmware.sh` action stops before touching a Box. Without a readable QIDI firmware manifest it tells the printer by the firmware Valve Oil recorded when it installed; on a printer with neither, it runs as on the other printers.
 
 Run these from the unpacked installer folder (`~/valve-oil`) over SSH:
 
@@ -69,9 +75,9 @@ Rescue flashes only with a backup of a validated bootloader. If every backup of 
 
 The scripts run the transfer tool, `scripts/flash_box_firmware.py`, with `transfer --firmware <version>`, the printer's target QIDI firmware, so the tool refuses any image other than the one the manifest pins for it or QIDI's stock image.
 
-`scripts/generate_box_firmware_manifest.py` rebuilds [`max4-box-valve-oil-v1.json`](max4-box-valve-oil-v1.json) from QIDI's stock image and the sources in `box-rfid/`. It needs `clang` with the Thumb target and the `zopfli` Python package; `--check` compares instead of writing. Installs use only the manifest.
+`scripts/generate_box_firmware_manifest.py` rebuilds [`max4-box-valve-oil-v2.json`](max4-box-valve-oil-v2.json) from QIDI's stock image and the sources in `box-rfid/`. It needs `clang` with the Thumb target and the `zopfli` Python package; `--check` compares instead of writing. Installs use only the manifest.
 
-`scripts/check_box_firmware.py` checks the patch against QIDI's stock image, including the data dictionary the Box serves to Klipper, which it runs in emulation. It also runs the RFID handlers in emulation, with QIDI's reader routines replaced by a model of an NTAG tag, a MIFARE Classic tag, no tag, and a reader that doesn't respond. Install `firmware/check-requirements.txt` first.
+`scripts/check_box_firmware.py` checks the patch against QIDI's stock image, including the data dictionary the Box serves to Klipper, which it runs in emulation. It also runs the RFID handlers in emulation, with QIDI's reader routines replaced by a model of an NTAG tag, a MIFARE Classic tag, no tag, and a reader that doesn't respond. And it runs QIDI's own reader exchange from the stock and patched images against a modelled reader, which must behave the same while the reader answers and, when it falls silent, wait forever on stock and end after 200 ms patched. Install `firmware/check-requirements.txt` first.
 
 ```sh
 python3 scripts/check_box_firmware.py --stock-image QD_MAX4_BOX_02.03.01.21_20260124.bin \
