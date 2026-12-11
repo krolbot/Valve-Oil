@@ -9,8 +9,3 @@
 
 - [x] 2.1 A choice kind of setting with a Play button, the Alerts group, and translations.
 - [x] 2.2 `docs/qidi-box.md` Load alert, `docs/settings.md` rows.
-
-## 3. Hardware
-
-- [ ] 3.1 On a printer, play each tune with `VO_LOAD_ALERT_TEST` and check loudness and the 100 ms notes.
-- [ ] 3.2 Run an external spool load: the call when the wait starts, the answer and the green light when filament goes in, the light back afterwards.

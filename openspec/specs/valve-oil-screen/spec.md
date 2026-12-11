@@ -415,3 +415,57 @@ The VO screen SHALL offer English and Russian as its interface languages, defaul
 #### Scenario: External text is displayed
 - **WHEN** the VO screen displays a printer name, filename, SSID, user-entered text, protocol identifier, or unknown external error
 - **THEN** it preserves that text rather than translating or changing it
+
+### Requirement: An open VO UI tab follows VO screen settings changed elsewhere
+VO UI SHALL show a VO screen setting changed on the VO screen or in another browser without a reload, once the tab or the settings showing it are shown again a minute or more after VO UI last read them, or once Moonraker reconnects.
+
+#### Scenario: Sleep set on the touchscreen while VO UI is open
+- **WHEN** an operator chooses a sleep time on the VO screen while VO UI's Touchscreen settings are open in a browser tab, and switches back to that tab a few minutes later
+- **THEN** VO UI shows the new sleep time without a reload
+
+### Requirement: A sleeping VO screen reads only what it shows
+While the VO screen sleeps, it SHALL read from Klipper only what wakes it, what standby acts on, and what its screensaver shows. Waking SHALL show the printer's current state within one answer from Moonraker.
+
+#### Scenario: Clock overnight
+- **WHEN** the VO screen sleeps on Clock between prints
+- **THEN** Klipper reports to it only the heaters, the print's state and progress, the case light, and the notices that wake it, and the Clock's temperatures and the charts keep following the heaters
+
+#### Scenario: Wake
+- **WHEN** a touch wakes the VO screen after it slept
+- **THEN** Home shows the printer's current state within one answer from Moonraker
+
+### Requirement: The VO screen checks a stopped Klipper seldom
+While Klipper is shut down or in error, the VO screen SHALL ask for Klipper's state every 30 seconds. While Klipper starts or Moonraker reconnects, it SHALL ask every 2 seconds, and a restart Moonraker announces SHALL show at once.
+
+#### Scenario: Klipper shut down for an hour
+- **WHEN** Klipper stays shut down for an hour with the VO screen showing its stop reason
+- **THEN** the VO screen asks for Klipper's state about every 30 seconds, and a firmware restart brings Home back as soon as Klipper is ready
+
+### Requirement: Lights previews during a print
+The effect previews on Control → Lights and its effect picker SHALL animate between prints and hold still while a print runs or is paused, with Printer status showing the print's progress. The printer's own lights SHALL be unaffected.
+
+#### Scenario: Effect previews during a print
+- **WHEN** Control → Lights or its effect picker is open while a print runs
+- **THEN** the effect previews show a still frame of each effect, and the RGB LEDs keep running the chosen effect
+
+#### Scenario: Effect previews between prints
+- **WHEN** Control → Lights or its effect picker is open with no print running or paused
+- **THEN** the effect previews animate as before
+
+### Requirement: The touchscreen says why the print paused
+While `vo_load_alert` reports a pause reason other than `box_runout` or `spool_choice`, the VO screen's Printing screen SHALL show a card under the progress, in the warning color, saying why the print paused and what to do, as Valve Oil UI's card does.
+
+#### Scenario: External spool runout on the touchscreen
+- **WHEN** the reason is `external_runout`
+- **THEN** the card says the external spool ran out at the toolhead and to load filament before resuming
+
+#### Scenario: The operator's own pause on the touchscreen
+- **WHEN** no reason is reported
+- **THEN** Printing shows as it does for any pause
+
+### Requirement: Runout choices on the touchscreen
+The VO screen's runout screen SHALL list the sources a runout can continue from, as `VO_RUNOUT_CONTINUE` accepts them: the matching Box slots, the one QIDI's reload would pick first, and the external spool after a Box slot runout. It SHALL show for an external spool runout when a Box is connected, and say before a Box slot is chosen that it loads through the hub.
+
+#### Scenario: External runout with a Box on the touchscreen
+- **WHEN** the external spool runs out with a Box connected
+- **THEN** the runout screen lists the matching Box slots instead of the pause card

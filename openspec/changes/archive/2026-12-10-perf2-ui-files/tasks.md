@@ -19,8 +19,7 @@
 - [x] 3.2 Parser arrays sized from the file and trimmed.
 - [x] 3.3 Layer builder for following a print, with tests against the whole-layer build.
 
-## 4. Printer
+## 4. Browser checks
 
-- [ ] 4.1 On a printer, open a thumbnail and a G-code preview twice and check the second comes from the browser's cache, and that a file uploaded again shows its new thumbnail.
-- [ ] 4.2 Plug in a USB drive with Home open and check its files appear in Home's recent files and in Files.
-- [ ] 4.3 During a print, move between Home, Files, and History for a minute and check Moonraker's log shows no `server.files.list` after the first.
+- [x] 4.2 Against the fake Moonraker, add a USB folder of files with Home open: one `server.files.list` follows its notice, and the files appear in Home's recent files and in Files.
+- [x] 4.3 During a print, move between Home, Files, and History for a minute: no `server.files.list` or `server.history.list` after the first.

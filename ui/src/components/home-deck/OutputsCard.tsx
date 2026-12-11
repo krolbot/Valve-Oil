@@ -317,6 +317,8 @@ function LedStrip({ count, light, effect, progress, animate, mini }: { count: nu
   const brightness = effect === 'status' ? 100 : light.brightness
   const period = effectPeriod(effect, light.speed) || 3000
   const { direction } = light
+  // Only the status light shows the print's progress, so no other preview redraws as a print moves on.
+  const shownProgress = effect === 'status' ? progress : null
   useEffect(() => {
     const el = ref.current
     if (!el) return
@@ -325,17 +327,17 @@ function LedStrip({ count, light, effect, progress, animate, mini }: { count: nu
     const shown: string[] = []
     const draw = (time: number) => {
       for (let i = 0; i < cells.length; i++) {
-        const c = previewColor(effect, i, cells.length, time, rgb, brightness, period, direction, progress)
+        const c = previewColor(effect, i, cells.length, time, rgb, brightness, period, direction, shownProgress)
         const css = c ? `rgb(${Math.round(Math.max(c[0], 18))} ${Math.round(Math.max(c[1], 18))} ${Math.round(Math.max(c[2], 18))})` : ''
         if (css !== shown[i]) cells[i].style.background = shown[i] = css
       }
     }
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return void draw(period * 0.4)
     draw(performance.now())
-    if (!animate || isStill(effect, progress)) return
+    if (!animate || isStill(effect, shownProgress)) return
     return addFrame(draw)
     // rgb is rebuilt each render; its parts are the dependencies.
-  }, [effect, light.red, light.green, light.blue, brightness, period, direction, progress, count, animate])
+  }, [effect, light.red, light.green, light.blue, brightness, period, direction, shownProgress, count, animate])
   return (
     <div ref={ref} className={`led-strip ${mini ? 'mini' : ''}`} aria-hidden>
       {Array.from({ length: Math.max(1, Math.min(count, 60)) }, (_, i) => (

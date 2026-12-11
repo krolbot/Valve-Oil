@@ -19,11 +19,15 @@ While Valve Oil UI shows the Motion tab on a printer with a `[resonance_tester]`
 - **THEN** the accelerometer stops measuring within 10 seconds
 
 ### Requirement: Live view never runs during a print or unattended
-The live view SHALL NOT start while a print is printing or paused, and it SHALL stop when one starts. A live view with no test or hold running SHALL pause after 10 minutes until the operator resumes it. Tests and holds SHALL keep running however the viewer behaves.
+The live view SHALL NOT start while a print is printing or paused, and it SHALL stop when one starts. It SHALL start again within 10 seconds after the print ends while Motion stays open. A live view with no test or hold running SHALL pause after 10 minutes until the operator resumes it. Tests and holds SHALL keep running however the viewer behaves.
 
 #### Scenario: A print starts while Motion is open
 - **WHEN** a print starts while the live view streams
 - **THEN** the stream stops, and Motion says the live view waits for the print to end
+
+#### Scenario: A print ends while Motion is open
+- **WHEN** a print ends, completes, or is cancelled while Motion waits for it
+- **THEN** the stream starts again within 10 seconds
 
 #### Scenario: Left open for a long time
 - **WHEN** Motion has streamed for 10 minutes with no test or hold running
@@ -64,3 +68,14 @@ While the accelerometer streams, Klipper's process SHALL hold no sample beyond t
 #### Scenario: A slow receiver
 - **WHEN** Valve Oil's services stall for several seconds while the accelerometer streams
 - **THEN** Klipper's memory doesn't grow, Klipper keeps serving requests, and the live view resumes with a gap
+
+### Requirement: A viewer connects only while the stream can run
+Motion SHALL hold no connection to the live stream while a print is printing or paused, or after the stream has paused for being left unattended until the operator resumes it or a test starts. A page that is hidden SHALL close its connection within 5 seconds, and at once while it holds a frequency.
+
+#### Scenario: Motion open through a print
+- **WHEN** a print starts while Motion is shown, and runs for an hour
+- **THEN** Motion says the live view waits for the print to end, and holds no connection to the live stream until the print ends, when the stream comes back
+
+#### Scenario: Left open after the pause
+- **WHEN** the stream has paused after 10 minutes with no test
+- **THEN** Motion holds no connection until the operator presses Resume, which streams again
