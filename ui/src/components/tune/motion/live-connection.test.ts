@@ -196,6 +196,23 @@ describe('live connection', () => {
     expect(t.sockets[1].sent).toHaveLength(2)
   })
 
+  it('shows the pause again when a print that came while paused ends', async () => {
+    const t = setup()
+    t.conn.start()
+    await flush()
+    t.sockets[0].open()
+    t.sockets[0].receive('{"type":"state","state":"idle","reason":"Paused after 10 minutes without a test."}')
+    t.conn.block({ state: 'printing', reason: 'A print is running or paused.' })
+    expect(t.states.at(-1)).toBe('printing')
+    t.conn.block(null)
+    await flush()
+    expect(t.states.at(-1)).toBe('idle')
+    expect(t.sockets).toHaveLength(1)
+    expect(t.conn.resume()).toBe(true)
+    await flush()
+    expect(t.sockets).toHaveLength(2)
+  })
+
   it('doesn’t open while the page starts hidden', async () => {
     const t = setup({ hidden: true })
     t.conn.start()

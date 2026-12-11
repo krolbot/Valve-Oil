@@ -53,6 +53,8 @@ export class LiveConnection {
   private blocked: { state: ConnectionState; reason: string | null } | null = null
   /** vo-status paused the stream; it stays closed until resume(). */
   private parked = false
+  /** Why vo-status paused it, shown again when a print that came meanwhile ends. */
+  private parkedReason: string | null = null
   private resumeOnOpen = false
   /** Closes at once when the page is hidden, as during a hold; else after HIDE_GRACE_MS. */
   hideAtOnce = false
@@ -94,7 +96,9 @@ export class LiveConnection {
       this.on.state(blocked.state, blocked.reason)
     } else if (was && this.running) {
       this.retry = 0
-      if (this.env.doc.hidden) this.on.state('hidden', null)
+      // Paused before the print: it stays paused until Resume
+      if (this.parked) this.on.state('idle', this.parkedReason)
+      else if (this.env.doc.hidden) this.on.state('hidden', null)
       else void this.connect()
     }
   }
@@ -200,6 +204,7 @@ export class LiveConnection {
         // A paused stream needs nothing from vo-status until the operator resumes it.
         if (frame.type === 'state' && frame.state === 'idle' && ws === this.ws) {
           this.parked = true
+          this.parkedReason = frame.reason
           this.disconnect()
         }
       } else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
