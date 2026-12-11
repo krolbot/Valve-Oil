@@ -8,7 +8,7 @@ Valve Oil puts its own firmware on the printer's boards, with fixes for QIDI's: 
 |---|---|---|---|
 | Toolhead board (THR) | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.08-valve-oil.1` | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.08-valve-oil.1` | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.09-valve-oil.1` |
 | Mainboard | [Valve Oil's](#mainboard-closed-loop-reply-fix), `02.01.01.12-valve-oil.1` | QIDI's, `02.01.01.12` | QIDI's, `02.01.01.110`, [left alone](#mainboard-closed-loop-reply-fix) |
-| USB QIDI Box | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.2` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.2` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.2` |
+| USB QIDI Box | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.3` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.3` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.3` |
 | Closed-loop X/Y motor drivers | [QIDI's, updated with a QIDI firmware update](#closed-loop-motor-drivers) | none | none |
 
 The versions are what each board reports in Fluidd and `klippy.log`. Valve Oil's are QIDI's version followed by `-valve-oil.` and a revision number that goes up with each new build.
@@ -62,6 +62,8 @@ Valve Oil finishes a THR flash that something interrupts, such as the installer 
 QIDI's USB Box firmware turns every Klipper shutdown of the Box, such as an emergency stop or a heater safety limit, into a restart. Klipper then reports `Lost communication with MCU 'mcu_boxN'` instead of the reason, and every other Box drops too. The Valve Oil Box firmware keeps the Box connected, so Klipper shows what actually happened.
 
 It also keeps a Box running when one of its spool tag readers stops answering partway through reading or writing a tag. QIDI's firmware waited for that reader until the Box restarted, which Klipper reports the same way. Valve Oil's gives up after 200 ms, as when no tag answers.
+
+It also keeps the Box's own filament feeding from filling the Box's move queue. QIDI's firmware could keep starting feeds while a slot motor was still busy with an earlier move, until the Box reported `Move queue overflow` and dropped Klipper's moves and its heater updates. Valve Oil's starts a feed only once the slot motor is free.
 
 It also lets the Box [read Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, and OpenTag3D spool tags](qidi-box.md#spool-tags) and [write spool tags](qidi-box.md#writing-spool-tags). QIDI's own spool tags read as before.
 

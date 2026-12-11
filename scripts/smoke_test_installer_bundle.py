@@ -172,7 +172,7 @@ def check_bundle(archive_path: Path, workspace: Path) -> None:
     thr_help = run_command([str(bundle_root / "thr-firmware.sh"), "--help"], cwd=bundle_root, env=os.environ.copy())
     if thr_help.returncode != 0 or "thr-firmware" not in thr_help.stdout:
         raise SystemExit(thr_help.stdout + thr_help.stderr)
-    for relative in ("box-firmware.sh", "scripts/flash_box_firmware.py", "scripts/build_box_firmware.py", "firmware/max4-box-valve-oil-v2.json", "firmware/BOX_FIRMWARE.md"):
+    for relative in ("box-firmware.sh", "scripts/flash_box_firmware.py", "scripts/build_box_firmware.py", "firmware/max4-box-valve-oil-v3.json", "firmware/BOX_FIRMWARE.md"):
         if not (bundle_root / relative).is_file():
             raise SystemExit("bundle is missing Box firmware support: " + relative)
     box_tool_help = run_command([sys.executable, str(bundle_root / "scripts/flash_box_firmware.py"), "--help"], cwd=bundle_root, env=os.environ.copy())

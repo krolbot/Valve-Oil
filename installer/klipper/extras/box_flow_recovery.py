@@ -161,7 +161,12 @@
 # QIDI's auto-feed arms: every time QIDI arms auto-feed (Klipper start, the
 # end of each load, print start, a tool change to the loaded slot, and
 # TIGHTEN_FILAMENT), the auto-feed of that slot's Box is now stopped this way
-# first, so an arm can no longer land inside a feed.
+# first, so an arm can no longer land inside a feed. Between telling the Box
+# the buffer wants no feed and the aborts, Klipper's queued moves are let run:
+# a feed the Box starts at the arm queues its steps behind any slot move still
+# queued, such as the pulls TIGHTEN_FILAMENT queues seconds ahead before it
+# arms, and on QIDI's Box firmware the next feeds queue behind those until the
+# Box's move queue is full.
 #
 # Valve Oil's own slot moves: vo_box_slot_jog's moves of a slot auto-feed is
 # set up on (jogs, RFID spool turns, stranded filament pull-backs) stop it the
@@ -291,6 +296,9 @@ RETRACT_LINE = re.compile(r"G1 E-(\d+(?:\.\d+)?) F\d+(?:\.\d+)?$")
 # and a feed that has just ended 10 ms after its last step; resetting or
 # re-arming is only safe once that is done, in seconds.
 FEED_ABORT_SETTLE = .1
+# A wait for Klipper's queued moves before QIDI's arm at least this long, in
+# seconds, is logged.
+MOVES_WAIT_LOGGED = .5
 # Below this share of the pulls asked for, the extruder counts as not moved.
 MOVED_SHARE = .5
 # Raising the nozzle out of a cancelled part: a relative move just above the
@@ -1071,10 +1079,11 @@ class BoxFlowRecovery:
         # the serial reader's thread that runs MCU reply handlers.
         return threading.current_thread() is threading.main_thread()
 
-    def _stop_feeds(self, mcu_stepper):
+    def _stop_feeds(self, mcu_stepper, slot=None):
         """Stop auto-feed on the Box that drives MCU_STEPPER, whatever slot
         it is set up on, and wait until a feed it stopped has put its slot's
-        step clock back; False if it can't be done here."""
+        step clock back; False if it can't be done here. With SLOT, the slot
+        QIDI is about to arm, first wait for Klipper's queued moves."""
         device = self._feed_device(mcu_stepper)
         if device is None or not self._can_wait():
             return False
@@ -1086,10 +1095,27 @@ class BoxFlowRecovery:
         # waiting for it to put a stopped feed's clock back. QIDI's record
         # of the buffer switch is left alone: its next arm sends it again.
         device["cmd_set_limit_a"].send([oid, 0])
+        if slot is not None:
+            self._wait_for_moves(slot)
         for _ in range(2):
             device["cmd_mcb_abort"].send([oid])
             self.reactor.pause(self.reactor.monotonic() + FEED_ABORT_SETTLE)
         return True
+
+    def _wait_for_moves(self, slot):
+        """Before QIDI arms auto-feed on SLOT: wait until Klipper's queued
+        moves have run. A feed the Box starts at the arm queues its steps
+        behind any slot move still queued, such as the pulls TIGHTEN_FILAMENT
+        queues seconds ahead before it arms, and on QIDI's Box firmware the
+        next feeds then queue behind those until the Box's move queue is
+        full."""
+        start = self.reactor.monotonic()
+        self.printer.lookup_object("toolhead").wait_moves()
+        waited = self.reactor.monotonic() - start
+        if waited >= MOVES_WAIT_LOGGED:
+            logging.info("vo_box_flow_recovery: waited %.1f s for Klipper's "
+                         "queued moves before QIDI armed auto-feed on %s",
+                         waited, slot_label(slot))
 
     def _watched_box(self, mcu_stepper):
         """vo_box_watch's record of the Box that drives MCU_STEPPER, or
@@ -1155,7 +1181,7 @@ class BoxFlowRecovery:
         self._arms[slot] = (tuple(args), dict(kwargs))
         feeding = self._feeding(mcu_stepper)
         aborted = self._aborted_feeds(mcu_stepper)
-        if not self._stop_feeds(mcu_stepper):
+        if not self._stop_feeds(mcu_stepper, slot=slot):
             logging.info("vo_box_flow_recovery: QIDI armed auto-feed on %s "
                          "without a running feed stopped first: %s",
                          slot_label(slot),
