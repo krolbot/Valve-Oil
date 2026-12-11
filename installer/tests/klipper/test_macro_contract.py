@@ -194,20 +194,23 @@ class MacroContractTests(unittest.TestCase):
         for cut in (stock_cut, motion):
             self.assertFalse([line for line in cut if re.search(r"\bE-?\d|_CG28|M8[23]\b", line)])
 
-    def test_q2_touchscreen_unload_and_load_never_home_z(self):
-        # QIDI's Q2 M603 and M604 start with _CG28, a full home that probes Z at the bed's centre, onto a print
-        # still on the plate. The unload goes through QIDI's Box flows, which Valve Oil runs cold between prints
-        # and lets home only X and Y; the load is QIDI's with its home only X and Y. E_UNLOAD and E_LOAD, which no
-        # Q2 module registers, are gone. The touchscreen's states and messages stay as QIDI sends them.
-        path = PRINTER_MACRO_ROOT / "q2/stock_compat.cfg"
-        stock_unload = _commands(self._q2_stock("M603"))
-        unload = _commands(self._section_gcode(path, "gcode_macro M603"))
-        self.assertEqual([line for line in unload if line.startswith(("SET_PRINT_", "M118"))],
-                         [line for line in stock_unload if line.startswith(("SET_PRINT_", "M118"))])
-        self.assertIn("UNLOAD_FILAMENT_CONTROL SLOT=16", unload)
-        self.assertFalse([line for line in unload
-                          if re.match(r"(G28|_CG28|G1|M10[49]|E_UNLOAD|CUT_FILAMENT)\b", line)])
+    def test_touchscreen_unload_keeps_qidis_states_on_every_printer(self):
+        # Every printer's M603 is one macro (its commands are the filament-change path contract's), which has to show
+        # QIDI's touchscreen the states and messages QIDI's own M603 sends on each printer.
+        unload = _commands(self._section_gcode(PRINTER_MACRO_ROOT.parent / "macros/filament.cfg", "gcode_macro M603"))
+        for printer, root in NEWEST_STOCK.items():
+            with self.subTest(printer=printer):
+                name = "gcode_macro.cfg" if printer == "q2" else "filament.cfg"
+                stock = _commands(self._section_gcode(root / "config/klipper-macros-qd" / name, "gcode_macro M603"))
+                self.assertEqual([line for line in unload if line.startswith(("SET_PRINT_", "M118"))],
+                                 [line for line in stock if line.startswith(("SET_PRINT_", "M118"))])
+                self.assertFalse([path for path in (PRINTER_MACRO_ROOT / printer).glob("*.cfg")
+                                  if "[gcode_macro M603]" in path.read_text(encoding="utf-8")])
 
+    def test_q2_touchscreen_load_never_homes_z(self):
+        # QIDI's Q2 M604 starts with _CG28, a full home that probes Z at the bed's centre, onto a print still on the
+        # plate. The load is QIDI's with its home only X and Y. E_LOAD, which no Q2 module registers, is gone.
+        path = PRINTER_MACRO_ROOT / "q2/stock_compat.cfg"
         stock_load = _commands(self._q2_stock("M604"))
         self.assertEqual(stock_load.count("_CG28"), 1)
         box = next(i for i, line in enumerate(stock_load) if line.startswith("{% if printer.save_variables"))

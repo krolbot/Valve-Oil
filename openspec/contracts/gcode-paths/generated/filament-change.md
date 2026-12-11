@@ -276,7 +276,7 @@ Forbidden patterns:
 
 Condition: `the Box is in use; QIDI's flow controller cuts and unloads for itself`
 
-Source: `installer/klipper/macros/filament.cfg:147-170`
+Source: `installer/klipper/macros/filament.cfg:147-179`
 
 Direct visible macro calls in branch slice:
 
@@ -307,6 +307,39 @@ Forbidden patterns:
 
 - `PATTERN=MIXED`
 - `_VO_REAR_BED_SCRAPE`
+
+### touchscreen_unload_is_valve_oils_unload
+
+Condition: `QIDI's touchscreen Unload on every printer; Valve Oil runs the slot 16 unload cold between prints and lets it home only X and Y`
+
+Source: `installer/klipper/macros/filament.cfg:183-192`
+
+Direct visible macro calls in branch slice:
+
+- `DISABLE_ALL_SENSOR`
+
+Ordered invariants:
+
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=filament_unload_7`
+- `DISABLE_ALL_SENSOR`
+- `M118 Heat up complete`
+- `SET_PRINT_SUB_STATUS SUB_STATUS=cut_filamenting`
+- `UNLOAD_FILAMENT_CONTROL SLOT=16`
+- `SET_PRINT_SUB_STATUS SUB_STATUS=unload_filamenting`
+- `M400`
+- `M118 Unload finish`
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=ready`
+
+Forbidden patterns:
+
+- `G28`
+- `_CG28`
+- `G1 `
+- `M104`
+- `M109`
+- `E_UNLOAD`
+- `CUT_FILAMENT`
+- `COLD=0`
 
 ## Macro scope
 

@@ -14,10 +14,9 @@ On the Q2, Valve Oil's macros SHALL use QIDI's Q2 homing sequence, positions, cu
 - **WHEN** the filament is cut on a Q2, by QIDI's tool change and unload or by Valve Oil's macros
 - **THEN** the toolhead homes only X and Y if they aren't homed, presses the front-left cutter twice with QIDI's 1 second holds, and makes no extruder move
 
-#### Scenario: Q2 touchscreen unload and load leave Z alone
-- **WHEN** QIDI's touchscreen unloads (`M603`) or loads (`M604`) filament on a Q2, with Z not homed after a print
+#### Scenario: Q2 touchscreen load leaves Z alone
+- **WHEN** QIDI's touchscreen loads (`M604`) filament on a Q2, with Z not homed after a print
 - **THEN** only X and Y are homed, and Z stays unhomed
-- **AND** the unload runs `UNLOAD_FILAMENT_CONTROL` of the external spool's slot 16, which unloads the external spool or the loaded Box slot, cold between prints, with QIDI's touchscreen states and messages
 - **AND** the load heats, pushes, and purges at the chute as QIDI's Q2 load does
 
 #### Scenario: Q2 stock-named cut and chute moves set absolute positioning
@@ -93,6 +92,39 @@ Where a printer profile sets `chamber_max_temp`, Valve Oil's chamber wait, the s
 - **THEN** the chamber heats to 65 °C, as QIDI's Q2 `M141` does, and print start waits for no more than 62 °C
 
 ## MODIFIED Requirements
+
+### Requirement: QIDI Box unload and eject with the nozzle cold
+Valve Oil's configuration SHALL run `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMENT_CONTROL` of a Box slot or the external spool without heating the hotend while no print is running or paused, with `COLD=1` or no `COLD`, when the vendor flow has only heat, cut, unload, and eject steps of the Box or the external spool; `COLD=0` SHALL leave them unchanged. Cold extruder retracts SHALL pass as during a cold cut, and extrusion below `min_extrude_temp` SHALL still be refused.
+
+#### Scenario: A cold unload or eject
+- **WHEN** a Box slot's unload or eject runs with `COLD=1` or no `COLD`, no print is running or paused, and the nozzle is below `min_extrude_temp`
+- **THEN** the vendor flow parks, cuts, retracts, and unloads or ejects without any `M109`, and finishes with the hotend off and without the vendor's post-heat dwell and wipe
+- **AND** afterwards extruder moves below `min_extrude_temp` are refused again
+
+#### Scenario: QIDI's touchscreen unload
+- **WHEN** QIDI's touchscreen unloads (`M603`) on any printer, with no print running or paused
+- **THEN** it runs `UNLOAD_FILAMENT_CONTROL` of the external spool's slot 16, as Valve Oil UI and the VO screen do, which unloads the external spool or the loaded Box slot cold, drops the bed first, homes only X and Y, and ends at the chute
+- **AND** QIDI's touchscreen gets the states and messages QIDI's `M603` sends, in QIDI's order, and none of the 250 °C heating, Z home, or wipe moves of QIDI's own `M603`
+
+#### Scenario: A cold external spool unload
+- **WHEN** the external spool's unload runs with `COLD=1` or no `COLD`, and no print is running or paused
+- **THEN** the vendor flow parks, cuts, retracts, and wipes without any `M109`, and finishes with the hotend off
+
+#### Scenario: Retrying a cold flow
+- **WHEN** a cold flow pauses at a failed step and `FLOW_RETRY` runs
+- **THEN** the step reruns cold, without heating
+
+#### Scenario: A flow with other steps
+- **WHEN** the vendor chooses a flow with steps other than heat, cut, unload, and eject, such as one that loads
+- **THEN** the flow runs and heats as the vendor's does, and with `COLD=1` the console says why it heats
+
+#### Scenario: A heated unload or eject
+- **WHEN** an unload or eject runs with `COLD=0`, during a print, or without `vo_cold_cut`, and gives no `COLD=1`
+- **THEN** the vendor flow runs and heats as the vendor's does
+
+#### Scenario: Cold during a print
+- **WHEN** `COLD=1` is given while a print is running or paused
+- **THEN** the command refuses without moving, and the console says why
 
 ### Requirement: Filament cut with the nozzle cold
 Valve Oil's configuration SHALL provide a console command that cuts the filament at the toolhead with Valve Oil's cutter sequence at any nozzle temperature, without changing the heater, and SHALL refuse it while a print is running or paused or a vendor Box task is running or paused. While the cut runs, Klipper's cold-extrusion check SHALL let extruder retracts through and SHALL still refuse extrusion below `min_extrude_temp`; outside the cut the check SHALL be unchanged.

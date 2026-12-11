@@ -1,16 +1,15 @@
-"""The Q2's cold cut and the touchscreen's unload and load (M603, M604) between prints. The cut is QIDI's Q2 cut, two
-presses at the front-left cutter moving no filament, run through Valve Oil's cold cut. QIDI's Q2 M603 and M604 started
-with _CG28, a full home that probes Z at the bed's centre, onto a part still on the plate after a print."""
+"""The Q2's cold cut and the touchscreen's load (M604) between prints. The cut is QIDI's Q2 cut, two presses at the
+front-left cutter moving no filament, run through Valve Oil's cold cut. QIDI's Q2 M604 started with _CG28, a full home
+that probes Z at the bed's centre, onto a part still on the plate after a print. The touchscreen's unload (M603) is
+every printer's, in test_box_flows."""
 from __future__ import annotations
 
 import unittest
 
 from installer.tests.gcode_flow import checks
 from installer.tests.gcode_flow.printer import FlowPrinter
-from installer.tests.gcode_flow.qidi import EMPTY_SLOT, BoxSetup
+from installer.tests.gcode_flow.qidi import BoxSetup
 
-LOADED = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0)
-EXTERNAL = dict(boxes=1, enable_box=0, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT, hub=None)
 CHUTE = (85., 287.5)
 # QIDI's Q2 cut moves at up to F15000.
 QIDI_TOP_SPEED = 15000. / 60.
@@ -60,28 +59,6 @@ class Q2CutAndUnloadTests(checks.FlowTestCase):
                 if at[:2] == CHUTE:
                     self.assertEqual(moves[0].end[:2], (CHUTE[0], .5))
                 self.assert_x_moves_in_front_of_the_pocket(printer)
-
-    def test_the_touchscreen_unload_runs_cold_and_never_homes_z(self):
-        """M603 after a print, Z not homed and a part on the plate: the Box slot's or the external spool's filament
-        is cut and pulled back cold, the bed is dropped first, and only X and Y are homed. QIDI's touchscreen still
-        gets its states and messages."""
-        for name, box in (("Box slot", LOADED), ("external spool", EXTERNAL)):
-            with self.subTest(filament=name):
-                printer = self.printer(BoxSetup(**box), (150., 150., 100.), homed=False)
-                if box is EXTERNAL:
-                    printer.set_filament_detected(True)
-                printer.command("M603")
-                checks.assert_no_errors(self, printer)
-                self.assert_z_never_homed(printer)
-                self.assertEqual([t for t in printer.toolhead.extruder.heater.targets if t > 0], [])
-                self.assertEqual(checks.cuts(printer), 1)
-                self.assertEqual(printer.status("extruder")["target"], 0.)
-                self.assertLess(sum(move.end[3] - move.start[3] for move in printer.toolhead.moves), 0.)
-                self.assertGreater(printer.toolhead.moves[0].end[2], 100.)
-                self.assertEqual({move.end[2] for move in printer.toolhead.moves[1:]}, {110.})
-                self.assertEqual(printer.variables()["last_load_slot"], EMPTY_SLOT if box is LOADED else "slot16")
-                self.assertIn("Unload finish", printer.responses.lines[-1])
-                checks.assert_rear_moves_around_the_chute(self, printer)
 
     def test_the_touchscreen_load_heats_and_purges_at_the_chute_and_never_homes_z(self):
         """M604's three steps after a print, Z not homed: heat at the chute, push, then purge and turn off."""

@@ -4,14 +4,15 @@ The installer refuses the QIDI Q2: `installer/package.yaml` `printers:` doesn't 
 
 The Q2 differs from the other printers in ways the installer and the common macros assumed away. Its stock configuration keeps QIDI's Q2 macros in `klipper-macros-qd/gcode_macro.cfg` (KAMP's in `KAMP_Settings.cfg`) and lacks the macro library the other printers ship, so names the common macros and slicer packs call don't exist on it. Its USB Box and mainboard firmware are lines no Valve Oil image is built from, while its toolhead board carries the Max 4's THR image. Its touchscreen is 480x272, which none of the installer's screens are drawn for, and too small for a shrunk QR code to scan. QIDI caps its chamber at 65 °C, below the heater's `max_temp`. `openspec/observations/qidi-platform.md` (QIDI Q2) records the evidence.
 
-This change adds Q2 `01.01.03.04` support and lists what only a running Q2 can settle.
+This change adds Q2 `01.01.03.04` support.
 
 ## What Changes
 
 - Admit Q2 `q2-01.01.03.04`, with its stock snapshot, `homing.py` source-patch variant, the Q2's guarded-patch variants, and the macro folder `installer/klipper/printers/q2/`. Its firmware keys carry the `q2-` prefix, and the SOC file prefix `QD_Q2_SOC_` picks it.
 - On every printer, refuse a firmware the release doesn't list on a printer it knows by its SOC file name, such as a Q2 on `01.01.03.02`, by naming the printer, its firmware, and the firmware the release supports there, and, when the firmware is older than the target, saying to update with QIDI's own update first. The USB installer's screen says the same, and an automatic update or **Update now** whose installer stops on it reports that refusal instead of `Latest installer failed.`
 - Install every common macro file on the Q2, the Box flow recovery, turning spools while the Box heats, and the cold cut included, so Box unloads and ejects between prints run cold as on the other printers. The Q2's cold cut is QIDI's two presses with no pull-back.
-- Replace QIDI's Q2 `M603` and `M604`, the touchscreen's unload and load, which start with a full home that probes Z, with ones that home only X and Y. The unload runs the cold Box unload of slot 16.
+- Replace QIDI's Q2 `M604`, the touchscreen's load, which starts with a full home that probes Z, with one that homes only X and Y.
+- Replace QIDI's `M603`, the touchscreen's unload, on every printer with one common macro that sends the unload of slot 16 Valve Oil UI and the VO screen send, so it runs cold between prints, drops the bed first, and homes only X and Y. QIDI's heated to 250 °C, and the Q2's started with a full home that probes Z. QIDI's `M603` is removed from `filament.cfg` on the Max 4, Plus 5, and Smart 5 with guarded deletions, and from the Q2's `gcode_macro.cfg` below.
 - Run the sweeping resonance test on the Q2. Replace QIDI's Q2 `SHAPER_CALIBRATE` with one that keeps its 20 to 150 Hz range at 130 mm/s² per Hz instead of 150, so the test stays within the Q2's `max_accel` of 20000.
 - Add a Q2 compatibility file that defines the stock macro names the common macros, the slicer packs, and QIDI's own Q2 macros call and the Q2's stock configuration lacks.
 - Remove QIDI's Q2 `RESUME`, `PAUSE`, `CANCEL_PRINT`, `CUT_FILAMENT_1`, `MOVE_TO_TRASH`, `M106`, `M107`, `M84`, `homing_override`, `_lazy_home_inner`, `save_zoffset`, `set_zoffset`, `SHAPER_CALIBRATE`, `M603`, and `M604` from `gcode_macro.cfg`, and its `filament_switch_sensor` from `printer.cfg` as on the other printers, with guarded deletions; Valve Oil's macros and the Q2 compatibility file provide them.
@@ -44,7 +45,7 @@ None.
 - `qidi-firmware-updates`: USB Boxes managed per printer; Q2 boards; `box.cfg` in the Q2's layout on a Q2.
 - `qidi-box-config`: the Q2's app hands `box.cfg` and `MCU_ID.cfg` to the Box monitor, which writes `box.cfg` in the Q2's layout.
 - `firmware-artifacts`: the `02.02.01.08` THR build also serves the Q2.
-- `printer-behavior`: Q2 motion and positions under the shared macro names; pause state and resume temperature from stock `PAUSE`; chamber cap per printer; the cold cut's pull-back only where the printer's cut has one; the Q2's touchscreen unload and load.
+- `printer-behavior`: Q2 motion and positions under the shared macro names; pause state and resume temperature from stock `PAUSE`; chamber cap per printer; the cold cut's pull-back only where the printer's cut has one; the Q2's touchscreen load, and the touchscreen's cold unload on every printer.
 - `valve-oil-screen`: the VO screen offered on 800x480 and 480x272 touchscreens, with QIDI's app the Q2's default.
 - `privileged-operations`: an install or update over SSH on the Q2 asks for the `mks` password, since `sudo` refuses `qidi` there.
 
@@ -61,4 +62,4 @@ None.
 - Lifecycle, matrix, contract, call-graph, USB, screen, and compatibility tests.
 - `docs/`, `firmware/` docs, and the platform observations; `README.md` and `CHANGELOG.md`.
 - `.github/ISSUE_TEMPLATE/` and `DEVELOPMENT.md`.
-- On the Max 4, Plus 5, and Smart 5: the boot logo write record and undo, the trimmed shared preflight, the reboot advice that leaves out zram where the kernel can't run it, and the refusal of a firmware the release doesn't list, which now names the firmware to update to with QIDI's update and reaches the owner from an automatic update too.
+- On the Max 4, Plus 5, and Smart 5: the touchscreen's unload, now Valve Oil's cold unload, the boot logo write record and undo, the trimmed shared preflight, the reboot advice that leaves out zram where the kernel can't run it, and the refusal of a firmware the release doesn't list, which now names the firmware to update to with QIDI's update and reaches the owner from an automatic update too.

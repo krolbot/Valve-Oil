@@ -90,6 +90,8 @@ git switch -c $PRINTER-firmware-<version> origin/dev
 
 Create an OpenSpec change before broad implementation, named `support-qidi-$PRINTER-firmware-<version with dashes>`. Use the `openspec` skills to create, continue, verify, and archive it. Read `openspec/config.yaml` for the artifact rules.
 
+For a community-supported printer, the change gets no task that needs a real printer (`openspec/config.yaml` `rules.tasks`).
+
 ## Admit the firmware
 
 Most of the work is in `installer/package.yaml`. The previous admission for the same printer is the best template.

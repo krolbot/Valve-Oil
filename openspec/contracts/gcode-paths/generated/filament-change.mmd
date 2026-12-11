@@ -85,3 +85,5 @@ flowchart TD
   branch_unload_through_box_or_vendor_flow --> m104["m104"]
   branch_unload_through_box_or_vendor_flow --> VO_WIPE_NOZZLE_DROP["VO_WIPE_NOZZLE_DROP"]
   branch_unload_through_box_or_vendor_flow --> restore_gcode_state["restore_gcode_state"]
+  M603 --> branch_touchscreen_unload_is_valve_oils_unload["touchscreen_unload_is_valve_oils_unload"]
+  branch_touchscreen_unload_is_valve_oils_unload --> DISABLE_ALL_SENSOR["DISABLE_ALL_SENSOR"]

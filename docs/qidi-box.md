@@ -220,7 +220,7 @@ EJECT_FILAMENT_CONTROL SLOT=1
 UNLOAD_FILAMENT_CONTROL SLOT=16
 ```
 
-Slot 16 is the external spool. On the Q2, the touchscreen's unload runs `UNLOAD_FILAMENT_CONTROL SLOT=16`, which unloads the external spool or the Box slot loaded, and its load homes only X and Y. You can unload while a finished print cools on the bed. QIDI's loads and unloads home only X and Y, never Z, so the nozzle doesn't come down onto the part.
+Slot 16 is the external spool. On every printer the touchscreen's **Unload** runs `UNLOAD_FILAMENT_CONTROL SLOT=16`, as Valve Oil UI's does, so it unloads the external spool or the Box slot loaded, cold between prints, and leaves the toolhead at the waste chute. On the Q2 the touchscreen's load homes only X and Y. You can unload while a finished print cools on the bed. QIDI's loads and unloads home only X and Y, never Z, so the nozzle doesn't come down onto the part.
 
 Between prints, an unload or eject, and a load that cuts first, lowers the bed before the toolhead moves, so a nozzle left down on the bed or a part doesn't drag across it. With Z homed and the nozzle less than 10 mm above the bed, the bed drops to 10 mm. If Z isn't homed, as after a failed print start, the bed moves 10 mm down from wherever it is, and Z stays unhomed.
 

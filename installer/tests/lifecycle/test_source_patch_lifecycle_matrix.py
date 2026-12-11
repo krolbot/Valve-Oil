@@ -676,10 +676,10 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         common = {path.name for path in (REPO_ROOT / "installer" / self.manifest.managed_tree.source).iterdir()}
         self.assertEqual(common - installed, set())
         # The touchscreen's unload and load home only X and Y.
-        compat = (config / "vo-macros/stock_compat.cfg").read_text(encoding="utf-8")
-        for section in ("gcode_macro M603", "gcode_macro M604"):
+        for name, section in (("filament.cfg", "gcode_macro M603"), ("stock_compat.cfg", "gcode_macro M604")):
             with self.subTest(section=section):
-                self.assertNotIn("_CG28", klipper_cfg.resolve_unique_section(compat, section).text)
+                text = (config / "vo-macros" / name).read_text(encoding="utf-8")
+                self.assertNotIn("_CG28", klipper_cfg.resolve_unique_section(text, section).text)
         self.assertLessEqual({"box_rfid.cfg", "box485_monitor.cfg", "macro_status.cfg", "spoolman.cfg",
                               "klipper_fixes.cfg", "klipper_health.cfg",
                               "box_watch.cfg", "box_filament_guard.cfg", "box_eject.cfg", "box_heater_refresh.cfg",

@@ -15,6 +15,14 @@ LOADED = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", cu
 CHUTE_WIPES = ("DROP_TRASH", "WIPE_NOZZLE_DROP")
 # How far an unload between prints drops the bed, mm, unless Z's travel ends sooner.
 UNLOAD_DROP = 10.
+# QIDI's stock max_velocity on each printer's firmware, mm/s: the fastest QIDI moves the toolhead.
+QIDI_MAX_VELOCITY = {"max4": 800., "plus5": 600., "smart5": 400., "q2": 600.}
+# The states and messages M603 sends QIDI's touchscreen, in QIDI's order on every printer: three before the unload,
+# three after it.
+TOUCHSCREEN_UNLOAD = ("SET_PRINT_MAIN_STATUS MAIN_STATUS=filament_unload_7", "M118 Heat up complete",
+                      "SET_PRINT_SUB_STATUS SUB_STATUS=cut_filamenting",
+                      "SET_PRINT_SUB_STATUS SUB_STATUS=unload_filamenting", "M118 Unload finish",
+                      "SET_PRINT_MAIN_STATUS MAIN_STATUS=ready")
 
 
 def part_fan_at_wipes(printer, before):
@@ -238,6 +246,51 @@ class BoxFlowTests(checks.FlowTestCase):
                     self.assert_bed_dropped_first(printer, (150., 150., min(205., z_max - UNLOAD_DROP)), UNLOAD_DROP)
                     self.assertFalse(
                         printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
+
+    def test_the_touchscreen_unload_after_a_print_is_valve_oils_cold_unload(self):
+        """QIDI's touchscreen Unload (M603) heated the nozzle to 250 °C before it cut, and on the Q2 it started with a
+        full home that probed Z at the bed's centre, onto a part still on the plate. After a print, with Z not homed
+        and the nozzle cold, M603 has to unload the Box slot's or the external spool's filament as Valve Oil's own
+        Unload does (UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=1 from Valve Oil UI and the VO screen), move for move:
+        no heating, no Z home, the bed dropped first, the filament cut and pulled back, the toolhead parked at the
+        chute within the printer's rear limits, and QIDI's touchscreen states and messages kept."""
+        external = dict(boxes=1, enable_box=0, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT, hub=None)
+        at = (150., 150., 100.)
+        for printer_id in PRINTERS:
+            for filament, box in (("Box slot", LOADED), ("external spool", external)):
+                with self.subTest(printer=printer_id, filament=filament):
+                    runs = {}
+                    for command in ("M603", "UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=1"):
+                        printer = self.printer(printer_id, BoxSetup(**box), at=at, homed=False)
+                        if box is external:
+                            printer.set_filament_detected(True)
+                        printer.command(command)
+                        checks.assert_no_errors(self, printer)
+                        runs[command] = printer
+                    printer = runs["M603"]
+                    moves = [(move.start, move.end, move.speed) for move in printer.toolhead.moves]
+                    self.assertEqual(moves, [(move.start, move.end, move.speed) for move in
+                                             runs["UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=1"].toolhead.moves])
+
+                    self.assertEqual([t for t in printer.toolhead.extruder.heater.targets if t > 0], [])
+                    self.assertEqual([c.line for c in printer.trace
+                                      if c.name.upper().startswith("G28") and "Z" in c.line.upper().split()[1:]], [])
+                    self.assertNotIn("z", printer.toolhead.homed)
+                    self.assert_bed_dropped_first(printer, at, UNLOAD_DROP)
+                    self.assertEqual(checks.cuts(printer), 1)
+                    self.assertLess(sum(move.end[3] - move.start[3] for move in printer.toolhead.moves), 0.)
+                    self.assertFalse(
+                        printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
+                    self.assertEqual(printer.variables()["last_load_slot"], EMPTY_SLOT)
+                    self.assert_parked_off(printer)
+                    checks.assert_rear_moves_around_the_chute(self, printer)
+                    self.assertLessEqual(max(move.speed for move in printer.toolhead.moves),
+                                         QIDI_MAX_VELOCITY[printer_id])
+
+                    # The flow shows its own homing and messages in between.
+                    shown = [c.line for c in printer.trace if c.line.startswith(("SET_PRINT_", "M118"))]
+                    self.assertEqual(shown[:3] + shown[-3:], list(TOUCHSCREEN_UNLOAD))
+                    self.assertEqual(printer.responses.lines[-1], "echo: Unload finish")
 
     def test_a_cold_unload_is_refused_while_a_print_is_paused(self):
         """COLD=1 is for a printer between prints: it skips the flow's heating and lets cold pull-backs through. A
