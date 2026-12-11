@@ -260,13 +260,13 @@ pub fn types(db: &[Filament], family: &str) -> Vec<String> {
     counts.into_iter().map(|(k, _)| k.to_string()).collect()
 }
 
-/// A type's name in its family: `PLA-AERO` reads PLA Aero and `PLA-S` Support, or PAHT Support where the family has
-/// several supports.
+/// A type's name in its family: `PLA-AERO` reads PLA Aero and `PLA-S` Support. Where the family has several supports,
+/// each names what it supports unless that's the family itself (`PA-S` Support, `PAHT-S` PAHT Support), as VO UI does.
 pub fn type_label(db: &[Filament], kind: &str, language: Language) -> String {
     if let Some(prefix) = kind.strip_suffix("-S") {
         let family = family_of(kind);
         let supports = types(db, family).iter().filter(|t| is_support(t)).count();
-        return match (supports > 1, language) {
+        return match (supports > 1 && prefix != family, language) {
             (false, _) => i18n::text(language, "Support").to_string(),
             (true, Language::English) => format!("{prefix} Support"),
             (true, Language::Russian) => format!("Поддержка {prefix}"),
@@ -529,7 +529,7 @@ mod tests {
                 "PAHT-S"
             ]
         );
-        assert_eq!(labels("PA")[10..], ["PA Support", "PAHT Support"]);
+        assert_eq!(labels("PA")[10..], ["Support", "PAHT Support"]);
         assert_eq!(labels("ABS"), vec!["ABS", "ABS-GF", "Support"]);
         assert_eq!(labels("PVA"), vec!["PVA"]);
         assert_eq!(type_label(&d, "PLA-S", Language::Russian), "Поддержка");
