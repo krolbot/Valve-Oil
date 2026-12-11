@@ -282,7 +282,7 @@ class BoxFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
 
     def fixture(self, apps, *, unpinned=None, **kwargs):
         """A Max 4 on its target firmware. unpinned: a Plus 5 firmware the Box manifest pins no image for."""
-        manifest, stock, boot = harness.synthetic_manifest("max4-box-valve-oil-v3.json")
+        manifest, stock, boot = harness.synthetic_manifest("max4-box-valve-oil-v4.json")
         if unpinned is not None:
             manifest["targets"].pop(unpinned)
         paths, reporter = harness.printer_home(

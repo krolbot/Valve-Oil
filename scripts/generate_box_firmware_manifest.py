@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate firmware/max4-box-valve-oil-v3.json from QIDI's stock Box image.
+"""Regenerate firmware/max4-box-valve-oil-v4.json from QIDI's stock Box image.
 
 Maintainer tool. It compiles firmware/box-rfid/*.c for the Box's Cortex-M4,
 places the code in handler bodies QIDI's host software never calls,
@@ -23,15 +23,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIR = ROOT / "firmware/box-rfid"
-OUTPUT = ROOT / "firmware/max4-box-valve-oil-v3.json"
+OUTPUT = ROOT / "firmware/max4-box-valve-oil-v4.json"
 
 BASE = 0x08008000
 STOCK_SIZE = 39392
 STOCK_SHA256 = "dcf6bb191d77fb2d70e2cdabce7b24f277d4eb143ed28fe55c9ce19f1531cd12"
 STOCK_VERSION = "02.03.01.21"
-PATCHED_VERSION = "02.03.01.21-valve-oil.3"
-PATCH_ID = "max4-box-valve-oil-v3"
-SUPERSEDED = [{"patch_id": "max4-box-valve-oil-v2", "version": "02.03.01.21-valve-oil.2",
+PATCHED_VERSION = "02.03.01.21-valve-oil.4"
+PATCH_ID = "max4-box-valve-oil-v4"
+SUPERSEDED = [{"patch_id": "max4-box-valve-oil-v3", "version": "02.03.01.21-valve-oil.3",
+               "sha256": "5d69b4ccdde889e3febba74fa59081a90967afa91c985fb273d77691b688ac93"},
+              {"patch_id": "max4-box-valve-oil-v2", "version": "02.03.01.21-valve-oil.2",
                "sha256": "5bd0e8aad0e94df409eb4aced6c5b875f4276a1283dd56a1fb383d504c944b65"},
               {"patch_id": "max4-box-valve-oil-v1", "version": "02.03.01.21-valve-oil.1",
                "sha256": "8168e5b71a079ff21be39ade6322685f061a744f1f3868305cd32249afc7bc52"},
@@ -58,11 +60,15 @@ CAVES = [
     ("feed.c", 0x0800BC58, 0x0800BD00, "feed_start_gate",
      "QIDI's sdio_set_speed and sdio_read_data_buffer handlers (the Box has no SD card)"),
 ]
-# QIDI's reader exchange (fm_execute, 0x0800a970) waits for the reader with no limit. Two of its instructions call
-# helpers compiled with transceive.c: (address, original Thumb-2 instruction, helper symbol, what it replaces).
+# QIDI's reader exchange (fm_execute, 0x0800a970) waits for the reader with no limit, and QIDI's tag read, card poll,
+# and command dispatch run several exchanges before the task loop reloads the watchdog. The task loop records the
+# time of each reload, and every reader wait ends 200 ms after it, through helpers compiled with transceive.c:
+# (address, original Thumb-2 instruction, helper symbol, what it replaces).
 READER_WAIT = [
-    (0x0800AA2E, "4ff0000b", "fm_wait_start", "mov.w fp, #0 before the reader wait"),
-    (0x0800AA58, "9df80c40", "fm_wait_check", "ldrb.w r4, [sp, #0xc], the wait's load of ComIrqReg"),
+    (0x08008814, "daf80420", "fm_kick_stamp", "ldr.w r2, [sl, #4], the task loop's read of the cycle counter right "
+     "after it reloads the watchdog, which also records it"),
+    (0x0800AA58, "9df80c40", "fm_wait_check", "ldrb.w r4, [sp, #0xc], the reader wait's load of ComIrqReg, which ends "
+     "the wait once 200 ms have passed since the watchdog reload"),
 ]
 # QIDI's auto-feed (MCB) and move allocation, pointed at helpers compiled with feed.c and rearm.c:
 # (address, original instruction(s), "bl" or "b.w", helper symbol, what it replaces).
@@ -228,8 +234,7 @@ def build_manifest(stock: bytes, workdir: Path) -> dict:
         if helper not in helpers:
             raise ValueError(f"{helper} is not compiled into a handler body")
         patch = patch_entry(stock, address, thumb_bl(address, helpers[helper]),
-                            f"Reader wait: {what} -> bl {helper} ({helpers[helper]:#010x}), which bounds the wait "
-                            "to 200 ms.")
+                            f"Reader wait: {what} -> bl {helper} ({helpers[helper]:#010x}).")
         if patch["before"] != original:
             raise ValueError(f"unexpected instruction at {address:#x}")
         patches.append(patch)
