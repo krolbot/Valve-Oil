@@ -11,6 +11,7 @@ A third-party rebuild of the Box firmware (`zombu4/qidi-box-firmware`) lists bot
 
 - Every USB Box heater gets QIDI's 5 s limit on either Klipper, configured with the Box MCU, so the one-second refresh again covers stalls of about three seconds. Other heaters keep their limit.
 - The Box firmware becomes `02.03.01.21-valve-oil.2` (`max4-box-valve-oil-v2`). It keeps the shutdown fix and the RFID commands, and bounds QIDI's reader wait at 200 ms: a wait that runs out ends as the reader's own timer timeout does, with error `0x20` and nothing received. Installs and update checks replace `valve-oil.1` with it, as they replace earlier builds.
+- A board an install can't read (a dry run, or Klipper not ready) whose last record has it current on the image an earlier release pinned counts as unread, not current. The installer dry run on the Plus 5 said a Box on `valve-oil.1` needed nothing, and an install with Klipper not ready would have recorded it that way and left it on `valve-oil.1`.
 
 ## Capabilities
 
@@ -22,9 +23,11 @@ None.
 
 - `firmware-artifacts`: the Box image adds the bounded reader wait and reports `02.03.01.21-valve-oil.2`.
 - `printer-behavior`: Box heaters get a 5 s heater limit on every Klipper.
+- `qidi-firmware-updates`: a board recorded current on an earlier pinned image is not current when a run can't read it.
 
 ## Impact
 
 - `firmware/box-rfid/transceive.c`, `firmware/max4-box-valve-oil-v2.json` (replaces `max4-box-valve-oil-v1.json`), `scripts/generate_box_firmware_manifest.py`, `scripts/check_box_firmware.py`, and the paths that name the manifest.
 - `installer/klipper/extras/box_heater_refresh.py` and its tests.
+- `installer/runtime/board_firmware.py` `read_boards` and `installer/tests/firmware/test_box_firmware_flow.py`.
 - `firmware/BOX_FIRMWARE.md`, `docs/firmware.md`, `CHANGELOG.md`, and the installer version.
