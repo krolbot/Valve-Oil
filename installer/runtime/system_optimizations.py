@@ -1185,6 +1185,9 @@ def maybe_emit_system_dry_run(
                     reporter.line(f"  - would apply {operation_id}{restart}")
                 else:
                     target = _map_path(root, guarded.file(spec))
+                    if guarded.removes and not target.exists():
+                        # A file the package removes and that is already gone has nothing to report.
+                        continue
                     reporter.line(f"  - {operation_id}: {'already current' if target.exists() else 'source missing'}")
             except InstallerError as exc:
                 reporter.line(f"  - would preserve {guarded.label}: {exc}")
