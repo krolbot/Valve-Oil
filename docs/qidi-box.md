@@ -249,6 +249,18 @@ The QIDI Box card in Fluidd has **In** and **Out** buttons that jog the selected
 - A jog is refused while printing or while the Box is moving filament. It works while a print is paused and while a failed Box step waits, for example to free filament after [an unload stops](#filament-caught-at-the-toolhead).
 - Jogging out past the slot's inlet sensor takes the filament out of the feeder, and jogging in won't grab it again. Push it back into the inlet by hand and the Box loads it as newly inserted filament.
 
+## Setting a slot's filament
+
+Select a slot on the Box card in [Valve Oil UI](valve-oil-ui.md) and use the pencil beside its filament. Nothing changes on the printer until you press **Save**.
+
+- **Material** lists families, such as PLA, PETG, and PA. A family with several types shows them under it. PLA-CF and PLA Aero are under PLA, every nylon (PA6, PA12, PAHT, UltraPA) is under PA, and each support filament is under the material it supports.
+- **Brand** lists every brand making that type, Generic first. If you change the type and the brand doesn't make it, the brand becomes Generic, or QIDI when Generic doesn't make it either.
+- **Same as** gives the slot another slot's filament and color in one click, from any slot holding filament or the external spool. Use it for the slot a spool should run out into, since [automatic reload](#when-a-slot-runs-out-during-a-print) looks for the same filament and color.
+- **In use** shows the colors already in the slots, each once with the slots holding it, before the palette.
+- A color you pick with **+**, or one a spool tag set, shows its hex code. A slot keeps its color until you pick another, even one the palette no longer has.
+
+On firmware without QIDI's filament files, the dialog offers QIDI's numbered filaments, vendors, and colors instead, with **Same as** and **In use**. **In use** then shows only QIDI's colors, since the printer saves no other.
+
 ## Editing QIDI's filament list
 
 On Max 4 firmware `01.01.07.01` and later, the Vendor and Filament lists on the touchscreen and in Fluidd come from QIDI's filament files. Fluidd's **Filaments** page edits the list for the 0.4 mm nozzle, `filament-0.4.json`, the one Klipper and the touchscreen read:
@@ -296,7 +308,7 @@ When a Box slot or the external spool holds a filament whose ID isn't in the pri
 
 With the Valve Oil Box firmware, you can write a filament to a spool's RFID tag, so the Box sets the slot from it like a QIDI spool. Use it for spools with no tag, blank tags you stick on yourself, or an empty QIDI spool's tag. MIFARE Classic 1K, NTAG213, NTAG215, and NTAG216 work. On the Q2, whose Box keeps QIDI's firmware, **Write spool tag** stops with an error saying the Box firmware is needed.
 
-On the Box card in [Valve Oil UI](valve-oil-ui.md), or the QIDI Box card in Fluidd, select the slot and use **Write spool tag** beside the pencil. Pick the vendor, filament, and up to four colors.
+On the Box card in [Valve Oil UI](valve-oil-ui.md), or the QIDI Box card in Fluidd, select the slot and use **Write spool tag** beside the pencil. Pick the filament and up to four colors.
 
 - **Spool on an empty slot's rollers, filament not fed:** the Box turns the spool backward until its tag passes the reader, at most about one and a half turns.
 - **Filament fed from the slot:** turn the spool slowly backward by hand for up to a minute.
