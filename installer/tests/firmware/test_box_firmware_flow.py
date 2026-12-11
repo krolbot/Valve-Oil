@@ -279,7 +279,7 @@ class BoxFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
     stock_file = "QD_MAX4_BOX_02.03.01.21_20260124.bin"  # QIDI's image, as a firmware package names it
 
     def fixture(self, apps, **kwargs):
-        manifest, stock, boot = harness.synthetic_manifest("max4-box-valve-oil-v2.json")
+        manifest, stock, boot = harness.synthetic_manifest("max4-box-valve-oil-v3.json")
         paths, reporter = harness.printer_home(
             "box-firmware-flow-",
             config={"box.cfg": "".join(f"[mcu {name}]\nserial: /dev/serial/by-id/{name}\n\n" for name in apps)},

@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
-"""Offline checks for the Valve Oil QIDI Box firmware (shutdown fix and RFID commands) and the Box transfer tool.
+"""Offline checks for the Valve Oil QIDI Box firmware (shutdown fix, RFID commands, reader wait, and auto-feed) and
+the Box transfer tool.
 
 Always: the patch applies only to the pinned stock image, changes only the
 manifest regions, the patched data dictionary served by `identify` (run in
-emulation) differs from stock only in its version and FM17550 commands, and
+emulation) differs from stock only in its version, FM17550 commands, and the
+two sdio commands whose bodies hold auto-feed code, and
 the fm17550_select and fm17550_transceive handlers run in emulation against
 modelled NTAG and MIFARE Classic tags (QIDI's reader routines stubbed at their
 entry points), and QIDI's reader exchange runs in emulation against a modelled
 reader: unchanged while the reader answers, bounded at 200 ms when it doesn't.
+QIDI's auto-feed runs in emulation from both images (command handlers and the
+timer dispatch): a feed is unchanged with the slot motor idle; behind a step
+Klipper queued seconds ahead, stock piles up move slots and patched waits; a
+re-arm during a feed puts the slot's clock back; an abort of a feed whose
+steps are all queued disarms it; and a full move pool leaves interrupts as
+they were.
 
 --bootloader-backup: runs the transfer tool against the captured bootloader's
 own code (USB stack, delays, PLL setup, and the final jump or reset stubbed;
@@ -31,8 +39,10 @@ import zlib
 from pathlib import Path
 
 from capstone import CS_ARCH_ARM, CS_MODE_THUMB, Cs
-from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_WRITE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc, UcError
-from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP
+from unicorn import (UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc,
+                     UcError)
+from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_ARM_REG_R0, UC_ARM_REG_R1,
+                               UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import flash_box_firmware as tool  # noqa: E402
@@ -135,9 +145,12 @@ def check_image(stock: bytes, manifest: dict) -> bytes:
         del expected_dictionary["commands"][name]
     for name in RFID_RESPONSES_REMOVED:
         del expected_dictionary["responses"][name]
+    for name in SDIO_COMMANDS_REMOVED:
+        del expected_dictionary["commands"][name]
     expected_dictionary["commands"].update(RFID_COMMANDS)
     expected_dictionary["responses"].update(RFID_RESPONSES)
-    require(patched_dictionary == expected_dictionary, "patched dictionary differs beyond the version and FM17550 commands")
+    require(patched_dictionary == expected_dictionary,
+            "patched dictionary differs beyond the version, FM17550 commands, and sdio commands")
     print("image: patch, changed regions, instructions, and identify dictionary OK")
     return patched
 
@@ -149,6 +162,7 @@ RFID_RESPONSES = {"fm17550_select_return oid=%c status=%c data=%*s": -24,
                   "fm17550_transceive_return oid=%c status=%c data=%*s": -22}
 RFID_COMMANDS_REMOVED = ("fm17550_write_card_cb oid=%c", "fm17550_read_fifo_cb oid=%c",
                          "fm17550_read_regs_cb oid=%c", "fm17550_init_cb oid=%c")
+SDIO_COMMANDS_REMOVED = ("sdio_set_speed oid=%c speed=%u", "sdio_read_data_buffer oid=%c offset=%u len=%c")
 RFID_RESPONSES_REMOVED = ("fm17550_write_card_return oid=%c status=%c", "fm17550_read_fifo_return oid=%c data=%*s",
                           "fm17550_read_regs_return oid=%c data=%*s", "fm17550_init_return oid=%c")
 COMMAND_TABLE, FM17550_TYPE = 0x0801121C, 0x08009755
@@ -457,6 +471,209 @@ def check_reader_wait(stock: bytes, patched: bytes) -> None:
     print("rfid: reader exchange unchanged while the reader answers, ends after 200 ms when it doesn't OK")
 
 
+# ---- auto-feed emulation ----------------------------------------------------
+
+CLOCK_FREQ = 84_000_000
+SENDF, SHUTDOWN, SYSTICK = 0x080083A4, 0x0800831C, 0x0800DAD0
+TIMER_LIST, FREE_LIST = 0x20000000, 0x20000238
+STEPPER_TYPE, PWM_TYPE = 0x0800A7BD, 0x0800D375
+OVERFLOW_ENCODER = 0x080102B0  # output("Move queue overflow")
+MCB_STATE_ENCODER = 0x080102F0  # MCB_STATE, sent as a feed starts
+FEED_HANDLERS = dict(
+    allocate_oids=0x08008334, finalize_config=0x08009690, config_stepper=0x0800A7BC, queue_step=0x0800B504,
+    reset_step_clock=0x0800A768, mcb_config=0x08009D94, mcb_config_stepper=0x08009B28, mcb_query=0x08009DC0,
+    mcb_auto_start=0x08009E58, mcb_auto_abort=0x0800A4C4, set_limit_a=0x08009B90, queue_pwm_out=0x0800D4EC)
+STEPPER, MCB = 0, 1  # oids
+# Feed speed and length in steps: five chunks of up to 128 steps, a fiftieth of a stock feed at a fiftieth of its
+# speed, so a feed takes as long with a fiftieth of the steps to emulate.
+FEED_V, FEED_LMAX = 470, 564
+
+
+def pin(port: str, number: int) -> int:
+    return (ord(port) - ord("A")) * 16 + number
+
+
+class FeedBox:
+    """A Box application image in emulation: its command handlers, called as the command dispatcher calls them, and
+    its timer dispatch (SysTick), driven by a modelled DWT->CYCCNT. Peripheral registers are plain memory. Set up as
+    QIDI's host sets up a slot stepper and auto-feed, with a host step HOLD seconds ahead when HOLD is given."""
+
+    def __init__(self, image: bytes, hold: float = 0):
+        self.uc = uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+        uc.mem_map(0x08000000, 0x40000)
+        uc.mem_write(BASE, image)
+        uc.mem_map(0x20000000, 0x10000)
+        uc.mem_map(0x30000000, 0x1000)
+        for base, size in ((0x40000000, 0x80000), (0x50000000, 0x40000), (0xE0000000, 0x100000)):
+            uc.mem_map(base, size)
+        # .data and .bss as the reset handler sets them, then the heap start alloc_init sets.
+        uc.mem_write(0x20000000, image[0x080119AC - BASE:0x080119AC - BASE + 0x34])
+        uc.mem_write(0x20000038, struct.pack("<I", 0x200004C4) + bytes(0x200004C4 - 0x2000003C))
+        self.clock, self.sent, self.stopped = 1000, [], None
+        self._write_clock()
+        uc.hook_add(UC_HOOK_MEM_READ, self._read_clock, begin=CYCCNT, end=CYCCNT + 3)
+        uc.hook_add(UC_HOOK_CODE, self._code, begin=SENDF, end=SENDF + 1)
+        uc.hook_add(UC_HOOK_CODE, self._code, begin=SHUTDOWN, end=SHUTDOWN + 1)
+        uc.hook_add(UC_HOOK_CODE, self._code, begin=INVALID_OID, end=INVALID_OID + 1)
+        self.command("allocate_oids", 4)
+        self.command("config_stepper", STEPPER, pin("C", 14), pin("C", 13), 0, 168)
+        self.command("mcb_config", MCB)
+        self.command("finalize_config", 0x1234)
+        self.pool = self.free()
+        self.command("reset_step_clock", STEPPER, self.clock)
+        if hold:
+            self.command("queue_step", STEPPER, int(hold * CLOCK_FREQ), 1, 0)
+        self.arm()
+
+    def arm(self):
+        """As QIDI's box_autofeed.auto_start arms a slot with stock feed settings."""
+        self.command("mcb_config_stepper", MCB, STEPPER)
+        self.command("mcb_query", MCB, self.clock + 84000, 8400, 0, 0)
+        self.command("mcb_auto_start", MCB, FEED_V, 0, FEED_LMAX, 0, pin("C", 15), 1)
+
+    def _write_clock(self):
+        self.uc.mem_write(CYCCNT, struct.pack("<I", self.clock & 0xFFFFFFFF))
+
+    def _read_clock(self, uc, access, address, size, value, user):
+        self.clock += 1  # every read takes a tick, so busy-waits end
+        self._write_clock()
+
+    def _code(self, uc, address, size, user):
+        if address == SENDF:
+            self.sent.append((self.clock, uc.reg_read(UC_ARM_REG_R0)))
+            uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+        else:
+            self.stopped = "shutdown" if address == SHUTDOWN else "invalid oid"
+            uc.emu_stop()
+
+    def _run(self, function, r0):
+        uc = self.uc
+        uc.reg_write(UC_ARM_REG_SP, 0x30000700)
+        uc.reg_write(UC_ARM_REG_LR, RETURN | 1)
+        uc.reg_write(UC_ARM_REG_R0, r0)
+        uc.emu_start(function | 1, RETURN, count=2_000_000)
+        require(self.stopped is None, f"auto-feed emulation: {self.stopped}")
+        require(uc.reg_read(UC_ARM_REG_PC) & ~1 == RETURN, f"auto-feed emulation: {function:#x} did not return")
+
+    def command(self, name, *args):
+        self.uc.mem_write(0x30000800, struct.pack(f"<{len(args)}I", *[a & 0xFFFFFFFF for a in args]))
+        self._run(FEED_HANDLERS[name], 0x30000800)
+
+    def u32(self, address):
+        return struct.unpack("<I", self.uc.mem_read(address, 4))[0]
+
+    def chain(self, address, limit=100_000):
+        count, node = 0, self.u32(address)
+        while node and count < limit:
+            count, node = count + 1, self.u32(node)
+        return count
+
+    def free(self):
+        return self.chain(FREE_LIST)
+
+    def obj(self, oid):
+        return self.u32(self.u32(OID_TABLE) + 8 * oid + 4)
+
+    def state(self):
+        return self.uc.mem_read(self.obj(MCB) + 0x27, 1)[0]
+
+    def step_clock(self):
+        return self.u32(self.obj(STEPPER) + 0x18)
+
+    def queued(self):
+        return self.chain(self.obj(STEPPER) + 0x34)
+
+    def run(self, seconds, until=None):
+        """Run every timer due in the next SECONDS; returns the most moves queued for the slot stepper, or stops once
+        UNTIL()."""
+        end, most = self.clock + int(seconds * CLOCK_FREQ), 0
+        while True:
+            head = self.u32(TIMER_LIST)
+            due = (self.u32(head + 8) - (self.clock & 0xFFFFFFFF)) & 0xFFFFFFFF
+            due = 0 if due >= 0x80000000 else due
+            if self.clock + due >= end:
+                self.clock = end
+                self._write_clock()
+                return most
+            self.clock += due
+            self._write_clock()
+            self._run(SYSTICK, 0)
+            most = max(most, self.queued())
+            if until is not None and until():
+                return most
+
+
+def check_autofeed(stock: bytes, patched: bytes) -> None:
+    # With the slot motor idle, a feed is unchanged: the same messages at the same clocks, and the same step clock.
+    runs = []
+    for image in (stock, patched):
+        box = FeedBox(image)
+        box.command("set_limit_a", MCB, 1)
+        box.run(5)
+        box.command("set_limit_a", MCB, 0)
+        box.run(5)
+        runs.append((box.sent, box.step_clock(), box.free() == box.pool))
+    require(runs[0] == runs[1] and runs[1][2] and len(runs[1][0]) > 6,
+            "auto-feed with the slot motor idle differs from stock")
+    # Behind a host step HOLD seconds ahead, stock keeps starting feeds and piles up their chunks; patched waits.
+    for hold in (5, 10):
+        box = FeedBox(stock, hold)
+        box.command("set_limit_a", MCB, 1)
+        most = box.run(hold)
+        require(most > 3 * hold, f"stock auto-feed behind a {hold} s hold queued only {most} moves")
+        box = FeedBox(patched, hold)
+        box.command("set_limit_a", MCB, 1)
+        most = box.run(hold + 5)
+        feeds = sum(1 for _, encoder in box.sent if encoder == MCB_STATE_ENCODER)
+        box.command("set_limit_a", MCB, 0)
+        box.run(3)
+        require(most <= 5 and box.free() == box.pool and feeds >= 2,
+                f"auto-feed behind a {hold} s hold: {most} moves queued, {feeds} feeds")
+    # Arming again during a feed: stock leaves the slot's step clock where the feed had it; patched puts it back.
+    for image, restored in ((stock, False), (patched, True)):
+        box = FeedBox(image)
+        before = box.step_clock()
+        box.command("set_limit_a", MCB, 1)
+        box.run(5, until=lambda: box.state() == 2)
+        box.run(0.2)
+        box.command("set_limit_a", MCB, 0)
+        box.arm()
+        box.run(5)
+        require((box.step_clock() == before) == restored and box.queued() == 0,
+                f"auto-feed armed again during a feed: step clock {box.step_clock()}, was {before}")
+    # An abort once a feed's steps are all queued (state 3): stock stays armed; patched stops the feed and disarms.
+    for image, after in ((stock, 1), (patched, 0)):
+        box = FeedBox(image)
+        before = box.step_clock()
+        box.command("set_limit_a", MCB, 1)
+        box.run(5, until=lambda: box.state() == 3)
+        require(box.state() == 3, "auto-feed never reached state 3")
+        box.command("set_limit_a", MCB, 0)
+        box.command("mcb_auto_abort", MCB)
+        box.run(1)
+        require((box.state(), box.step_clock(), box.queued()) == (after, before, 0),
+                f"auto-feed aborted in state 3: state {box.state()}, step clock {box.step_clock()}")
+    # A full move pool: both images report the overflow; stock leaves interrupts masked, patched as they were.
+    for image, mask in ((stock, 1), (patched, 0)):
+        box = FeedBox(image, hold=30)
+        for _ in range(box.pool + 1):
+            box.uc.reg_write(UC_ARM_REG_PRIMASK, 0)
+            box.command("queue_step", STEPPER, 1000, 1, 0)
+        pwm = 0x2000C000
+        box.uc.mem_write(pwm, bytes(0x40))
+        box.uc.mem_write(box.u32(OID_TABLE) + 8 * 2, struct.pack("<II", PWM_TYPE, pwm))
+        box.uc.reg_write(UC_ARM_REG_PRIMASK, 0)
+        box.command("queue_pwm_out", 2, box.clock + CLOCK_FREQ, 100)
+        overflows = [encoder for _, encoder in box.sent if encoder == OVERFLOW_ENCODER]
+        require(len(overflows) == 2 and box.uc.reg_read(UC_ARM_REG_PRIMASK) == mask,
+                f"move pool overflow: {len(overflows)} reports, interrupt mask {box.uc.reg_read(UC_ARM_REG_PRIMASK)}")
+        box.uc.reg_write(UC_ARM_REG_PRIMASK, 0)
+        box.command("queue_step", STEPPER, 1000, 1, 0)
+        require(box.uc.reg_read(UC_ARM_REG_PRIMASK) == mask, "move_alloc overflow: interrupt mask")
+    print("auto-feed: feeds unchanged with the slot idle, no pile-up behind a held step, clock put back on re-arm, "
+          "abort in state 3 disarms, overflow keeps the interrupt mask OK")
+
+
 def check_rfid(patched: bytes) -> None:
     def table(number):
         return struct.unpack_from("<HBBB3xII", patched, COMMAND_TABLE + 16 * number - BASE)
@@ -751,6 +968,7 @@ def main() -> int:
         patched = check_image(stock, manifest)
         check_rfid(patched)
         check_reader_wait(stock, patched)
+        check_autofeed(stock, patched)
         if args.bootloader_backup:
             boot = args.bootloader_backup.read_bytes()
             require(tool.digest(boot) in BOOTLOADER_HOOKS, "bootloader backup is not an admitted build")
