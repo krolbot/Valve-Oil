@@ -30,7 +30,7 @@ Forbidden patterns:
 
 ### polar_cooler_held_off_for_this_print
 
-Condition: `P4 on a printer with the polar cooler pin; the polar cooler was turned off for this print in Valve Oil UI's print dialog, so the print file's M106 P4 S255 leaves it off and M106 P4 S0 still turns it off`
+Condition: `P4 on a printer with the polar cooler pin; the polar cooler was turned off for this print in Valve Oil UI's print dialog, so the print file's VO_M1004 or M106 P4 S255 leaves it off and M106 P4 S0 still turns it off`
 
 Source: `installer/klipper/macros/cooling.cfg:45-53`
 

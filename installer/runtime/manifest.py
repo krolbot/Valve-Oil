@@ -311,8 +311,6 @@ def parse_manifest(raw: Any) -> Manifest:
 
 # Releases may ship without being tested on community printers (PrinterSpec.support).
 PRINTER_SUPPORT_LEVELS = ("official", "community")
-# The touchscreen apps a printer may record when none is chosen (PrinterSpec.vo_screen_default, touchscreen.CHOICES).
-VO_SCREEN_DEFAULTS = ("valve_oil", "qidi")
 
 
 # Firmware keys identify the printer, so no key may belong to two printers. A printer whose SOC versions repeat
@@ -349,11 +347,6 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
             raise ManifestValidationError(
                 f"Printer {printer_id} support must be one of {', '.join(PRINTER_SUPPORT_LEVELS)}."
             )
-        vo_screen_default = _require_str(item, "vo_screen_default") if "vo_screen_default" in item else "valve_oil"
-        if vo_screen_default not in VO_SCREEN_DEFAULTS:
-            raise ManifestValidationError(
-                f"Printer {printer_id} vo_screen_default must be one of {', '.join(VO_SCREEN_DEFAULTS)}."
-            )
         target_firmware = _parse_target_firmware(item, printer_id, soc_file_prefix, firmware, key_prefix)
         printer = PrinterSpec(
             id=printer_id,
@@ -370,7 +363,6 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
                                              target_firmware),
             support=support,
             ethernet_port=_require_bool(item, "ethernet_port") if "ethernet_port" in item else True,
-            vo_screen_default=vo_screen_default,
         )
         ids.add(printer.id)
         prefixes.add(printer.soc_file_prefix)

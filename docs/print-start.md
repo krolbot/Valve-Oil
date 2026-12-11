@@ -62,7 +62,7 @@ The Max 4 and Plus 5 take QIDI's polar cooler, but the printer can't tell whethe
 SAVE_VARIABLE VARIABLE=vo_polar_cooler_attached VALUE=1
 ```
 
-The print dialog then offers the polar cooler for each print. It opens on for an OrcaSlicer file, since Valve Oil's OrcaSlicer start G-code turns the cooler on, and otherwise on the touchscreen's polar cooler setting. Turned off, the cooler stays off for that whole print, even where the file turns it on.
+The print dialog then offers the polar cooler for each print. It opens on the touchscreen's polar cooler setting, which Valve Oil's OrcaSlicer and QIDI Studio start G-code also follow when no choice is made. Turned off, the cooler stays off for that whole print, even where the file turns it on.
 
 During a print, **Polar cooler** on the VO screen's **Tune** and **Control → Fans** switches the cooler on or off at once, as the switch on Valve Oil UI's Fans and lights card does. The end of the print, or a cancel, turns it off.
 

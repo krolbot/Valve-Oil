@@ -436,16 +436,13 @@ pub fn polar_cooler_offered(p: &super::printer::Printer) -> bool {
     p.has("output_pin polar_cooler") && truthy(p.variable("vo_polar_cooler_attached"))
 }
 
-/// `printChoiceDefaults`: what the print does without a choice. The mesh is `vo_start_bed_mesh_profile`'s; the
-/// polar cooler starts on for an OrcaSlicer file (Valve Oil's OrcaSlicer start G-code turns it on), else as QIDI's
-/// `enable_polar_cooler` says.
-pub fn choice_defaults(p: &super::printer::Printer, slicer: Option<&str>) -> PrintChoice {
+/// `printChoiceDefaults`: what the print does without a choice. The mesh is `vo_start_bed_mesh_profile`'s, and the
+/// polar cooler follows QIDI's `enable_polar_cooler`, as Valve Oil's start G-code does.
+pub fn choice_defaults(p: &super::printer::Printer) -> PrintChoice {
     let offered = polar_cooler_offered(p);
     PrintChoice {
         mesh: variable_text(p.variable("vo_start_bed_mesh_profile")),
-        polar_cooler: offered.then(|| {
-            slicer.is_some_and(|s| s.to_lowercase().contains("orca")) || truthy(p.variable("enable_polar_cooler"))
-        }),
+        polar_cooler: offered.then(|| truthy(p.variable("enable_polar_cooler"))),
     }
 }
 

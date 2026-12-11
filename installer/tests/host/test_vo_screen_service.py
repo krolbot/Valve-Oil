@@ -419,42 +419,8 @@ class InstallChoiceTests(unittest.TestCase):
                     self.assertEqual("QIDI's touchscreen app stays on: the VO screen draws only on" in output.getvalue(),
                                      recorded == touchscreen.VALVE_OIL)
 
-    def test_a_printer_whose_entry_defaults_to_qidis_app_keeps_it_until_another_is_chosen(self):
-        # The Q2's entry (vo_screen_default: qidi): with nothing recorded, an install or an update left unanswered
-        # keeps QIDI's app; an answer, a flag, or a recorded choice still decides.
-        self.paths.firmware_manifest_path.write_text(
-            json.dumps({"SOC": {"version": "01.01.03.04", "file": "QD_Q2_SOC_01.01.03.04.deb"}}), encoding="utf-8")
-        answers, choice = install_flow.Answers, install_flow.screen_choice
-        q2 = update_screen.Geometry(480, 272, 4, ((16, 8), (8, 8), (0, 8)), 480 * 4, 0)
-        with mock.patch.object(update_screen, "read_geometry", return_value=q2):
-            new = self.overview(new_install=True)
-            self.assertEqual(new.printer_id, "q2")
-            self.assertIn(install_flow.VO_SCREEN, [question.id for question in new.questions])
-            self.assertEqual(choice(new, answers()), touchscreen.QIDI)
-            self.assertIn(("Touchscreen", "QIDI's app"), install_flow.summary_rows(new, answers()))
-            self.assertEqual(choice(new, answers(vo_screen=True)), touchscreen.VALVE_OIL)
-            update = self.overview(new_install=False)
-            self.assertNotIn(install_flow.VO_SCREEN, [question.id for question in update.questions])
-            self.assertEqual(choice(update, answers()), touchscreen.QIDI)
-            self.assertEqual(choice(self.overview(new_install=False, screen_flag=touchscreen.VALVE_OIL), answers()),
-                             touchscreen.VALVE_OIL)
-            touchscreen.write_choice(self.paths.printer_data_root, touchscreen.VALVE_OIL, "ui")
-            update = self.overview(new_install=False)
-            self.assertIsNone(choice(update, answers()))
-            self.assertTrue(install_flow.vo_screen_after(update, answers()))
-
-    def test_a_record_that_cant_be_read_is_replaced_by_the_printers_default(self):
-        # The VO screen's start check takes an unreadable record as a choice of the VO screen, which no one made.
-        self.paths.firmware_manifest_path.write_text(
-            json.dumps({"SOC": {"version": "01.01.03.04", "file": "QD_Q2_SOC_01.01.03.04.deb"}}), encoding="utf-8")
-        q2 = update_screen.Geometry(480, 272, 4, ((16, 8), (8, 8), (0, 8)), 480 * 4, 0)
-        touchscreen.choice_path(self.paths.printer_data_root).write_text("{", encoding="utf-8")
-        with mock.patch.object(update_screen, "read_geometry", return_value=q2):
-            self.assertEqual(install_flow.screen_choice(self.overview(new_install=False), install_flow.Answers()),
-                             touchscreen.QIDI)
-
-    def test_a_record_that_cant_be_read_is_left_where_the_default_is_the_vo_screen(self):
-        # It reads as the VO screen, the printer's default, so the install leaves it.
+    def test_a_record_that_cant_be_read_is_left(self):
+        # It reads as the VO screen, the default, so the install leaves it.
         touchscreen.choice_path(self.paths.printer_data_root).write_text("{", encoding="utf-8")
         update = self.overview(new_install=False)
         self.assertTrue(update.screen_recorded)

@@ -1424,6 +1424,10 @@ VO UI's print dialog SHALL let the operator choose, for the print it starts, an 
 - **WHEN** an operator turns the polar cooler off in the print dialog on a printer that has one and starts the file
 - **THEN** that print runs without the polar cooler, and the next print uses the printer's polar cooler setting
 
+#### Scenario: Polar cooler with no choice
+- **WHEN** a file sliced with Valve Oil's OrcaSlicer or QIDI Studio start G-code starts with no choice made for it
+- **THEN** the polar cooler runs only if the printer's polar cooler setting is on, on every printer, and the print dialog opens on that setting
+
 #### Scenario: A choice that isn't used
 - **WHEN** a choice is made but that file's print doesn't start, or another file starts first
 - **THEN** no print uses the choice, and the print that starts uses the printer's settings

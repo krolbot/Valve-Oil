@@ -130,15 +130,6 @@ class InstallerCompatibilityTests(unittest.TestCase):
                 with self.assertRaises(ManifestValidationError):
                     parse_manifest({**raw, "printers": [max4, other]})
 
-    def test_only_the_q2_keeps_qidis_touchscreen_app_when_none_is_chosen(self) -> None:
-        raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text(encoding="utf-8"))
-        self.assertEqual({printer.id: printer.vo_screen_default for printer in parse_manifest(raw).printers},
-                         {"max4": "valve_oil", "plus5": "valve_oil", "smart5": "valve_oil", "q2": "qidi"})
-        printers = copy.deepcopy(raw["printers"])
-        printers[0]["vo_screen_default"] = "vo"
-        with self.assertRaisesRegex(ManifestValidationError, "max4"):
-            parse_manifest({**raw, "printers": printers})
-
     def test_zerotier_loads_tun_on_the_q2_kernel_but_zram_stays_off_there(self) -> None:
         manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
         q2_kernel = "#1 SMP PREEMPT Thu Feb 27 14:22:34 CST 2025"

@@ -256,9 +256,6 @@ class PrinterSpec:
     # Whether the printer has an Ethernet port an operator can reach. The Smart 5's board has one inside the case,
     # with no socket on the outside, so Valve Oil UI doesn't show Ethernet there.
     ethernet_port: bool = True
-    # The touchscreen app an install or update records when none is chosen: "valve_oil", the VO screen, or "qidi",
-    # QIDI's app (touchscreen.CHOICES).
-    vo_screen_default: str = "valve_oil"
 
     @property
     def community_supported(self) -> bool:
