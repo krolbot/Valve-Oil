@@ -49,8 +49,10 @@ describe('heat map colours', () => {
     for (const f of values) {
       heatInto(img, 0, f)
       const want = heatBefore(f)
-      expect([img[0], img[1], img[2]]).toEqual(want)
-      expect(heatColor(f)).toEqual(want)
+      const actual = [img[0], img[1], img[2]]
+      if (actual.some((value, index) => value !== want[index])) expect(actual).toEqual(want)
+      const color = heatColor(f)
+      if (color.some((value, index) => value !== want[index])) expect(color).toEqual(want)
     }
   })
 
