@@ -24,8 +24,9 @@ NEEDS_PROGRAM = frozenset({UNIT_OPERATION, SERVER_OPERATION})
 # The site operation also serves the package Fluidd build in place of QIDI's bundle, and Valve Oil UI; the operation
 # keeps its original ID.
 NGINX_SITE = "/etc/nginx/sites-available/fluidd"
-QIDI_FLUIDD_ROOT = "/home/qidi/fluidd"
-NGINX_QIDI_ROOT = f"\n    root {QIDI_FLUIDD_ROOT};\n"
+# The Q2's site names QIDI's Fluidd through /home/mks, its link to /home/qidi.
+QIDI_FLUIDD_ROOTS = ("/home/qidi/fluidd", "/home/mks/fluidd")
+NGINX_QIDI_ROOTS = tuple(f"\n    root {root};\n" for root in QIDI_FLUIDD_ROOTS)
 NGINX_BUILD_ROOT = f"\n    root {FLUIDD.destination};\n"
 # With Valve Oil UI served, it is the site's root and the package Fluidd moves to /fluidd/.
 NGINX_UI_ROOT = f"\n    root {VALVE_OIL_UI.destination};\n"
@@ -312,15 +313,19 @@ def patch_nginx_site(text: str, *, valve_oil_ui: bool = False) -> str:
 
 def _patch_fluidd_and_screen(text: str, newline: str) -> str:
     # The route goes before QIDI's first webcam location and reuses its Moonraker upstream and upgrade map.
-    qidi_root = NGINX_QIDI_ROOT.replace("\n", newline)
+    qidi_roots = [root.replace("\n", newline) for root in NGINX_QIDI_ROOTS]
     build_root = NGINX_BUILD_ROOT.replace("\n", newline)
     # A site an earlier release patched serves the package Fluidd from its earlier folder.
     text = text.replace(EARLIER_NGINX_BUILD_ROOT.replace("\n", newline), build_root)
-    if text.count(qidi_root) + text.count(build_root) != 1:
+    roots = (*qidi_roots, build_root)
+    # Counted without the trailing newline too, which two adjacent root lines would share.
+    if sum(text.count(root) for root in roots) != 1 or sum(text.count(root.rstrip(newline)) for root in roots) != 1:
         raise InstallerError("Fluidd nginx site does not match the reviewed QIDI source; preserving it.")
     served = build_root + NGINX_GZIP_STATIC.replace("\n", newline)
     if served not in text:
-        text = text.replace(qidi_root, build_root, 1).replace(build_root, served, 1)
+        for qidi_root in qidi_roots:
+            text = text.replace(qidi_root, build_root, 1)
+        text = text.replace(build_root, served, 1)
     block = NGINX_BLOCK.replace("\n", newline)
     previous = NGINX_PREVIOUS.findall(text)
     if len(previous) == 1:

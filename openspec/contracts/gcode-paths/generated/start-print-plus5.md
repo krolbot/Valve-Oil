@@ -108,7 +108,7 @@ G29.0`
 
 Condition: `all Valve Oil starts`
 
-Source: `installer/klipper/macros/start_end.cfg:69-76`
+Source: `installer/klipper/macros/start_end.cfg:71-78`
 
 Direct visible macro calls in branch slice:
 
@@ -128,7 +128,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating && BEDTEMP or CHAMBER is provided`
 
-Source: `installer/klipper/macros/start_end.cfg:86-87`
+Source: `installer/klipper/macros/start_end.cfg:88-89`
 
 Direct visible macro calls in branch slice:
 
@@ -146,7 +146,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating && prior no-argument slicer invocation`
 
-Source: `installer/klipper/macros/start_end.cfg:89-89`
+Source: `installer/klipper/macros/start_end.cfg:91-91`
 
 Direct visible macro calls in branch slice:
 
@@ -164,7 +164,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating is disabled`
 
-Source: `installer/klipper/macros/start_end.cfg:92-102`
+Source: `installer/klipper/macros/start_end.cfg:94-104`
 
 Direct visible macro calls in branch slice:
 
@@ -221,7 +221,7 @@ Forbidden patterns:
 
 Condition: `prior no-argument slicer targets with staggered heating enabled`
 
-Source: `installer/klipper/macros/start_end.cfg:34-64`
+Source: `installer/klipper/macros/start_end.cfg:34-66`
 
 Direct visible macro calls in branch slice:
 
@@ -252,7 +252,7 @@ Forbidden patterns:
 
 Condition: `chamber heater available; positive minimum selects exact threshold, otherwise target minus 3 degrees`
 
-Source: `installer/klipper/macros/heaters.cfg:26-43`
+Source: `installer/klipper/macros/heaters.cfg:26-49`
 
 Direct visible macro calls in branch slice:
 
@@ -502,7 +502,7 @@ Ordered invariants:
 - `_VO_START_STAGE STAGE=heat_chamber`
 - `VO_WAIT_CHAMBER S={chamber_target} STATUS=wait_chamber_temp MINIMUM={params.CHAMBER_MIN_TEMP|default(0)|float}`
 - `_VO_LEAVE_CHUTE`
-- `G1 X{profile.z_tilt_staging_x} Y{profile.z_tilt_staging_y} F33900`
+- `G1 X{profile.z_tilt_staging_x} Y{profile.z_tilt_staging_y} F{profile.max_travel_speed_xy|default(33900)}`
 - `_VO_START_STAGE STAGE=level`
 - `_VO_REPORT_BED_TEMP`
 - `Z_TILT_ADJUST`
@@ -883,7 +883,7 @@ Forbidden patterns:
 
 Condition: `PRE_SCRAPE=1 selects mixed-speed start wiping; omitted or zero retains fast non-start cleanup`
 
-Source: `installer/klipper/macros/filament.cfg:668-714`
+Source: `installer/klipper/macros/filament.cfg:670-716`
 
 Direct visible macro calls in branch slice:
 

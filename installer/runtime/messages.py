@@ -20,6 +20,7 @@ VO_SCREEN_SWITCH_BLOCKERS = {
     "firmware_update_pending": "a QIDI firmware update is pending",
     "recovery_required": "an unfinished installer or board operation needs recovery first",
     "vo_screen_unavailable": "the VO screen isn't installed on this printer yet",
+    "vo_screen_unsupported_panel": "the VO screen can't draw on this printer's touchscreen",
 }
 SYSTEM_CHANGES_APPLYING = "Applying system changes. This can take a few minutes."
 SYSTEM_CHANGES_RESTORING = "Restoring system changes. This can take a few minutes."

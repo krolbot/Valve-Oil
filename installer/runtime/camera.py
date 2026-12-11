@@ -35,9 +35,9 @@ SERVICE = "crowsnest"
 RECORD = ".vo_camera_entry.json"  # in printer_data
 QIDI_SERVICE = "mjpegstreamer-adaptive"
 STREAM_SERVICE = "mjpegstreamer"
-# QIDI's camera entry as every printer's database ships it; its other settings are the operator's.
+# QIDI's camera entry as each printer's database ships it, "Qidi" on the Q2; other settings are the operator's.
+QIDI_NAMES = ("qidi", "Qidi")
 QIDI_ENTRY = {
-    "name": "qidi",
     "stream_url": "/webcam/?action=stream",
     "snapshot_url": "/webcam/?action=snapshot",
     "source": "database",
@@ -127,7 +127,8 @@ def _webcams(paths, *, urlopen) -> list[dict] | None:
 
 
 def is_qidi_entry(entry: dict) -> bool:
-    return all(entry.get(key) == value for key, value in QIDI_ENTRY.items()) and isinstance(entry.get("uid"), str)
+    return (entry.get("name") in QIDI_NAMES and all(entry.get(key) == value for key, value in QIDI_ENTRY.items())
+            and isinstance(entry.get("uid"), str))
 
 
 def switch_entry(paths, *, reporter, urlopen=urllib.request.urlopen) -> None:

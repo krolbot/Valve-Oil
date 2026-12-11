@@ -92,6 +92,36 @@
         "_VO_START_PRE_SCRAPE_WIPE",
         "VO_RESET_TOOL_MAPPINGS"
       ]
+    },
+    {
+      "name": "OrcaSlicer filament change (Q2)",
+      "path": "orcaslicer_gcode/q2/change_filament.gcode",
+      "must_include_order": [
+        "OPTIMIZED_CUT_FILAMENT\n",
+        "OPTIMIZED_MOVE_TO_TRASH",
+        "UNLOAD_T[current_extruder]",
+        "T[next_extruder]",
+        "M109.0 S"
+      ],
+      "must_not_include": [
+        "_VO_START_PRE_SCRAPE_WIPE",
+        "VO_RESET_TOOL_MAPPINGS"
+      ]
+    },
+    {
+      "name": "QIDI Studio filament change (Q2)",
+      "path": "qidistudio_gcode/q2/change_filament.gcode",
+      "must_include_order": [
+        "OPTIMIZED_CUT_FILAMENT\n",
+        "OPTIMIZED_MOVE_TO_TRASH",
+        "UNLOAD_T[current_extruder]",
+        "T[next_extruder]",
+        "M109.0 S"
+      ],
+      "must_not_include": [
+        "_VO_START_PRE_SCRAPE_WIPE",
+        "VO_RESET_TOOL_MAPPINGS"
+      ]
     }
   ],
   "macro_files": [

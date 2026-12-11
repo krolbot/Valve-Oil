@@ -113,6 +113,42 @@ Forbidden patterns:
 - `_VO_START_PRE_SCRAPE_WIPE`
 - `VO_RESET_TOOL_MAPPINGS`
 
+### OrcaSlicer filament change (Q2)
+
+Path: `orcaslicer_gcode/q2/change_filament.gcode`
+
+Ordered invariants:
+
+- `OPTIMIZED_CUT_FILAMENT
+`
+- `OPTIMIZED_MOVE_TO_TRASH`
+- `UNLOAD_T[current_extruder]`
+- `T[next_extruder]`
+- `M109.0 S`
+
+Forbidden patterns:
+
+- `_VO_START_PRE_SCRAPE_WIPE`
+- `VO_RESET_TOOL_MAPPINGS`
+
+### QIDI Studio filament change (Q2)
+
+Path: `qidistudio_gcode/q2/change_filament.gcode`
+
+Ordered invariants:
+
+- `OPTIMIZED_CUT_FILAMENT
+`
+- `OPTIMIZED_MOVE_TO_TRASH`
+- `UNLOAD_T[current_extruder]`
+- `T[next_extruder]`
+- `M109.0 S`
+
+Forbidden patterns:
+
+- `_VO_START_PRE_SCRAPE_WIPE`
+- `VO_RESET_TOOL_MAPPINGS`
+
 ## Branches
 
 ### cut_or_hand_off_to_vendor_flow
@@ -166,7 +202,7 @@ Forbidden patterns:
 
 Condition: `right after a slicer filament change's T[n]; QIDI's flow returned without moving the toolhead from where the cut was handed to it (Box off, no Box, or the same slot kept)`
 
-Source: `installer/klipper/macros/heaters.cfg:63-80`
+Source: `installer/klipper/macros/heaters.cfg:69-86`
 
 Direct visible macro calls in branch slice:
 

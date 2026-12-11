@@ -49,6 +49,22 @@ flowchart TD
   entry6 --> entry6_step3["UNLOAD_T[current_extruder]"]
   entry6 --> entry6_step4["T[next_extruder]"]
   entry6 --> entry6_step5["M109.0 S"]
+  entry7["OrcaSlicer filament change (Q2)"]
+  path --> entry7
+  entry7 --> entry7_step1["OPTIMIZED_CUT_FILAMENT
+"]
+  entry7 --> entry7_step2["OPTIMIZED_MOVE_TO_TRASH"]
+  entry7 --> entry7_step3["UNLOAD_T[current_extruder]"]
+  entry7 --> entry7_step4["T[next_extruder]"]
+  entry7 --> entry7_step5["M109.0 S"]
+  entry8["QIDI Studio filament change (Q2)"]
+  path --> entry8
+  entry8 --> entry8_step1["OPTIMIZED_CUT_FILAMENT
+"]
+  entry8 --> entry8_step2["OPTIMIZED_MOVE_TO_TRASH"]
+  entry8 --> entry8_step3["UNLOAD_T[current_extruder]"]
+  entry8 --> entry8_step4["T[next_extruder]"]
+  entry8 --> entry8_step5["M109.0 S"]
   OPTIMIZED_CUT_FILAMENT --> branch_cut_or_hand_off_to_vendor_flow["cut_or_hand_off_to_vendor_flow"]
   branch_cut_or_hand_off_to_vendor_flow --> _VO_CUT_FILAMENT_MOTION["_VO_CUT_FILAMENT_MOTION"]
   OPTIMIZED_MOVE_TO_TRASH --> branch_chute_move_skipped_once_after_vendor_cut["chute_move_skipped_once_after_vendor_cut"]

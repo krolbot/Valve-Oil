@@ -153,6 +153,8 @@ def stock_printer_data(manifest, firmware: str, *, homing: bytes | None = None) 
     printer_root = copy_base_runtime()
     printer = manifest.printer_for_firmware(firmware)
     if firmware != "01.01.06.03":
+        # Printers split their stock macros into different files.
+        shutil.rmtree(printer_root / "config/klipper-macros-qd")
         shutil.copytree(REPO_ROOT / "installer" / printer.stock_snapshot(firmware) / "config", printer_root / "config",
                         dirs_exist_ok=True)
     (printer_root / "firmware_manifest.json").write_text(

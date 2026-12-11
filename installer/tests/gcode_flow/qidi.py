@@ -16,7 +16,9 @@ static-recovered (2026-11-24): the modules' string tables, symbols, and disassem
 them in the harness or tracing them on a printer. Each stand-in gates them on the module build that has them, as
 installer/package.yaml pins it for the printer's firmware (Vendor.controller_0702, box_extras_0702, box485_0702),
 and labels them; builds without them, the Plus 5's and Smart 5's 01.01.02.01, keep the recorded behaviour.
-box_stepper.so's load and unload are unchanged.
+box_stepper.so's load and unload are unchanged. The Q2 01.01.03.04 multi_color_controller.so and box485_multicolor.so
+are the Max 4 01.01.07.02 builds; its box_extras.so and box_stepper.so are builds no stand-in has been recorded for,
+so they run on the recorded earlier behaviour.
 """
 from __future__ import annotations
 

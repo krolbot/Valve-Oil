@@ -17,7 +17,13 @@ from pathlib import Path
 
 from installer.runtime import klipper_cfg, yaml_twin
 from installer.runtime.backup import requires_external_backup_manifest
-from installer.runtime.board_images import BOARD_MANIFESTS, managed_boards, pinned_board_image, validate_board_targets
+from installer.runtime.board_images import (
+    BOARD_MANIFESTS,
+    board_manifest_path,
+    managed_boards,
+    pinned_board_image,
+    validate_board_targets,
+)
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.compatibility import (
     CompatibilityValidationError,
@@ -77,11 +83,11 @@ class InstallerCompatibilityTests(unittest.TestCase):
             json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
         self.assertEqual(self.envelope.schema_version, 2)
-        self.assertEqual(len(self.envelope.allowed_patch_targets), 40)
-        self.assertEqual(len(self.envelope.source_patches), 29)
+        self.assertEqual(len(self.envelope.allowed_patch_targets), 53)
+        self.assertEqual(len(self.envelope.source_patches), 34)
         self.assertEqual(
             digest,
-            "bb87377ead2d663d69438319a0e9962070ccf7ba90eb7d2cbb83cac5aea7e80a",
+            "ef1ac7ee170eed07e865c8a05235eb55ead6cb2651e14feafbafffc32e126248",
         )
 
     def test_json_twins_are_read_only_for_the_yaml_they_were_made_from(self) -> None:
@@ -123,6 +129,58 @@ class InstallerCompatibilityTests(unittest.TestCase):
             with self.subTest(other=other["soc_file_prefix"]):
                 with self.assertRaises(ManifestValidationError):
                     parse_manifest({**raw, "printers": [max4, other]})
+
+    def test_only_the_q2_keeps_qidis_touchscreen_app_when_none_is_chosen(self) -> None:
+        raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text(encoding="utf-8"))
+        self.assertEqual({printer.id: printer.vo_screen_default for printer in parse_manifest(raw).printers},
+                         {"max4": "valve_oil", "plus5": "valve_oil", "smart5": "valve_oil", "q2": "qidi"})
+        printers = copy.deepcopy(raw["printers"])
+        printers[0]["vo_screen_default"] = "vo"
+        with self.assertRaisesRegex(ManifestValidationError, "max4"):
+            parse_manifest({**raw, "printers": printers})
+
+    def test_box_flow_recovery_is_installed_only_with_the_box_modules_it_needs(self) -> None:
+        needs = {"box_loaded_slot.cfg", "box_slot_jog.cfg", "cold_cut.cfg"}
+
+        def missing(omitted):
+            return set() if "box_flow_recovery.cfg" in omitted else needs & set(omitted)
+
+        raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text(encoding="utf-8"))
+        for printer in parse_manifest(raw).printers:
+            with self.subTest(printer=printer.id):
+                self.assertEqual(missing(printer.omit_common_macros), set())
+
+    def test_manifest_admits_only_known_common_macros_for_a_printer_to_leave_out(self) -> None:
+        raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text(encoding="utf-8"))
+        for omitted in (["box_feed_test.cfg"], ["../box_slot_jog.cfg"], ["box_slot_jog.cfg", "box_slot_jog.cfg"]):
+            with self.subTest(omitted=omitted):
+                printers = copy.deepcopy(raw["printers"])
+                printers[1]["omit_common_macros"] = omitted
+                with self.assertRaisesRegex(ManifestValidationError, f"plus5.*{omitted[0]}"):
+                    parse_manifest({**raw, "printers": printers})
+
+        printers = copy.deepcopy(raw["printers"])
+        printers[1]["omit_common_macros"] = ["box_slot_jog.cfg"]
+        self.assertEqual(parse_manifest({**raw, "printers": printers}).printers[1].omit_common_macros,
+                         ("box_slot_jog.cfg",))
+
+        omitted = {printer.id: printer.omit_common_macros for printer in parse_manifest(raw).printers}
+        self.assertEqual(omitted, {
+            "max4": (),
+            "plus5": (),
+            "smart5": (),
+            "q2": ("box_flow_recovery.cfg", "box_spool_roll.cfg", "cold_cut.cfg"),
+        })
+
+    def test_preflight_checks_only_what_every_printer_has(self) -> None:
+        # Each firmware splits its stock macros into different files; its guarded patches check those.
+        preflight = load_manifest(REPO_ROOT / "installer/package.yaml").preflight
+        self.assertEqual(
+            (preflight.required_files, [(spec.file, spec.section) for spec in preflight.required_sections],
+             [(spec.file, spec.line) for spec in preflight.required_lines]),
+            (("config/printer.cfg",), [("config/printer.cfg", "save_variables")],
+             [("config/printer.cfg", "[include klipper-macros-qd/*.cfg]")]),
+        )
 
     def test_absent_option_reads_alike_as_null_or_placeholder_and_is_never_a_desired_value(self) -> None:
         # package.yaml writes an absent option as a string because releases up to 26.12.03.2 load the new
@@ -214,16 +272,24 @@ class InstallerCompatibilityTests(unittest.TestCase):
 
     def test_board_images_are_pinned_for_each_target_firmware(self) -> None:
         validate_board_targets(self.manifest, REPO_ROOT)
-        # THR and Box get this project's build everywhere; the mainboard build only with closed-loop drivers, and the
-        # Smart 5's i.MX RT mainboard is not managed.
+        # The THR gets this project's build everywhere, the Box wherever its manifest pins it; the mainboard build only
+        # with closed-loop drivers, and the Smart 5's i.MX RT mainboard is not managed. The Q2 shares the Max 4's THR
+        # image; no Valve Oil image is built from its mainboard or its Box firmware line.
         expected = {"max4": {"thr": True, "box": True, "mcu": True}, "plus5": {"thr": True, "box": True, "mcu": False},
-                    "smart5": {"thr": True, "box": True}}
+                    "smart5": {"thr": True, "box": True}, "q2": {"thr": True}}
         self.assertEqual({printer.id: {board: pinned_board_image(REPO_ROOT, printer, board).is_project_build
                                        for board in managed_boards(REPO_ROOT, printer)}
                           for printer in self.manifest.printers}, expected)
         smart5 = next(printer for printer in self.manifest.printers if printer.id == "smart5")
         with self.assertRaises(ValueError):
             pinned_board_image(REPO_ROOT, smart5, "mcu")
+        # Only the Q2's package carries Box firmware no Box manifest is built from, so only it may go without a Box image.
+        built_from = {json.loads((REPO_ROOT / path).read_text())["box"]["stock_version"] for path in BOARD_MANIFESTS["box"]}
+        self.assertEqual({printer.id for printer in self.manifest.printers
+                          if printer.target_firmware.board_version("box") not in built_from}, {"q2"})
+        q2 = next(printer for printer in self.manifest.printers if printer.id == "q2")
+        self.assertEqual([board_manifest_path(REPO_ROOT, q2, board) for board in ("thr", "mcu", "box")],
+                         ["firmware/max4-thr-valve-oil-v1.json", None, None])
         plus5 = next(printer for printer in self.manifest.printers if printer.target_firmware.board_version("closed_loop") is None)
         changes = {
             "mainboard build without closed-loop drivers": ("mcu", lambda m: m["targets"].update({plus5.target_firmware.version: "patched"})),
@@ -233,6 +299,8 @@ class InstallerCompatibilityTests(unittest.TestCase):
             "unknown build": ("box", lambda m: m["targets"].update({plus5.target_firmware.version: "latest"})),
             "built from another board image": ("box", lambda m: m["box"].update(stock_version="02.03.01.22")),
             "predecessor no older package carries": ("mcu", lambda m: m["mcu"]["predecessors"][0].update(version="02.01.01.10")),
+            "no Box image for a target that carries the Box image": (
+                "box", lambda m: m["targets"].pop(plus5.target_firmware.version)),
         }
         for case, (board, change) in changes.items():
             with self.subTest(case=case):

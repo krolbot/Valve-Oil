@@ -1019,7 +1019,7 @@ class HomeShiftTest(unittest.TestCase):
             self.commands["_VO_HOME_SHIFT_REPORT"](ShiftGcmd(AXIS="Z"))
 
     def test_every_printers_homing_marks_before_positions_change_and_reports_after_back_off(self):
-        for printer, made_up in (("max4", " MADE_UP=XY"), ("plus5", ""), ("smart5", "")):
+        for printer, made_up in (("max4", " MADE_UP=XY"), ("plus5", ""), ("smart5", ""), ("q2", "")):
             with self.subTest(printer=printer):
                 text = (REPO_ROOT / "installer/klipper/printers" / printer / "homing.cfg").read_text()
                 override = text.split("[homing_override]")[1]

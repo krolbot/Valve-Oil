@@ -240,9 +240,10 @@ def _foreign(record: dict, manifest) -> tuple[str, bool] | None:
     printer = next((printer for printer in manifest.printers if printer.id == record.get("printer")), None)
     if printer is not None and printer.target_firmware.version == record.get("target_firmware"):
         return None
+    target = _qidi_version(printer, record.get("target_firmware"))
     if not record.get("soc_attempted"):
-        return f"Valve Oil {release} started for QIDI firmware {record.get('target_firmware')}", True
-    return (f"Valve Oil {release} was installing QIDI firmware {record.get('target_firmware')}, which this release "
+        return f"Valve Oil {release} started for QIDI firmware {target}", True
+    return (f"Valve Oil {release} was installing QIDI firmware {target}, which this release "
             f"doesn't update to; install Valve Oil {release} again to finish it: {release_command(release)}"), False
 
 
@@ -373,7 +374,7 @@ def _deliverability_blockers(paths, printer, admission) -> tuple[Blocker, ...]:
                 deliverable = False
             if not deliverable:
                 blockers.append(Blocker.of("board_not_deliverable", f"the {status.label} firmware can't be updated "
-                                           f"for QIDI firmware {printer.target_firmware.version} by this release"))
+                                           f"for QIDI firmware {printer.target_firmware.soc_version} by this release"))
     return tuple(blockers)
 
 
@@ -419,9 +420,15 @@ def recovery_blocker(paths) -> Blocker | None:
     return Blocker.of("recovery_required", "; ".join(steps)) if steps else None
 
 
+def _qidi_version(printer, key: str | None) -> str | None:
+    """QIDI's version for a firmware key, as the operator knows it; a missing key or printer stays as it is."""
+    return printer.soc_version(key) if printer is not None and key else key
+
+
 def describe_plan(plan: FirmwareUpdatePlan) -> list[str]:
     printer = plan.printer
-    lines = [f"QIDI firmware {plan.target} is available for this {printer.display_name}, which runs {plan.installed}."]
+    lines = [f"QIDI firmware {printer.soc_version(plan.target)} is available for this {printer.display_name}, which "
+             f"runs {_qidi_version(printer, plan.installed)}."]
     if not plan.download_bytes:
         download = "uses QIDI's package it already downloaded, "
     elif plan.from_drive:
@@ -430,7 +437,7 @@ def describe_plan(plan: FirmwareUpdatePlan) -> list[str]:
         download = f"downloads QIDI's package ({plan.download_bytes / 1e6:.0f} MB) from this project's mirror, "
     boards = ", ".join(plan.boards) if plan.boards else "none"
     lines.append(f"Valve Oil {download}installs it, updates the board firmware that needs it ({boards}), and installs "
-                 f"Valve Oil for firmware {plan.target}.")
+                 f"Valve Oil for firmware {printer.soc_version(plan.target)}.")
     if plan.closed_loop:
         lines.append("It updates the closed-loop X/Y motor drivers first, one at a time, if they run the firmware "
                      "QIDI's older package installed; otherwise they keep their firmware. The X and Y motors turn off, "
@@ -561,9 +568,15 @@ def resume_firmware_update(*, paths, reporter, environ, manifest=None, input_str
 
         return _settle_foreign(paths, reporter, record, *foreign, start=start)
     step = next((step for step in STEPS if step not in record.get("done", ())), "finish")
-    reporter.line(f"A QIDI firmware update to {record.get('target_firmware')} is "
+    try:
+        manifest = manifest or load_manifest(paths.installer_root / "package.yaml")
+        printer = next((printer for printer in manifest.printers if printer.id == record.get("printer")), None)
+    except (OSError, ValueError):
+        printer = None  # the update's own key, then
+    target = _qidi_version(printer, record.get("target_firmware"))
+    reporter.line(f"A QIDI firmware update to {target} is "
                   + ("running" if active else "waiting to finish")
-                  + f"; it is at: {LABELS[step].format(target=record.get('target_firmware'))}.")
+                  + f"; it is at: {LABELS[step].format(target=target)}.")
     if record.get("message"):
         reporter.line("Last attempt: " + record["message"])
     blocker = None if active else resume_blocker(paths)
@@ -730,8 +743,9 @@ def _not_started(paths, reporter, plan, blockers) -> FirmwareUpdateResult:
 
 
 def _publish_waiting(paths, plan, blockers) -> None:
-    item = valve_oil_status.PendingItem(kind=valve_oil_status.FIRMWARE, version=plan.target, current=plan.installed,
-                                        blocked_by=tuple(blockers))
+    item = valve_oil_status.PendingItem(kind=valve_oil_status.FIRMWARE,
+                                        version=_qidi_version(plan.printer, plan.target),
+                                        current=_qidi_version(plan.printer, plan.installed), blocked_by=tuple(blockers))
     valve_oil_status.update_status(paths, lambda status: replace(status, pending=tuple(
         entry for entry in status.pending if entry.kind != valve_oil_status.FIRMWARE) + (item,)))
 
@@ -1016,8 +1030,9 @@ def _run_update(*, paths, reporter, environ, manifest, run, urlopen, mirror_urlo
             return 1
     record["boot_attempts"] = int(record.get("boot_attempts", 0)) + 1 if boot else 0
     if record["boot_attempts"] > MAX_BOOT_ATTEMPTS:
+        label = LABELS[first].format(target=_qidi_version(printer, record.get("target_firmware")))
         message = (f"The firmware update stopped continuing at boot after {MAX_BOOT_ATTEMPTS} attempts at: "
-                   f"{LABELS[first].format(target=record.get('target_firmware'))}. Run ./install.sh to continue it.")
+                   f"{label}. Run ./install.sh to continue it.")
         record.update(state="failed", message=message, failed_step=first)
         with _record_lock(paths):
             _save(record_path(paths), record)
@@ -1035,9 +1050,9 @@ def _run_update(*, paths, reporter, environ, manifest, run, urlopen, mirror_urlo
     ctx.save()
     previous_run = valve_oil_status.load_status(paths).run
     status_run = valve_oil_status.begin_run(paths, kind=record["kind"], step=first, resumed=record["attempts"] > 1,
-                                            step_label=LABELS[first].format(target=ctx.target.version),
+                                            step_label=LABELS[first].format(target=ctx.target.soc_version),
                                             firmware_update=record["id"])
-    reporter.line(f"Valve Oil firmware update to QIDI firmware {ctx.target.version}"
+    reporter.line(f"Valve Oil firmware update to QIDI firmware {ctx.target.soc_version}"
                   + (f", continuing (attempt {record['attempts']})" if record["attempts"] > 1 else "") + ".")
     step = first
     # Continuing after the printer changed: boot, or a failure's recovery, started the services again. Stop them
@@ -1048,7 +1063,7 @@ def _run_update(*, paths, reporter, environ, manifest, run, urlopen, mirror_urlo
         for step in STEPS:
             if step in record["done"]:
                 continue
-            label = LABELS[step].format(target=ctx.target.version)
+            label = LABELS[step].format(target=ctx.target.soc_version)
             # A step with nothing to do runs without being announced.
             silent = step == "closed_loop" and not _closed_loop_changes(ctx)
             if not silent:
@@ -1118,7 +1133,7 @@ def _mark_failed(paths, message: str) -> None:
 
 
 def _failure_at(ctx, step: str, message: str) -> _Failed:
-    target = ctx.target.version
+    target = ctx.target.soc_version
     if step == "closed_loop":
         return _closed_loop_failure(ctx, message)
     if step in ("soc", "update_folder"):
@@ -1173,7 +1188,7 @@ def _stranded_mainboard(ctx, detail: str, *, outcome: str | None = None) -> _Fai
         return None
     return _Failed(
         f"The mainboard still runs firmware {version or 'of an unknown version'}, which the Klipper in QIDI firmware "
-        f"{ctx.target.version} can't use, and it could not be updated ({detail}). Klipper, Moonraker, and the "
+        f"{ctx.target.soc_version} can't use, and it could not be updated ({detail}). Klipper, Moonraker, and the "
         "touchscreen were started again. Update the mainboard from the touchscreen's firmware page, then run "
         "./install.sh to finish the firmware update.", keep=True, start=QIDI_SERVICES + (TIMER_NAME,), screen=False)
 
@@ -1186,7 +1201,8 @@ def _check(ctx: _Run) -> None:
         return
     installed = detect_firmware_key_best_effort(ctx.paths.firmware_manifest_path, ctx.manifest)
     if installed != ctx.record["from_firmware"] or not ctx.target.can_update_from(installed or ""):
-        raise _NotStarted(f"the printer's firmware is now {installed}, not {ctx.record['from_firmware']}",
+        raise _NotStarted(f"the printer's firmware is now {_qidi_version(ctx.printer, installed)}, not "
+                          f"{_qidi_version(ctx.printer, ctx.record['from_firmware'])}",
                           "run_failed")
     for blocker in printer_blockers(ctx.paths, urlopen=ctx.urlopen, wait_seconds=READY_WAIT_SECONDS):
         raise _NotStarted(blocker.message, blocker.code)
@@ -1223,7 +1239,7 @@ def _stage(ctx: _Run):
         if staged is None:
             if not qidi_package.cached(ctx.paths, ctx.target):
                 # Gone since the update started, as after a lost cache: fetch and verify it again.
-                ctx.reporter.line(f"QIDI firmware {ctx.target.version}'s package is no longer in the cache.")
+                ctx.reporter.line(f"QIDI firmware {ctx.target.soc_version}'s package is no longer in the cache.")
                 qidi_package.fetch(ctx.paths, ctx.target, reporter=ctx.reporter, environ=ctx.environ,
                                    urlopen=ctx.mirror_urlopen)
             staged = qidi_package.stage(ctx.paths, ctx.target, ctx.printer, archive=archive,
@@ -1518,7 +1534,7 @@ def _restore_calibration(ctx: _Run) -> None:
                       if patch.file == "config/printer.cfg"}
         try:
             restored = saved_calibration.restore(ctx.paths.config_root, captured, protected=protected,
-                                                 firmware=ctx.target.version)
+                                                 firmware=ctx.target.soc_version)
             summary = restored.summary() + (where if restored.dropped else "")
         except (OSError, UnicodeDecodeError, ValueError) as exc:
             summary = f"The saved calibration could not be restored ({type(exc).__name__}: {exc}).{where}"
@@ -1551,7 +1567,7 @@ def _carry_config(ctx: _Run, backup: str | None) -> str:
     try:
         kept = config_carry.carry(config_root=ctx.paths.config_root, printer_data_root=ctx.paths.printer_data_root,
                                   backup_zip=Path(backup), stock_root=stock, manifest=ctx.manifest,
-                                  firmware=ctx.target.version)
+                                  firmware=ctx.target.soc_version)
     except (OSError, ValueError) as exc:
         return (f"Your config changes from before the update could not be put back ({getattr(exc, 'message', exc)}). "
                 f"They're in the config backup {backup}.")
@@ -1683,7 +1699,7 @@ _STEP_FUNCTIONS = {"check": _check, "stage": _stage, "closed_loop": _closed_loop
 
 
 def _end_succeeded(ctx: _Run, status_run) -> int:
-    notes = [f"QIDI firmware {ctx.target.version} is installed, with Valve Oil for it."]
+    notes = [f"QIDI firmware {ctx.target.soc_version} is installed, with Valve Oil for it."]
     unfinished = [entry for entry in ctx.record.get("boards", ())
                   if entry["outcome"] not in ("current", "flashed", "held")]
     for entry in unfinished:

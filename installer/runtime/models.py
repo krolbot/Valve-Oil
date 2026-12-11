@@ -250,12 +250,17 @@ class PrinterSpec:
     firmware_key_prefix: str = ""
     # QIDI's update folder for each package of each listed firmware, in name order (installer/usb/).
     restore_sets: tuple[RestoreSet, ...] = ()
+    # Common macro files this printer leaves out of its tree, so their Klipper modules never load on it.
+    omit_common_macros: tuple[str, ...] = ()
     # "official" or "community": releases may ship without being tested on a community printer; the installer
     # says so and the README lists it apart (docs/community-printers.md).
     support: str = "official"
     # Whether the printer has an Ethernet port an operator can reach. The Smart 5's board has one inside the case,
     # with no socket on the outside, so Valve Oil UI doesn't show Ethernet there.
     ethernet_port: bool = True
+    # The touchscreen app an install or update records when none is chosen: "valve_oil", the VO screen, or "qidi",
+    # QIDI's app (touchscreen.CHOICES).
+    vo_screen_default: str = "valve_oil"
 
     @property
     def community_supported(self) -> bool:
@@ -265,7 +270,7 @@ class PrinterSpec:
         return self.firmware_key_prefix + soc_version
 
     def soc_version(self, firmware_key: str) -> str:
-        return firmware_key[len(self.firmware_key_prefix) :]
+        return firmware_key.removeprefix(self.firmware_key_prefix)
 
     def stock_snapshot(self, firmware_key: str) -> str:
         return f"{self.stock_snapshots}/{self.soc_version(firmware_key)}"

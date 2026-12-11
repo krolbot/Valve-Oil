@@ -8,6 +8,7 @@ import io
 import json
 import os
 import pwd
+import shlex
 import shutil
 import socket
 import subprocess
@@ -30,7 +31,8 @@ from installer.runtime.box_enablement import (
     maybe_write_required_tool_slot_variables,
     saved_variable_verify_marker_path,
 )
-from installer.runtime import auto_update, firmware_update, printer_time_zone, update_window, valve_oil_status
+from installer.runtime import (auto_update, firmware_update, install_screen, printer_time_zone, sudo, update_window,
+                               valve_oil_status)
 from installer.runtime.board_images import load_board_manifest, pinned_board_image
 from installer.runtime.errors import InstallerError
 from installer.runtime.safety import THR_RECOVERY_MARKER
@@ -51,8 +53,16 @@ from installer.runtime.backup import load_backup_snapshot, snapshot_runtime_tree
 from installer.runtime.bootstrap import INSTALL_NICE_ENV, copy_bundle
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.compatibility import load_supported_upgrade_sources
-from installer.runtime.errors import ActivePrintError, PrinterStateError, UnsupportedFirmwareError
-from installer.runtime.manifest import load_manifest
+from installer.runtime.errors import (
+    ActivePrintError,
+    ManagedTreeSourceError,
+    PreflightTargetsError,
+    PrinterStateError,
+    UnsupportedFirmwareError,
+)
+from installer.runtime.firmware import detect_supported_firmware
+from installer.runtime.manifest import active_patch_entries, load_manifest
+from installer.runtime.preflight import build_install_preflight_report
 from installer.runtime.naming import BUNDLE_ROOT_NAME, CACHE_DIRECTORY, LEGACY_BUNDLE_ROOT_NAME, LEGACY_CACHE_DIRECTORIES
 from installer.runtime.models import (
     InstalledState,
@@ -68,6 +78,8 @@ from installer.tests.helpers import (
     REPO_ROOT,
     _JsonResponse,
     build_env,
+    fake_host_run,
+    fake_system_root,
     homing_fixture_bytes,
     homing_smart5_fixture_bytes,
     homing_sync_reset_26_11_18_1_bytes,
@@ -91,6 +103,7 @@ SOURCE_CASES = (
 # Restoring a source writes back the recorded preimage whatever the variant, so restore paths need one case per
 # payload family and firmware config group, not every admitted variant.
 RESTORE_CASES = (SOURCE_CASES[0], SOURCE_CASES[3])
+Q2_FIRMWARES = ("q2-01.01.03.02", "q2-01.01.03.04")
 
 
 def _klipper_systemctl(saved_variables_path: Path, *, state: str = "active", stop_fails: bool = False):
@@ -143,6 +156,9 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         stock_source = (
             homing_smart5_fixture_bytes()
             if printer.id == "smart5"
+            # The Q2 ships the Max 4 01.01.06.04 homing.py.
+            else homing_fixture_bytes("01.01.06.04")
+            if printer.id == "q2"
             else homing_sync_reset_fixture_bytes()
             if source_variant == "sync-reset"
             else homing_fixture_bytes(firmware)
@@ -163,10 +179,10 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             saved_variables_path=printer_root / "config/saved_variables.cfg",
         )
 
-    def _run_install(self, paths, *, environ=None):
+    def _run_install(self, paths, *, environ=None, manifest=None):
         return run_install(
             paths,
-            self.manifest,
+            manifest or self.manifest,
             PlainReporter(io.StringIO()),
             urlopen=moonraker_urlopen(
                 saved_variables_path=paths.config_root / "saved_variables.cfg"
@@ -459,6 +475,307 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertFalse(installed.exists())
         self.assertEqual((paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes(), stock_source)
 
+    def test_q2_firmware_is_identified_by_its_soc_file_name(self):
+        for key in Q2_FIRMWARES:
+            with self.subTest(firmware=key):
+                printer_root, paths, _ = self._fixture(key)
+                printer, firmware = detect_supported_firmware(paths.firmware_manifest_path, self.manifest)
+                self.assertEqual((printer.id, firmware), ("q2", key))
+        # Q2 firmware that package.yaml doesn't list (older, or between listed versions) is not supported.
+        for version in ("01.01.02.01", "01.01.03.03", "V1.1.1"):
+            with self.subTest(version=version):
+                (printer_root / "firmware_manifest.json").write_text(
+                    json.dumps({"SOC": {"file": f"QD_Q2_SOC_{version}_Release_NA", "version": version}}),
+                    encoding="utf-8",
+                )
+                with self.assertRaises(UnsupportedFirmwareError):
+                    detect_supported_firmware(paths.firmware_manifest_path, self.manifest)
+
+    def test_every_printers_stock_config_passes_the_shared_preflight(self):
+        snapshots = [(firmware, None) for printer in self.manifest.printers for firmware in printer.firmware]
+        for firmware, config in snapshots:
+            with self.subTest(firmware=firmware, config=config):
+                printer_root, paths, _ = self._fixture(firmware, source_variant="sync-reset")
+                if config is not None:
+                    shutil.rmtree(printer_root / "config/klipper-macros-qd")
+                    shutil.copytree(REPO_ROOT / config, printer_root / "config", dirs_exist_ok=True)
+                report = build_install_preflight_report(paths=paths, manifest=self.manifest)
+                self.assertEqual((report.missing_files, report.missing_sections, report.missing_lines), ((), (), ()))
+
+    def test_every_firmware_patches_each_of_its_stock_macro_files(self):
+        # Those patches refuse an install whose macro file is missing, in place of a preflight check.
+        # No patch changes bed_mesh.cfg, so nothing refuses an install without it.
+        for printer in self.manifest.printers:
+            for firmware in printer.firmware:
+                macros = REPO_ROOT / "installer" / printer.stock_snapshot(firmware) / "config/klipper-macros-qd"
+                names = (("gcode_macro.cfg",) if (macros / "gcode_macro.cfg").exists()
+                         else ("filament.cfg", "kinematics.cfg", "start_end.cfg"))
+                with self.subTest(printer=printer.id, firmware=firmware):
+                    patched = {entry.file for entry in active_patch_entries(self.manifest, firmware)}
+                    self.assertLessEqual({f"config/klipper-macros-qd/{name}" for name in names}, patched)
+
+    def test_install_refuses_a_missing_stock_macro_file_that_its_patches_change(self):
+        # The shared preflight doesn't name the macro files, which each firmware splits differently.
+        for firmware, name in (("01.01.07.02", "start_end.cfg"), ("01.01.07.02", "kinematics.cfg"),
+                               ("01.01.07.02", "filament.cfg"), ("q2-01.01.03.02", "gcode_macro.cfg")):
+            with self.subTest(firmware=firmware, file=name):
+                printer_root, paths, _ = self._fixture(firmware)
+                (printer_root / "config/klipper-macros-qd" / name).unlink()
+                before = snapshot_tree(printer_root / "config")
+
+                with self.assertRaises(PreflightTargetsError) as raised:
+                    self._run_install(paths)
+
+                self.assertEqual({(item.file, item.reason) for item in raised.exception.report.patch_target_issues},
+                                 {(f"config/klipper-macros-qd/{name}", "missing")})
+                self.assertEqual(snapshot_tree(printer_root / "config"), before)
+
+    def test_q2_install_uses_the_q2_baseline_and_uninstall_restores_it(self):
+        for firmware in Q2_FIRMWARES:
+            with self.subTest(firmware=firmware):
+                self._check_q2_install_and_uninstall(firmware)
+
+    def _check_q2_install_and_uninstall(self, firmware):
+        # Every Q2 patch, guard and preflight check is the same on each Q2 firmware's stock files.
+        printer_root, paths, stock_source = self._fixture(firmware)
+        config = printer_root / "config"
+        stock = {name: (config / name).read_bytes()
+                 for name in ("printer.cfg", "timelapse.cfg", "klipper-macros-qd/gcode_macro.cfg")}
+        printer_cfg = "printer.cfg"
+        changed = {
+            ("virtual_sdcard_on_error_gcode", printer_cfg, "virtual_sdcard", "on_error_gcode"):
+                ("CANCEL_PRINT", "VO_CANCEL_PRINT_ON_ERROR"),
+            ("hotend_fan_tachometer_poll_interval", printer_cfg, "heater_fan hotend_fan", "tachometer_poll_interval"):
+                ("0.0005", "0.00075"),
+            # The X/Y drivers are on the mainboard this fan cools, as on the Plus 5.
+            ("board_fan_steppers", printer_cfg, "controller_fan board_fan", "stepper"):
+                ("stepper_z,stepper_z1", "stepper_x,stepper_y,stepper_z,stepper_z1"),
+            ("timelapse_take_frame_verbose", "timelapse.cfg", "gcode_macro TIMELAPSE_TAKE_FRAME", "variable_verbose"):
+                ("True", "False"),
+            # Probing travel at 500 mm/s lost no step on a Q2.
+            ("z_tilt_speed", printer_cfg, "z_tilt", "speed"): ("150", "500"),
+            ("bed_mesh_speed", printer_cfg, "bed_mesh", "speed"): ("100", "500"),
+        }
+        # Homing and the Z retract stay QIDI's until measured on a Q2; so does the chamber limit.
+        # QIDI's 600 mm/s top speed was measured safe on a Q2.
+        kept = {
+            ("printer", "max_velocity"): "600",
+            ("stepper_x", "homing_speed"): "50", ("stepper_y", "homing_speed"): "50",
+            ("stepper_z", "homing_retract_dist"): "10.0",
+            ("temperature_sensor Chamber_Thermal_Protection_Sensor", "max_temp"): "150",
+        }
+        deleted = {
+            "filament_switch_sensor": (printer_cfg, "filament_switch_sensor filament_switch_sensor"),
+            **{patch_id: ("klipper-macros-qd/gcode_macro.cfg", section) for patch_id, section in (
+                ("gcode_macro_resume", "gcode_macro RESUME"),
+                ("gcode_macro_cut_filament_1", "gcode_macro CUT_FILAMENT_1"),
+                ("gcode_macro_move_to_trash", "gcode_macro MOVE_TO_TRASH"),
+                ("gcode_macro_m106", "gcode_macro M106"),
+                ("gcode_macro_homing_override", "homing_override"),
+                ("gcode_macro_save_zoffset", "gcode_macro save_zoffset"),
+                ("gcode_macro_set_zoffset", "gcode_macro set_zoffset"),
+                ("gcode_macro_pause", "gcode_macro PAUSE"),
+                ("gcode_macro_cancel_print", "gcode_macro CANCEL_PRINT"),
+                ("gcode_macro_m107", "gcode_macro M107"),
+                ("gcode_macro_m84", "gcode_macro M84"),
+                ("gcode_macro_lazy_home_inner", "gcode_macro _lazy_home_inner"),
+                ("gcode_macro_shaper_calibrate", "gcode_macro SHAPER_CALIBRATE"),
+            )},
+        }
+
+        def option(name, section, key):
+            return klipper_cfg.resolve_unique_option((config / name).read_text(encoding="utf-8"), section, key).value
+
+        result = self._run_install(paths)
+
+        # Exactly these patches apply to the Q2; the camera test follows crowsnest_slowdown through uninstall.
+        self.assertEqual({item.id: item.classification for item in result.patch_results},
+                         {patch_id: "applied"
+                          for patch_id in (*(key[0] for key in changed), "crowsnest_slowdown", *deleted)})
+        for (patch_id, name, section, key), (_, desired) in changed.items():
+            with self.subTest(installed=patch_id):
+                self.assertEqual(option(name, section, key), desired)
+        for (section, key), value in kept.items():
+            with self.subTest(kept=(section, key)):
+                self.assertEqual(option(printer_cfg, section, key), value)
+        for patch_id, (name, section) in deleted.items():
+            with self.subTest(deleted=patch_id):
+                self.assertFalse(klipper_cfg.has_section((config / name).read_text(encoding="utf-8"), section))
+        self.assertEqual(
+            hashlib.sha256((paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes()).hexdigest(),
+            DESIRED_HOMING_SHA256,
+        )
+        # homing.py is the only QIDI source patched; the Q2's own neopixel.py, box_extras.so and box_stepper.so are not.
+        state = load_installed_state(config / "vo_state.yaml")
+        self.assertEqual([entry.destination for entry in state.source_patches], ["klippy/extras/homing.py"])
+        # No Q2 Box load has been traced, so no Box motion default is saved.
+        self.assertNotRegex((config / "saved_variables.cfg").read_text(encoding="utf-8"),
+                            r"(?m)^(vo|tltg)_box_\w+ =")
+        # Exactly the common files not yet checked on a Q2 are left out of its tree; every other one is installed.
+        self.assertIn("switch_pin: !THR:PA1",
+                      (config / "vo-macros/printer_profile.cfg").read_text(encoding="utf-8"))
+        installed = set(os.listdir(config / "vo-macros"))
+        gated = {"box_flow_recovery.cfg", "box_spool_roll.cfg", "cold_cut.cfg"}
+        common = {path.name for path in (REPO_ROOT / "installer" / self.manifest.managed_tree.source).iterdir()}
+        self.assertEqual(common - installed, gated)
+        self.assertLessEqual({"box_rfid.cfg", "box485_monitor.cfg", "macro_status.cfg", "spoolman.cfg",
+                              "klipper_fixes.cfg", "klipper_health.cfg",
+                              "box_watch.cfg", "box_filament_guard.cfg", "box_eject.cfg", "box_heater_refresh.cfg",
+                              "save_variables_fast.cfg", "box_link_monitor.cfg", "box_mcu_temperature.cfg",
+                              "box_circulation.cfg", "box_humidity.cfg", "box_runout_continue.cfg",
+                              "box_heat.cfg", "shaketune.cfg", "resonance_sweep.cfg"}, installed)
+        # QIDI's SHAPER_CALIBRATE, at an acceleration per Hz at which the sweeping test, with its 400 mm/s^2 on top,
+        # stays within QIDI's max_accel.
+        self.assertEqual(
+            klipper_cfg.resolve_unique_section((config / "vo-macros/stock_compat.cfg").read_text(encoding="utf-8"),
+                                               "gcode_macro SHAPER_CALIBRATE").text.splitlines()[1:],
+            ["rename_existing: RESHAPER_CALIBRATE", "gcode:",
+             "  # QIDI's own test, which runs where the sweeping test isn't installed, moves from a made-up position.",
+             '  {% if printer["gcode_macro _vo_printer"].homing_positions_unknown %}',
+             '    {action_raise_error("Home X, Y and Z first.")}',
+             "  {% endif %}",
+             "  RESHAPER_CALIBRATE FREQ_START=20 FREQ_END=150 ACCEL_PER_HZ=130 {rawparams}"])
+        max_accel = float(klipper_cfg.option_value(stock["printer.cfg"].decode("utf-8"), "printer", "max_accel"))
+        self.assertLessEqual(130 * 150 + 400, max_accel)
+
+        run_uninstall(
+            paths,
+            self.manifest,
+            self.compatibility,
+            PlainReporter(io.StringIO()),
+            input_stream=io.StringIO("Y\n"),
+            urlopen=self._fixture_urlopen(printer_root),
+        )
+        for (patch_id, name, section, key), (expected, _) in changed.items():
+            with self.subTest(uninstalled=patch_id):
+                self.assertEqual(option(name, section, key), expected)
+        for name, data in stock.items():
+            with self.subTest(restored=name):
+                restored = (config / name).read_bytes()
+                self.assertEqual(restored.count(b"\n"), restored.count(b"\r\n"))
+                self.assertEqual(_section_hashes(restored), _section_hashes(data))
+        self.assertFalse((config / "vo-macros").exists())
+        self.assertEqual((paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes(), stock_source)
+
+    def test_q2_install_where_sudo_refuses_qidi_runs_every_privileged_step_through_the_second_account(self):
+        printer_root, paths, _ = self._fixture("q2-01.01.03.02")
+        system = fake_system_root()
+        env = {**build_env(printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats"),
+               SYSTEM_ROOT_ENV: str(system)}
+        host, direct, through = fake_host_run(system), [], []
+
+        def run(command, **kwargs):
+            command = list(command)
+            if command[:4] == ["sudo", "-S", "-p", ""]:
+                direct.append(command[4:])
+                return subprocess.CompletedProcess(command, 1, stdout="", stderr="Sorry, user qidi may not run sudo.\n")
+            if command[:3] == ["su", sudo.SECOND_ACCOUNT, "-c"]:
+                inner = shlex.split(command[3])
+                self.assertEqual(inner[:4], ["sudo", "-S", "-p", ""])
+                # su reads the first line, sudo -S the second.
+                password, again, rest = kwargs.get("input").split("\n")
+                self.assertEqual((password, rest), (again, ""))
+                through.append((inner[4:], password))
+                if inner[4] == "systemd-run":
+                    return subprocess.CompletedProcess(inner, 0, stdout="", stderr="")
+                return host(inner, **kwargs)
+            return host(command, **kwargs)
+
+        mks = pwd.struct_passwd(("mks", "x", 1001, 111, "", "/home/mks", "/bin/bash"))
+        reporter = PlainReporter(io.StringIO())
+        urlopen = self._fixture_urlopen(printer_root)
+        # The install holds the touchscreen app, which the host reports active, and so authenticates before its first
+        # privileged step, as cli.py runs it.
+        with mock.patch.object(sudo, "_through", None), \
+                mock.patch.object(sudo, "pwd", mock.Mock(getpwnam={"mks": mks}.__getitem__)), \
+                install_screen.held(paths=paths, reporter=reporter, environ=env, run=run, urlopen=urlopen,
+                                    draw=lambda *args, **kwargs: True, progress_screen=False):
+            run_install(paths, self.manifest, reporter, input_stream=io.StringIO("yes\nno\nno\n"), urlopen=urlopen,
+                        environ=env, run=run)
+
+        # sudo is asked once, refuses, and every privileged step goes through su: the hold's with QIDI's default for
+        # mks, as no override is set; the host steps with the none a test system root gets on either route.
+        self.assertEqual(direct, [["-k", "-v"]])
+        held = [step for step in through if step[1] == "makerbase"]
+        self.assertEqual([command[:2] for command, _ in held],
+                         [["-k", "-v"], ["systemd-run", f"--unit={install_screen.WATCHER_UNIT_PREFIX}{os.getpid()}"],
+                          ["systemctl", "stop"], ["systemctl", "start"]])
+        self.assertEqual({password for _, password in through}, {"makerbase", ""})
+        self.assertIn((["systemctl", "daemon-reload"], ""), through)
+        self.assertTrue(load_installed_state(paths.config_root / "vo_state.yaml").system_ledger)
+
+    def test_q2_install_refuses_a_stock_macro_that_differs_from_qidis(self):
+        for section in ("gcode_macro RESUME", "gcode_macro CUT_FILAMENT_1", "gcode_macro MOVE_TO_TRASH",
+                        "gcode_macro M106", "homing_override", "gcode_macro save_zoffset", "gcode_macro set_zoffset"):
+            with self.subTest(section=section):
+                printer_root, paths, _ = self._fixture("q2-01.01.03.02")
+                macros = printer_root / "config/klipper-macros-qd/gcode_macro.cfg"
+                text = macros.read_text(encoding="utf-8")
+                body = klipper_cfg.resolve_unique_section(text, section).text
+                macros.write_text(text.replace(body, body.replace("gcode:", "Gcode:", 1), 1), encoding="utf-8")
+                before = snapshot_tree(printer_root / "config")
+
+                with self.assertRaises(PreflightTargetsError) as raised:
+                    self._run_install(paths)
+
+                self.assertEqual([(item.section, item.reason) for item in raised.exception.report.patch_target_issues],
+                                 [(section, "user_modified")])
+                self.assertEqual(snapshot_tree(printer_root / "config"), before)
+
+    def test_printer_can_leave_common_macros_out_of_its_tree(self):
+        # A common file left out never loads its [vo_...] section, so that module never hooks vendor code.
+        omitted = "box_slot_jog.cfg"
+        manifest = dataclasses.replace(self.manifest, printers=tuple(
+            dataclasses.replace(printer, omit_common_macros=(omitted,)) if printer.id == "plus5" else printer
+            for printer in self.manifest.printers
+        ))
+        printer_root, paths, _ = self._fixture("01.01.02.01", source_variant="sync-reset")
+        installed = printer_root / "config/vo-macros"
+        expected = {
+            path.name
+            for source in (manifest.managed_tree.source, "klipper/printers/plus5")
+            for path in (REPO_ROOT / "installer" / source).iterdir()
+        } - {omitted}
+
+        # An upgrade from a tree that had the file removes it without calling it drift.
+        self._run_install(paths)
+        self.assertTrue((installed / omitted).is_file())
+        for _ in range(2):
+            result = self._run_install(paths, manifest=manifest)
+            self.assertEqual(result.managed_tree_drift, ())
+            self.assertEqual({path.name for path in installed.iterdir()}, expected)
+        state = load_installed_state(printer_root / "config/vo_state.yaml")
+        self.assertEqual({Path(item.path).name for item in state.managed_tree.files}, expected)
+        self.assertTrue(all((paths.managed_klipper_root / module.destination).is_file()
+                            for module in manifest.install.extra_modules))
+
+        run_uninstall(
+            paths,
+            manifest,
+            self.compatibility,
+            PlainReporter(io.StringIO()),
+            input_stream=io.StringIO("Y\n"),
+            urlopen=self._fixture_urlopen(printer_root),
+        )
+        self.assertFalse(installed.exists())
+
+        # Other printers keep the file.
+        printer_root, paths, _ = self._fixture("01.01.07.01", source_variant="sync-reset")
+        self._run_install(paths, manifest=manifest)
+        self.assertTrue((printer_root / "config/vo-macros" / omitted).is_file())
+
+    def test_printer_cannot_leave_out_a_file_its_own_macros_provide(self):
+        manifest = dataclasses.replace(self.manifest, printers=tuple(
+            dataclasses.replace(printer, omit_common_macros=("homing.cfg",)) for printer in self.manifest.printers
+        ))
+        printer_root, paths, _ = self._fixture("01.01.02.01", source_variant="sync-reset")
+        before = snapshot_tree(printer_root / "config")
+
+        with self.assertRaisesRegex(ManagedTreeSourceError, "plus5.*homing.cfg"):
+            self._run_install(paths, manifest=manifest)
+
+        self.assertEqual(snapshot_tree(printer_root / "config"), before)
+
     def test_plus5_update_replaces_earlier_release_values_and_uninstall_restores_the_originals(self):
         firmware = "01.01.02.01"
         printer_root, paths, _ = self._fixture(firmware, source_variant="sync-reset")
@@ -509,10 +826,25 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         text = (printer_root / "config/printer.cfg").read_text(encoding="utf-8")
         return klipper_cfg.resolve_unique_option(text, "virtual_sdcard", "on_error_gcode").value
 
+    def test_q2_probing_speeds_above_500_are_lowered_and_uninstall_puts_them_back(self):
+        for high, low in (("z_tilt", "bed_mesh"), ("bed_mesh", "z_tilt")):
+            with self.subTest(high=high):
+                printer_root, paths, _ = self._fixture("q2-01.01.03.02")
+                cfg = printer_root / "config/printer.cfg"
+                text = klipper_cfg.set_option_value(cfg.read_text(encoding="utf-8"), high, "speed", "501")
+                cfg.write_text(klipper_cfg.set_option_value(text, low, "speed", "300"), encoding="utf-8")
+                self._run_install(paths)
+                self._assert_speeds(printer_root, max_velocity="600", **{high: "500", low: "300"})
+                run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                              input_stream=io.StringIO("Y\n"), urlopen=self._fixture_urlopen(printer_root))
+                self._assert_speeds(printer_root, max_velocity="600", **{high: "501", low: "300"})
+
     def test_camera_slows_down_unwatched_and_uninstall_takes_only_valve_oils_flag_out(self):
         # The camera's idle capture costs the USB driver 10 to 17% of a core; --slowdown is the one setting added to a
         # QIDI config that doesn't have it, so uninstall removes the option rather than restoring a value.
         firmwares = sorted({firmware for printer in self.manifest.printers for firmware in printer.firmware})
+        patch = next(patch for patch in self.manifest.patches.set_options if patch.id == "crowsnest_slowdown")
+        self.assertEqual({firmware for variant in patch.variants for firmware in variant.firmwares}, set(firmwares))
         for firmware in firmwares:
             with self.subTest(firmware=firmware):
                 plus5 = self.manifest.printer_for_firmware(firmware).id == "plus5"
@@ -672,6 +1004,38 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         ):
             self.assertEqual(klipper_cfg.resolve_unique_option(saved_variables, "Variables", name).value, value)
         self.assertNotIn("vo_box_load_fast_length =", saved_variables)
+
+    def test_saved_variable_repair_on_unlisted_firmware_leaves_an_unmanaged_box_at_qidis_motion(self):
+        # The hourly repair also runs after a firmware update to a version this release doesn't list. The Q2, whose
+        # Box no image is pinned for, is told by its SOC file name, or without a readable firmware manifest by the
+        # firmware recorded at install; the other printers get the Max 4's values.
+        cases = (
+            ('{"SOC": {"file": "QD_Q2_SOC_01.01.04.01_Release_NA", "version": "01.01.04.01"}}', None, None),
+            ('{"SOC": {"file": "QD_PLUS5_SOC_01.01.09.99_Release_NA", "version": "01.01.09.99"}}', None, "950"),
+            ("{not json", None, "950"),
+            ("{not json", "01.01.02.02", "950"),
+            ("{not json", "q2-01.01.03.02", None),
+        )
+        for manifest_text, recorded, fast_length in cases:
+            with self.subTest(manifest=manifest_text, recorded=recorded):
+                printer_root, paths, _ = self._fixture("01.01.06.03")
+                (printer_root / "firmware_manifest.json").write_text(manifest_text, encoding="utf-8")
+                if recorded is not None:
+                    write_installed_state(printer_root / self.manifest.state_file, InstalledState(
+                        schema_version=1, package_id=self.manifest.package.id,
+                        package_version=self.manifest.package.version, runtime_firmware=recorded,
+                        backup_label="prior-install", installed_at="2026-11-12T00:00:00Z",
+                        managed_tree=ManagedTreeState("config/vo-macros", ()), patch_ledger=()))
+
+                box_enablement.maybe_repair_saved_variables(
+                    paths=paths, reporter=PlainReporter(io.StringIO()), urlopen=self._fixture_urlopen(printer_root))
+
+                saved_variables = (printer_root / "config/saved_variables.cfg").read_text(encoding="utf-8")
+                if fast_length is None:
+                    self.assertNotRegex(saved_variables, r"(?m)^(vo|tltg)_box_\w+ =")
+                else:
+                    self.assertEqual(klipper_cfg.resolve_unique_option(
+                        saved_variables, "Variables", "vo_box_load_fast_length").value, fast_length)
 
     def test_noninteractive_box_reconciliation_adds_missing_mappings_without_replacing_existing_ones(self):
         printer_root, paths, _ = self._fixture("01.01.06.03")

@@ -951,7 +951,7 @@ def _settle_shaper_marker(paths) -> None:
 
 def waiting_detail(printer) -> str:
     """Why a board that needs its pinned image is left as it is for now."""
-    return f"will be updated after the QIDI firmware update to {printer.target_firmware.version}"
+    return f"will be updated after the QIDI firmware update to {printer.target_firmware.soc_version}"
 
 
 def deliverable_now(status: BoardStatus, printer, firmware: str, bundle_root: Path) -> bool:

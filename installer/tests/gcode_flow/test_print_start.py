@@ -75,7 +75,7 @@ class PrintStartTests(checks.FlowTestCase):
         the prime line, and hands over to the print with the nozzle at the first layer's temperature."""
         boxes = (("no Box", BoxSetup()),
                  ("Box off", BoxSetup(boxes=1, enable_box=0, tools={0: "slot0"}, loaded_slot="slot0")))
-        for printer_id in FIRMWARE:
+        for printer_id in (*FIRMWARE, "q2"):
             for slicer_name in slicer.PACKS:
                 for name, box in boxes:
                     with self.subTest(printer=printer_id, slicer=slicer_name, box=name):

@@ -28,7 +28,9 @@ If you want to help support content like this, consider subscribing on YouTube, 
 
 These printers are supported by their owners and releases may ship without being tested on them. The installer tells you when your printer is one of them. [What community support means, and how to add a printer →](docs/community-printers.md)
 
-None yet.
+| Printer | QIDI firmware |
+|---|---|
+| QIDI Q2 | `01.01.03.02`, `01.01.03.04` |
 
 
 ## Install

@@ -2,12 +2,17 @@
 
 Source repository: https://github.com/thelegendtubaguy/Qidi-Q2-Defaults
 
-The Q2 isn't in `installer/package.yaml` yet, so the installer doesn't read these files. They are the stock baseline for adding it as a community-supported printer ([issue #377](https://github.com/thelegendtubaguy/Valve-Oil/issues/377)). See [PORTING.md](PORTING.md) for how QIDI's Q2 macros map to the other printers' and what adding the printer needs.
+Runtime restore path: `installer/runtime/legacy_manual_install.py`. Legacy manual-install reset selects the restore root by detected firmware. See [PORTING.md](PORTING.md) for how QIDI's Q2 macros map to the other printers'.
 
 Bundled restore roots:
 
+- `installer/stock/qidi-q2-defaults/firmwares/01.01.03.02/config/`
 - `installer/stock/qidi-q2-defaults/firmwares/01.01.03.04/config/`
 
-Firmware `01.01.03.04` uses defaults commit `3bc54e2c31fe43ead9a0c1f14b2e07d06875fbdb`, release archive `QD_Q2_01.01.03.04_20261123_Release.zip` with SHA-256 `fef2290a30f7d19cb725f182829b05698a7c15c9e08ad0d762ccc69f610507bd`, firmware-manifest SHA-256 `1157fccdf014bdf1e02a4007bb64defdd768b2822637b5e1fa4f2475238ba7f9`, and SOC payload `QD_Q2_SOC_01.01.03.04_20261123_Release_NA` with SHA-256 `a76610fbe07f1c2b04e5b12d018fc6ce8805e73e89ee46a46a90200741692a09`. The snapshot keeps QIDI's line endings; only copyright e-mail addresses are redacted.
+Firmware `01.01.03.02` files match the config in QIDI's release archive `QD_Q2_01.01.03.02_20261023_Release.zip` with SHA-256 `b42f83d0e1bbc002e62db6276c2a5739fb3343522ee071829ff8c5f56f7f2fcb`, firmware-manifest SHA-256 `26e6287ae831cd3c1874d8fefcd7d298b75d9f67c2840f6d4ec25f0e030a618f`, and SOC payload `QD_Q2_SOC_01.01.03.02_20261023_Release_NA` with SHA-256 `4eb311a9577101a74e59e6b479f634068e15da9bc70904f78aa997ec82b2eea7`. They were first read from a Q2 running that firmware, and the source repository doesn't hold this firmware yet.
 
-Excluded runtime files: `config/MCU_ID.cfg`, `config/box.cfg`, `config/fluidd.cfg`, and `config/saved_variables.cfg`.
+Firmware `01.01.03.04` files use defaults commit `3bc54e2c31fe43ead9a0c1f14b2e07d06875fbdb`, release archive `QD_Q2_01.01.03.04_20261123_Release.zip` with SHA-256 `fef2290a30f7d19cb725f182829b05698a7c15c9e08ad0d762ccc69f610507bd`, firmware-manifest SHA-256 `1157fccdf014bdf1e02a4007bb64defdd768b2822637b5e1fa4f2475238ba7f9`, and SOC payload `QD_Q2_SOC_01.01.03.04_20261123_Release_NA` with SHA-256 `a76610fbe07f1c2b04e5b12d018fc6ce8805e73e89ee46a46a90200741692a09`.
+
+Both snapshots keep QIDI's line endings (CRLF in `printer.cfg`, `timelapse.cfg` and the `klipper-macros-qd/` files); only copyright e-mail addresses are redacted.
+
+Excluded runtime files: `config/MCU_ID.cfg`, `config/box.cfg`, `config/fluidd.cfg`, `config/saved_variables.cfg`, and `config/saved_variables.cfg.bak`.

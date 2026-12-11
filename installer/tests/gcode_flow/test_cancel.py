@@ -20,6 +20,8 @@ PRINT = "\n".join(["G1 X100 Y100 E1 F3000", "G1 X120 Y100 E1 F3000", "_TEST_STOP
 
 
 class CancelTests(checks.FlowTestCase):
+    error_printers = FIRMWARE
+
     def printer(self, printer_id):
         # QIDI's _HOME_STATE flag (Plus 5 and Smart 5), which only QIDI's Z homing sets, stays 0 as after a power-loss
         # resume; the cancel goes by the axes Klipper has homed.
@@ -190,7 +192,7 @@ class CancelTests(checks.FlowTestCase):
         """Issue #565: a print error left the nozzle on the part, and the next unload dragged it across the bed. With
         Z homed the error cancel drops the bed 50 mm, or to the end of Z's travel, and moves nothing else; without Z
         homed it moves nothing."""
-        for printer_id in FIRMWARE:
+        for printer_id in self.error_printers:
             z_max = self.printer(printer_id).status("toolhead")["axis_maximum"].z
             cases = {"low": (set("xyz"), 2., ERROR_DROP), "near the end of Z": (set("xyz"), z_max - 1., 1.),
                      "at the end of Z": (set("xyz"), z_max, 0.), "z not homed": (set("xy"), 2., 0.)}
@@ -311,6 +313,118 @@ class CancelTests(checks.FlowTestCase):
                     printer.reactor.advance(printer.reactor.monotonic() + 1200.)
                     self.assertLess(printer.status("extruder")["temperature"], FAN_OFF_BELOW)
                     self.assertEqual(printer.lookup_object("fan_generic cooling_fan").speed, 0.)
+
+
+class Q2CancelTests(CancelTests):
+    """The Q2's cancel goes into its waste chute along QIDI's own path, one axis at a time: the chute sits in a pocket
+    behind the bed that the toolhead may enter and leave only straight along Y."""
+
+    error_printers = ("q2",)
+
+    def single_axis(self, moves):
+        for move in moves:
+            moved = [axis for axis in range(3) if move.start[axis] != move.end[axis]]
+            self.assertEqual(len(moved), 1, f"{move.start[:3]} -> {move.end[:3]} ({' > '.join(move.stack)})")
+
+    def cancel_moves(self, printer, stopped):
+        return [tuple(move.end[:3]) for move in printer.toolhead.moves[stopped["moves"]:]]
+
+    def test_stop_drops_the_bed_then_goes_to_the_chute_one_axis_at_a_time(self):
+        printer = self.printer("q2")
+        stopped = self.stop_while_printing(printer)
+        checks.assert_no_errors(self, printer)
+        self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+        self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
+        self.assertEqual(self.cancel_moves(printer, stopped),
+                         [(120., 100., 22.), (85., 100., 22.), (85., 260., 22.), (85., 287.5, 22.)])
+        self.single_axis(printer.toolhead.moves[stopped["moves"]:])
+        lines = [command.line for command in printer.trace[stopped["trace"]:]]
+        first_park = next(i for i, line in enumerate(lines) if line.startswith("G1 Z"))
+        self.assertLess(lines.index("M104 S0"), first_park)
+        self.assertEqual(printer.status("extruder")["target"], 0.)
+        # QIDI's Q2 PRINT_END turns the part fan off with M106 P0 S0, which the cancel's hold doesn't hold.
+        self.assertEqual(printer.lookup_object("fan_generic cooling_fan").speed, 0.)
+
+    def test_stop_behind_the_bed_leaves_straight_forward(self):
+        stop_behind = "\n".join(["G1 X120 Y280 F3000", "G1 X130 Y280 E1 F3000", "_TEST_STOP", "G1 X140 Y280 E1"])
+        printer = self.printer("q2")
+        stopped = self.register_stop(printer)
+        printer.start_print(stop_behind, nozzle=PRINT_TEMPERATURE, at=(150., 150., 2.))
+        checks.assert_no_errors(self, printer)
+        self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
+        self.assertEqual(self.cancel_moves(printer, stopped),
+                         [(130., 280., 22.), (130., 270., 22.), (85., 270., 22.), (85., 287.5, 22.)])
+        self.single_axis(printer.toolhead.moves[stopped["moves"]:])
+
+    def test_stop_never_homes_and_moves_only_homed_axes(self):
+        cases = {"x and y not homed": ("z", BED_DROP, False), "nothing homed": ("", 0., False),
+                 "z not homed": ("xy", 0., True)}
+        for case, (homed, drop, chute) in cases.items():
+            with self.subTest(case=case):
+                printer = self.printer("q2")
+                stopped = self.stop_while_printing(printer, homed=set(homed))
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+                self.assert_parked(printer, stopped, drop=drop, chute=chute)
+                self.single_axis(printer.toolhead.moves[stopped["moves"]:])
+
+    def test_stop_while_paused_goes_to_the_chute(self):
+        printer = self.printer("q2")
+        printer.start_print("G1 X100 Y100 E1 F3000\nPAUSE\nG1 X120 Y100 E1 F3000", nozzle=PRINT_TEMPERATURE)
+        self.assertTrue(printer.status("pause_resume")["is_paused"])
+        moves = len(printer.toolhead.moves)
+        printer.command("CANCEL_PRINT")
+        checks.assert_no_errors(self, printer)
+        self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+        self.assertFalse(printer.status("pause_resume")["is_paused"])
+        checks.assert_rear_moves_around_the_chute(self, printer)
+        self.assertTrue(checks.at_chute(printer, printer.toolhead.get_position()[:2]))
+        self.single_axis(printer.toolhead.moves[moves:])
+
+    def test_stop_while_homing_has_not_found_the_axes_moves_nothing(self):
+        """The Q2's full home first sets X, Y, and Z to made-up positions, which Klipper counts as homed, then homes
+        them. A cancel in between would drop the bed and go for the chute from where the toolhead isn't."""
+        printer = self.printer("q2")
+        stopped = {}
+
+        def stop(gcmd):
+            printer.gcode.run_script_from_command("_VO_PREP_XY_HOME SET_Z=1 MOVE_Z=5")
+            stopped["moves"] = len(printer.toolhead.moves)
+            printer.gcode.run_script_from_command("CANCEL_PRINT")
+        printer.gcode.register_command("_TEST_STOP", stop)
+        printer.start_print(PRINT, nozzle=PRINT_TEMPERATURE, at=(150., 150., 2.))
+        checks.assert_no_errors(self, printer)
+        self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+        self.assertEqual(printer.toolhead.moves[stopped["moves"]:], [])
+
+    def test_a_print_error_while_homing_has_not_found_the_axes_moves_nothing(self):
+        """The error cancel's bed drop waits for the Q2's full home to find the axes, as the cancel's park does."""
+        printer = self.printer("q2")
+        stopped = {}
+
+        def fail(gcmd):
+            printer.gcode.run_script_from_command("_VO_PREP_XY_HOME SET_Z=1 MOVE_Z=5")
+            stopped["moves"] = len(printer.toolhead.moves)
+            raise gcmd.error("test print error")
+        printer.gcode.register_command("_TEST_STOP", fail)
+        printer.start_print(PRINT, nozzle=PRINT_TEMPERATURE, at=(150., 150., 2.))
+        self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+        self.assertIn("!! test print error", printer.responses.errors)
+        self.assertEqual(printer.toolhead.moves[stopped["moves"]:], [])
+
+    def test_a_finished_home_lets_the_cancel_park_again(self):
+        printer = self.printer("q2")
+        printer.command("G28")
+        stopped = self.stop_while_printing(printer)
+        checks.assert_no_errors(self, printer)
+        self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
+
+    # The flows CancelTests runs on every other printer; QIDI's Q2 PRINT_END turns the part fan off at once.
+    test_stop_turns_the_nozzle_off_and_the_part_fan_on_before_it_parks = None
+    test_stop_while_paused_cools_the_nozzle_with_the_part_fan = None
+    test_stop_drops_the_bed_only_as_far_as_z_travels = None
+    test_stop_after_a_power_loss_resume_drops_the_bed_and_goes_to_the_chute = None
+    test_a_cold_nozzle_and_a_new_print_keep_their_fan = None
 
 
 if __name__ == "__main__":

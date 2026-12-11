@@ -134,6 +134,47 @@ Forbidden patterns:
 - `complete_print_exhaust_fan_speed`
 - `VO_END_FAN_COOLDOWN`
 
+### OrcaSlicer end (Q2)
+
+Path: `orcaslicer_gcode/q2/end.gcode`
+
+Ordered invariants:
+
+- `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
+- `OPTIMIZED_MOVE_TO_TRASH`
+- `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
+- `{if activate_air_filtration[current_extruder] and activate_air_filtration_on_completion[current_extruder]}`
+- `OPTIMIZED_END_NOZZLE_COOLDOWN_START EXHAUST_SPEED={complete_print_exhaust_fan_speed[current_extruder] * 255 / 100}`
+- `{else}`
+- `OPTIMIZED_END_NOZZLE_COOLDOWN_START EXHAUST_SPEED=0`
+- `G1 Z{min(max_print_height, max_print_height / 2 + 10)} F600`
+- `OPTIMIZED_END_STAGED_NOZZLE_WIPE`
+- `PRINT_END`
+
+Forbidden patterns:
+
+- `VO_END_FAN_COOLDOWN`
+
+### QIDI Studio end (Q2)
+
+Path: `qidistudio_gcode/q2/end.gcode`
+
+Ordered invariants:
+
+- `G0 Z{min(max_print_height, max_layer_z + 3)} F600`
+- `OPTIMIZED_MOVE_TO_TRASH`
+- `OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]`
+- `OPTIMIZED_END_NOZZLE_COOLDOWN_START EXHAUST_SPEED=0`
+- `G1 Z{min(max_print_height, max_print_height / 2 + 10)} F600`
+- `OPTIMIZED_END_STAGED_NOZZLE_WIPE`
+- `PRINT_END`
+
+Forbidden patterns:
+
+- `activate_air_filtration_on_completion`
+- `complete_print_exhaust_fan_speed`
+- `VO_END_FAN_COOLDOWN`
+
 ## Branches
 
 ### retained_filament_record
@@ -198,7 +239,7 @@ Forbidden patterns:
 
 Condition: `every print end; tool mappings reset only after a print that ended normally`
 
-Source: `installer/klipper/macros/filament.cfg:590-628`
+Source: `installer/klipper/macros/filament.cfg:592-630`
 
 Direct visible macro calls in branch slice:
 
@@ -236,7 +277,7 @@ Forbidden patterns:
 
 Condition: `after the cooldown starts; each wipe waits for the nozzle to cool to its stage`
 
-Source: `installer/klipper/macros/filament.cfg:641-656`
+Source: `installer/klipper/macros/filament.cfg:643-658`
 
 Direct visible macro calls in branch slice:
 
@@ -267,7 +308,7 @@ Forbidden patterns:
 
 Condition: `older slicer packs' single end-cleanup command`
 
-Source: `installer/klipper/macros/filament.cfg:660-663`
+Source: `installer/klipper/macros/filament.cfg:662-665`
 
 Direct visible macro calls in branch slice:
 
@@ -313,7 +354,7 @@ Forbidden patterns:
 
 Condition: `the operator stops the print from Fluidd, the touchscreen, or the console`
 
-Source: `installer/klipper/macros/cancel.cfg:61-86`
+Source: `installer/klipper/macros/cancel.cfg:70-95`
 
 Direct visible macro calls in branch slice:
 
@@ -344,7 +385,7 @@ Forbidden patterns:
 
 Condition: `every operator cancel; the bed drops only with Z homed in Klipper, and the toolhead goes to the chute only with X and Y homed`
 
-Source: `installer/klipper/macros/cancel.cfg:90-105`
+Source: `installer/klipper/macros/cancel.cfg:99-118`
 
 Direct visible macro calls in branch slice:
 
@@ -409,7 +450,7 @@ Forbidden patterns:
 
 Condition: `the nozzle is at or above 170C when the print is stopped`
 
-Source: `installer/klipper/macros/cancel.cfg:113-124`
+Source: `installer/klipper/macros/cancel.cfg:126-137`
 
 Direct visible macro calls in branch slice:
 
@@ -436,7 +477,7 @@ Forbidden patterns:
 
 Condition: `a print error cancels the print, dropping the bed up to 50 mm when Z is homed and moving nothing else`
 
-Source: `installer/klipper/macros/cancel.cfg:26-55`
+Source: `installer/klipper/macros/cancel.cfg:26-64`
 
 Direct visible macro calls in branch slice:
 
@@ -458,6 +499,7 @@ Ordered invariants:
 - `M141 S0`
 - `VO_DISABLE_BOX_HEATER`
 - `M106 P4 S0`
+- `RESTORE_GCODE_STATE NAME={printer["gcode_macro _vo_printer"].pause_state|default("_KM_PAUSE_OVERRIDE_STATE")} MOVE=0`
 - `{% if 'z' in th.homed_axes and drop > 0 %}`
 - `G91`
 - `G1 Z{drop} F600`
