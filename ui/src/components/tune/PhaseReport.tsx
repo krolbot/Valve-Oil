@@ -59,7 +59,7 @@ function Hero({ m, kind, harmonics, tables }: { m: CalMotor | VerifyMotor; kind:
     const v = speed >= model.vfade0 || speed <= model.vfull ? Math.min(Math.max(speed, model.vfull * 1.01), model.vfade0 * 0.99) : speed
     return motorRing(model, residualRatios(m, v, harmonics), v, m.periodMm)
   }, [tables, harmonics, m, speed])
-  const ph = speed != null ? tracePhasors(m, speed) : null
+  const ph = useMemo(() => (speed != null ? tracePhasors(m, speed) : null), [m, speed])
   const offLabel = kind === 'verify' ? t('tune.phase.off') : t('tune.phase.before')
   const onLabel = kind === 'verify' ? t('tune.phase.on') : t('tune.phase.after')
   return (

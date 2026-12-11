@@ -125,6 +125,11 @@ pub fn status_file() -> Object {
 
 /// The API's status: the status file, with what can change between checks read live.
 pub fn status_body(jobs: &Jobs, checks: &CheckNow) -> Value {
+    status_and_live(jobs, checks).0
+}
+
+/// The status, and the printer's state it was made from.
+pub fn status_and_live(jobs: &Jobs, checks: &CheckNow) -> (Value, Live) {
     let data = status_file();
     let release = record(data.get("release"));
     let installed = installed_release().or_else(|| text(release.get("installed")));
@@ -255,7 +260,7 @@ pub fn status_body(jobs: &Jobs, checks: &CheckNow) -> Value {
     let mut body = Value::Object(body);
     let url = support::issue_url(&body);
     body["support"] = json!({ "issue_url": url });
-    body
+    (body, live)
 }
 
 /// Why a waiting update hasn't run: nothing while automatic updates are off; otherwise what the check recorded, with

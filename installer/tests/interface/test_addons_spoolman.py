@@ -6,17 +6,21 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import time
 
 from installer.tests.interface.addons_printer import (
     INSTALLER_LOCK,
     MOONRAKER_CONF,
+    SHOWN_PRINT_STATE_SECONDS,
     AddonsCase,
     StandIn,
 )
 from installer.tests.interface.harness import for_each_implementation
 
 STATUS = "/api/addons/spoolman"
+# How long the address read from Moonraker is kept while its files stay the same.
+SAVED_KEPT_SECONDS = 60.0
 CONFIGURE = "/api/addons/spoolman/configure"
 SPOOLMAN_INFO = {"version": "0.22.1", "db_type": "sqlite", "debug_mode": False}
 ORIGINAL = b"[server]\r\nport: 7125\r\n"
@@ -56,6 +60,15 @@ class Spoolman(AddonsCase):
         self.orig["spoolman"] = {"server": server}
         return {"result": "ok"}
 
+    def edited(self) -> None:
+        """moonraker.conf written again, as an edit before Moonraker's restart leaves it."""
+        conf = self.printer.path(MOONRAKER_CONF)
+        modified = conf.stat().st_mtime_ns + 1_000_000_000
+        os.utime(conf, ns=(modified, modified))
+
+    def config_reads(self) -> int:
+        return len([request for request in self.moonraker.requests if request[:2] == ("GET", "/server/config")])
+
     def restarts(self) -> int:
         return len([request for request in self.moonraker.requests if request[:2] == ("POST", "/server/restart")])
 
@@ -67,20 +80,38 @@ class Spoolman(AddonsCase):
     def test_status_reads_moonrakers_address_and_connection(self) -> None:
         self.start()
         self.assertEqual(self.get(STATUS), (200, {"server": None, "connected": False, "printer_busy": False}))
+        # Moonraker's configuration is read again once one of its files changes.
         self.orig["spoolman"] = {"server": "spoolman.local:7912"}
+        self.edited()
         self.connected = True
         self.assertEqual(self.get(STATUS), (200, {"server": "http://spoolman.local:7912", "connected": True,
                                                   "printer_busy": False}))
         # One set up by hand that a new address couldn't be is shown as written.
         self.orig["spoolman"] = {"server": " https://user:pass@proxy.example/spoolman "}
+        self.edited()
         self.assertEqual(self.get(STATUS)[1]["server"], "https://user:pass@proxy.example/spoolman")
         self.orig["spoolman"] = {}
+        self.edited()
         self.assertEqual(self.get(STATUS)[1]["server"], "")
         self.moonraker.objects = {"print_stats": {"state": "printing"}, "idle_timeout": {"state": "Printing"}}
+        time.sleep(SHOWN_PRINT_STATE_SECONDS * self.time_scale * 1.1)
         self.assertTrue(self.get(STATUS)[1]["printer_busy"])
         # An answer without both states counts as busy, so nothing restarts Moonraker on it.
         self.moonraker.objects = {"print_stats": {"state": "standby"}}
+        time.sleep(SHOWN_PRINT_STATE_SECONDS * self.time_scale * 1.1)
         self.assertTrue(self.get(STATUS)[1]["printer_busy"])
+
+    def test_the_address_is_kept_while_moonrakers_files_stay_as_they_were(self) -> None:
+        self.start()
+        self.get(STATUS)
+        self.get(STATUS)
+        self.assertEqual(self.config_reads(), 1)
+        # Moonraker restarted on a file edited before the last read: shown within a minute.
+        self.orig["spoolman"] = {"server": "spoolman.local:7912"}
+        self.assertEqual(self.get(STATUS)[1]["server"], None)
+        time.sleep(SAVED_KEPT_SECONDS * self.time_scale * 1.1)
+        self.assertEqual(self.get(STATUS)[1]["server"], "http://spoolman.local:7912")
+        self.assertEqual(self.config_reads(), 2)
 
     def test_a_configuration_moonraker_doesnt_give_is_refused(self) -> None:
         self.start()

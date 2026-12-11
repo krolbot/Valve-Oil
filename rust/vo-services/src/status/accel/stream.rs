@@ -18,8 +18,11 @@ pub const SPECTRUM: u8 = 1;
 pub const TRACES: u8 = 2;
 /// The spectrum's window: 1.28 s at the chip's 1600 Hz, in 0.78 Hz bins.
 pub const WINDOW: usize = 2048;
-/// Spectra reach this far, whatever the sample rate.
+/// Spectra are worked out this far, whatever the sample rate, so peaks near the top of [`PEAK_RANGE`] keep their
+/// shape.
 const MAX_FREQ: f64 = 400.;
+/// Spectra are sent this far: Motion draws 0 to 200 Hz.
+const SENT_FREQ: f64 = 200.;
 const NOMINAL_RATE: f64 = 1600.;
 /// Traces are cut to a quarter of the sample rate, 400 Hz.
 const DECIMATION: usize = 4;
@@ -840,7 +843,8 @@ impl Analyzer {
         }
         let mut levels = std::mem::take(&mut self.levels);
         levels.iter_mut().for_each(Vec::clear);
-        for bin in 0..bins {
+        let sent = (((SENT_FREQ / bin_width) + 1e-9).floor() as usize + 1).min(bins);
+        for bin in 0..sent {
             let powers = [self.psd[0][bin], self.psd[1][bin], self.psd[2][bin]];
             for (axis, power) in powers.iter().enumerate() {
                 levels[axis].push(level(*power));
@@ -1087,7 +1091,8 @@ pub mod tests {
         assert_eq!(spectra.len(), 30 - 12);
         let (bin_width, axes) = decode_spectrum(spectra.last().unwrap());
         assert!((bin_width - 0.78125).abs() < 1e-4, "{bin_width}");
-        assert_eq!(axes[0].len(), 513);
+        // 0 to 200 Hz, all that Motion draws.
+        assert_eq!(axes[0].len(), 257);
         let peak = (0..axes[1].len())
             .max_by(|a, b| axes[1][*a].total_cmp(&axes[1][*b]))
             .unwrap();

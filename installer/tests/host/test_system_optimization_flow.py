@@ -657,6 +657,11 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertIn(b"        return 301 /fluidd/;\r\n", current_site)
             self.assertIn(b"    location ^~ /fluidd/ {\r\n        alias /home/qidi/vo-fluidd/;\r\n", current_site)
             self.assertIn(b"        alias /home/qidi/vo-fluidd/index.html;\r\n        add_header Cache-Control \"no-store\";\r\n", current_site)
+            # Both builds' content-named files are kept by browsers, and one a build doesn't have is a 404, not the page.
+            immutable = b"        add_header Cache-Control \"public, max-age=31536000, immutable\";\r\n"
+            self.assertIn(b"    location ^~ /assets/ {\r\n        try_files $uri =404;\r\n" + immutable, current_site)
+            self.assertIn(b"    location ^~ /valve-oil/assets/ {\r\n        alias /home/qidi/vo-valve-oil-ui/assets/;\r\n" + immutable, current_site)
+            self.assertIn(b"    location ^~ /fluidd/assets/ {\r\n        alias /home/qidi/vo-fluidd/assets/;\r\n" + immutable, current_site)
             self.assertTrue(remote_screen.serves_fluidd_build(current_site.decode("utf-8")))
             # An update over each block an earlier release wrote leaves the site as an install of this release makes it.
             self.assertIn(current_block, current_site)

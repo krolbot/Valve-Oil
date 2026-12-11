@@ -11,7 +11,6 @@
 //! [`interval`] say when it next changes.
 
 use super::{standby, status_line, Look};
-use crate::data::box_model::{self, BoxModel};
 use crate::data::format;
 use crate::data::qbox::Slot;
 use crate::data::saver::{self, GalleryItem};
@@ -361,8 +360,9 @@ fn shelf_spool<A: Clone + PartialEq>(ui: &mut Ui<A>, cx: f32, cy: f32, r: f32, s
 }
 
 fn spools<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
-    let b: BoxModel = box_model::derive(s);
-    let n = b.base.box_count;
+    // Only the slots and climates show, which the Box state has without the rest of the Box model.
+    let b = crate::data::qbox::derive(&s.printer, s.filament_list.as_ref());
+    let n = b.box_count;
     if n == 0 {
         return;
     }
@@ -388,7 +388,7 @@ fn spools<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
         let top = (24.0 + room_y + k as f32 * (row_h + room_y) + dy).round();
         let label = format!("Box {unit}");
         let lw = widgets::section_label(ui, left, top, &label);
-        let air = b.base.climates.iter().find(|c| c.number == *unit);
+        let air = b.climates.iter().find(|c| c.number == *unit);
         let mut right = left + width;
         if let Some(c) = air {
             let text = match (c.humidity, c.temperature) {
@@ -417,10 +417,10 @@ fn spools<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
         let cell = width / 4.0;
         for i in 0..4 {
             let index = (unit - 1) * 4 + i;
-            let Some(slot) = b.base.slots.iter().find(|sl| sl.index == index) else { continue };
+            let Some(slot) = b.slots.iter().find(|sl| sl.index == index) else { continue };
             let cx = (left + cell * (i as f32 + 0.5)).round();
             let cy = top + 26.0 + r + 6.0;
-            let loaded = b.base.loaded == Some(index);
+            let loaded = b.loaded == Some(index);
             shelf_spool(ui, cx, cy, r, slot, loaded, (turn + index as f32 * 37.0) % 360.0);
             // "1B PLA QIDI", centred under it.
             let kind =

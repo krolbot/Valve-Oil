@@ -89,8 +89,11 @@ function linTicks(lo: number, hi: number, px: number): number[] {
 
 const mix = (a: number[], b: number[], k: number) => a.map((x, i) => Math.round(x + (b[i] - x) * k))
 const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
+// Each ramp's stops parsed once: a heat map colours every cell through them.
+const parsed = new WeakMap<string[], number[][]>()
 function ramp(stops: string[], f: number) {
-  const s = stops.map(hex)
+  let s = parsed.get(stops)
+  if (!s) parsed.set(stops, (s = stops.map(hex)))
   const v = Math.min(1, Math.max(0, Number.isFinite(f) ? f : 0)) * (s.length - 1)
   const i = Math.min(s.length - 2, Math.floor(v))
   const [r, g, b] = mix(s[i], s[i + 1], v - i)
@@ -136,6 +139,8 @@ export type XYSeries = {
   quiet?: boolean
 }
 
+const NO_VLINES: { x: number; label?: string; color?: string }[] = []
+
 const L = 46
 const R = 12
 const T = 22
@@ -145,6 +150,18 @@ const B = 34
  * Lines over x, either axis linear or log, with an optional shaded gap between two series, vertical marks, a crosshair
  * that snaps to the nearest x, and a readout of every series there.
  */
+const plainFmt = (v: number) => fmtValue(v)
+
+function extent(values: Iterable<number>): [number, number] | null {
+  let lo = Infinity
+  let hi = -Infinity
+  for (const v of values) {
+    if (v < lo) lo = v
+    if (v > hi) hi = v
+  }
+  return lo <= hi ? [lo, hi] : null
+}
+
 export function XYChart({
   x,
   series,
@@ -153,10 +170,10 @@ export function XYChart({
   yMin,
   yMax,
   gap,
-  vlines = [],
+  vlines = NO_VLINES,
   zeroLine = false,
-  xFmt = (v) => fmtValue(v),
-  yFmt = (v) => fmtValue(v),
+  xFmt = plainFmt,
+  yFmt = plainFmt,
   vFmt,
   xTitle,
   yTitle,
@@ -188,86 +205,72 @@ export function XYChart({
   const [hover, setHover] = useState<number | null>(null)
   const plotW = Math.max(80, width - L - R)
   const plotH = height - T - B
-  const xs = (s: XYSeries) => s.x ?? x
-  const allX = series.flatMap((s) => xs(s)).filter((v) => Number.isFinite(v) && (!xLog || v > 0))
-  const xLo = allX.length ? Math.min(...allX) : 1
-  const xHi = allX.length ? Math.max(...allX) : 2
-  const ys = series.flatMap((s) => s.y).filter((v) => Number.isFinite(v) && (!yLog || v > 0))
-  let lo = yMin ?? (ys.length ? Math.min(...ys) : 0)
-  let hi = yMax ?? (ys.length ? Math.max(...ys) : 1)
-  if (!yLog) {
-    if (yMin == null) lo = Math.min(0, lo)
-    if (yMax == null) {
-      const step = niceStep((hi - lo) / 4 || 1)
-      hi = Math.ceil((hi * 1.04) / step) * step
-    }
-    if (yMin == null && lo < 0) {
-      const step = niceStep((hi - lo) / 4 || 1)
-      lo = Math.floor(lo / step) * step
-    }
-  } else {
-    lo = yMin ?? 10 ** Math.floor(Math.log10(lo || 1e-3))
-    hi = yMax ?? 10 ** Math.ceil(Math.log10(hi || 1))
-  }
-  if (!(hi > lo)) hi = lo + 1
-  const fx = (v: number) => (xLog ? Math.log(v / xLo) / Math.log(xHi / xLo || 2) : (v - xLo) / (xHi - xLo || 1))
-  const fy = (v: number) => (yLog ? Math.log(v / lo) / Math.log(hi / lo) : (v - lo) / (hi - lo))
-  const sx = (v: number) => L + fx(v) * plotW
-  const sy = (v: number) => T + plotH - Math.min(1.02, Math.max(-0.02, fy(v))) * plotH
-  const xTicks = xLog ? logTicks(xLo, xHi, plotW) : linTicks(xLo, xHi, plotW)
-  const yTicks = yLog ? logTicks(lo, hi, plotH).filter((_, i, a) => a.length < 6 || i % 2 === 0) : linTicks(lo, hi, plotH)
-  const ok = (v: number) => Number.isFinite(v) && (!yLog || v > 0)
 
-  const path = (s: XYSeries) => {
-    const sxv = xs(s)
-    let d = ''
-    let pen = false
-    const n = Math.min(sxv.length, s.y.length)
-    const last = Math.max(1, Math.round(n * draw))
-    for (let i = 0; i < Math.min(n, last); i++) {
-      if (!ok(s.y[i]) || !Number.isFinite(sxv[i])) {
-        pen = false
-        continue
+  // Everything but the crosshair and its readout, built again only when the data, size or drawn share change, so
+  // moving the pointer over the chart redraws only those.
+  const chart = useMemo(() => {
+    const xs = (s: XYSeries) => s.x ?? x
+    const xr = extent(series.flatMap((s) => xs(s)).filter((v) => Number.isFinite(v) && (!xLog || v > 0)))
+    const xLo = xr ? xr[0] : 1
+    const xHi = xr ? xr[1] : 2
+    const yr = extent(series.flatMap((s) => s.y).filter((v) => Number.isFinite(v) && (!yLog || v > 0)))
+    let lo = yMin ?? (yr ? yr[0] : 0)
+    let hi = yMax ?? (yr ? yr[1] : 1)
+    if (!yLog) {
+      if (yMin == null) lo = Math.min(0, lo)
+      if (yMax == null) {
+        const step = niceStep((hi - lo) / 4 || 1)
+        hi = Math.ceil((hi * 1.04) / step) * step
       }
-      d += `${pen ? 'L' : 'M'}${sx(sxv[i]).toFixed(1)},${sy(s.y[i]).toFixed(1)}`
-      pen = true
+      if (yMin == null && lo < 0) {
+        const step = niceStep((hi - lo) / 4 || 1)
+        lo = Math.floor(lo / step) * step
+      }
+    } else {
+      lo = yMin ?? 10 ** Math.floor(Math.log10(lo || 1e-3))
+      hi = yMax ?? 10 ** Math.ceil(Math.log10(hi || 1))
     }
-    return d
-  }
-  const gapPath = useMemo(() => {
-    if (!gap) return ''
-    const a = series[gap.upper]
-    const b = series[gap.lower]
-    if (!a || !b) return ''
-    const idx = x.map((_, i) => i).filter((i) => ok(a.y[i]) && ok(b.y[i]))
-    if (idx.length < 2) return ''
-    const top = idx.map((i) => `${sx(x[i]).toFixed(1)},${sy(a.y[i]).toFixed(1)}`)
-    const bot = idx
-      .slice()
-      .reverse()
-      .map((i) => `${sx(x[i]).toFixed(1)},${sy(b.y[i]).toFixed(1)}`)
-    return `M${top.join('L')}L${bot.join('L')}Z`
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gap, series, x, width, height, lo, hi])
+    if (!(hi > lo)) hi = lo + 1
+    const fx = (v: number) => (xLog ? Math.log(v / xLo) / Math.log(xHi / xLo || 2) : (v - xLo) / (xHi - xLo || 1))
+    const fy = (v: number) => (yLog ? Math.log(v / lo) / Math.log(hi / lo) : (v - lo) / (hi - lo))
+    const sx = (v: number) => L + fx(v) * plotW
+    const sy = (v: number) => T + plotH - Math.min(1.02, Math.max(-0.02, fy(v))) * plotH
+    const xTicks = xLog ? logTicks(xLo, xHi, plotW) : linTicks(xLo, xHi, plotW)
+    const yTicks = yLog ? logTicks(lo, hi, plotH).filter((_, i, a) => a.length < 6 || i % 2 === 0) : linTicks(lo, hi, plotH)
+    const ok = (v: number) => Number.isFinite(v) && (!yLog || v > 0)
 
-  const hoverX = hover != null && x.length ? x.reduce((best, v) => (Math.abs(sx(v) - hover) < Math.abs(sx(best) - hover) ? v : best), x[0]) : null
-  const readout = hoverX != null ? series.filter((s) => !s.quiet).map((s) => ({ s, v: s.y[xs(s).indexOf(hoverX)] })) : []
-
-  return (
-    <div ref={wrap} className="relative" style={{ height }}>
-      <svg
-        width={width}
-        height={height}
-        className="block touch-pan-y"
-        role="img"
-        aria-label={label}
-        onPointerMove={(e) => {
-          const r = (e.currentTarget as SVGElement).getBoundingClientRect()
-          const px = e.clientX - r.left
-          setHover(px >= L - 4 && px <= L + plotW + 4 ? px : null)
-        }}
-        onPointerLeave={() => setHover(null)}
-      >
+    const path = (s: XYSeries) => {
+      const sxv = xs(s)
+      let d = ''
+      let pen = false
+      const n = Math.min(sxv.length, s.y.length)
+      const last = Math.max(1, Math.round(n * draw))
+      for (let i = 0; i < Math.min(n, last); i++) {
+        if (!ok(s.y[i]) || !Number.isFinite(sxv[i])) {
+          pen = false
+          continue
+        }
+        d += `${pen ? 'L' : 'M'}${sx(sxv[i]).toFixed(1)},${sy(s.y[i]).toFixed(1)}`
+        pen = true
+      }
+      return d
+    }
+    let gapPath = ''
+    if (gap) {
+      const a = series[gap.upper]
+      const b = series[gap.lower]
+      const idx = a && b ? x.map((_, i) => i).filter((i) => ok(a.y[i]) && ok(b.y[i])) : []
+      if (idx.length >= 2) {
+        const top = idx.map((i) => `${sx(x[i]).toFixed(1)},${sy(a.y[i]).toFixed(1)}`)
+        const bot = idx
+          .slice()
+          .reverse()
+          .map((i) => `${sx(x[i]).toFixed(1)},${sy(b.y[i]).toFixed(1)}`)
+        gapPath = `M${top.join('L')}L${bot.join('L')}Z`
+      }
+    }
+    const body = (
+      <>
         {yTicks.map((v) => (
           <g key={`y${v}`}>
             <line x1={L} x2={L + plotW} y1={sy(v)} y2={sy(v)} stroke="var(--line)" />
@@ -316,6 +319,37 @@ export function XYChart({
               )
             : null,
         )}
+      </>
+    )
+    return { body, sx, xs, px: x.map(sx) }
+  }, [x, series, xLog, yLog, yMin, yMax, gap, vlines, zeroLine, xFmt, yFmt, xTitle, yTitle, height, draw, plotW, plotH])
+
+  const { sx, xs } = chart
+  // The nearest x to the pointer, the first of equals as before.
+  let hoverX: number | null = null
+  if (hover != null && x.length) {
+    let best = 0
+    for (let i = 1; i < x.length; i++) if (Math.abs(chart.px[i] - hover) < Math.abs(chart.px[best] - hover)) best = i
+    hoverX = x[best]
+  }
+  const readout = hoverX != null ? series.filter((s) => !s.quiet).map((s) => ({ s, v: s.y[xs(s).indexOf(hoverX)] })) : []
+
+  return (
+    <div ref={wrap} className="relative" style={{ height }}>
+      <svg
+        width={width}
+        height={height}
+        className="block touch-pan-y"
+        role="img"
+        aria-label={label}
+        onPointerMove={(e) => {
+          const r = (e.currentTarget as SVGElement).getBoundingClientRect()
+          const px = e.clientX - r.left
+          setHover(px >= L - 4 && px <= L + plotW + 4 ? px : null)
+        }}
+        onPointerLeave={() => setHover(null)}
+      >
+        {chart.body}
         {hoverX != null && <line x1={sx(hoverX)} x2={sx(hoverX)} y1={T} y2={T + plotH} stroke="var(--ink-2)" strokeOpacity={0.5} />}
       </svg>
       {hoverX != null && readout.length > 0 && (
@@ -471,8 +505,6 @@ export function HeatmapWipe({ map, height = 248 }: { map: CalHeatmap; height?: n
   // The wipe sweeps in from the right to the middle once, then stays where the operator leaves it.
   const pos = wipe ?? 1 - 0.5 * intro
   const wx = HL + pos * plotW
-  const lo = map.max / 300
-  const f = (v: number) => (v > lo ? Math.log(v / lo) / Math.log(map.max / lo) : 0)
   const move = (e: PointerEvent<SVGElement>) => {
     const r = (e.currentTarget as SVGElement).getBoundingClientRect()
     setWipe(Math.min(1, Math.max(0, (e.clientX - r.left - HL) / plotW)))
@@ -483,12 +515,19 @@ export function HeatmapWipe({ map, height = 248 }: { map: CalHeatmap; height?: n
       setWipe(Math.min(1, Math.max(0, pos + (e.key === 'ArrowLeft' ? -0.05 : 0.05))))
     }
   }
-  const cells = (layer: 'before' | 'after') =>
-    map.cells.flatMap((row, r) =>
-      row.map((c, i) =>
-        c ? <rect key={`${layer}${r}-${i}`} x={HL + i * cw + 1} y={top + r * ch + 1} width={cw - 2} height={ch - 2} rx={3} fill={seqColor(theme, f(c[layer]))} /> : <rect key={`${layer}${r}-${i}`} x={HL + i * cw + 1} y={top + r * ch + 1} width={cw - 2} height={ch - 2} rx={3} fill="var(--inset)" />,
-      ),
-    )
+  // The cells don't move with the wipe or the pointer, so they're built only when the map, theme or size change.
+  const layers = useMemo(() => {
+    const lo = map.max / 300
+    const f = (v: number) => (v > lo ? Math.log(v / lo) / Math.log(map.max / lo) : 0)
+    const cells = (layer: 'before' | 'after') =>
+      map.cells.flatMap((row, r) =>
+        row.map((c, i) =>
+          c ? <rect key={`${layer}${r}-${i}`} x={HL + i * cw + 1} y={top + r * ch + 1} width={cw - 2} height={ch - 2} rx={3} fill={seqColor(theme, f(c[layer]))} /> : <rect key={`${layer}${r}-${i}`} x={HL + i * cw + 1} y={top + r * ch + 1} width={cw - 2} height={ch - 2} rx={3} fill="var(--inset)" />,
+        ),
+      )
+    const dots = map.cells.flatMap((row, r) => row.map((c, i) => (c && !c.ok ? <circle key={`d${r}-${i}`} cx={HL + i * cw + cw / 2} cy={top + r * ch + ch / 2} r={2} fill="var(--ink-2)" /> : null)))
+    return { before: cells('before'), after: cells('after'), dots }
+  }, [map, theme, cw, ch])
   const id = useMemo(() => `wipe${Math.random().toString(36).slice(2, 8)}`, [])
   const hc = hover ? map.cells[hover.r]?.[hover.c] : null
   return (
@@ -540,11 +579,9 @@ export function HeatmapWipe({ map, height = 248 }: { map: CalHeatmap; height?: n
         <text x={HL + plotW} y={height - 2} textAnchor="end" fontSize={11} fill="var(--ink-3)">
           {t('tune.phase.axis_motor_speed')}
         </text>
-        <g>{cells('before')}</g>
-        <g clipPath={`url(#${id})`}>{cells('after')}</g>
-        {map.cells.flatMap((row, r) =>
-          row.map((c, i) => (c && !c.ok ? <circle key={`d${r}-${i}`} cx={HL + i * cw + cw / 2} cy={top + r * ch + ch / 2} r={2} fill="var(--ink-2)" /> : null)),
-        )}
+        <g>{layers.before}</g>
+        <g clipPath={`url(#${id})`}>{layers.after}</g>
+        {layers.dots}
         {hover && <rect x={HL + hover.c * cw + 0.5} y={top + hover.r * ch + 0.5} width={cw - 1} height={ch - 1} rx={3.5} fill="none" stroke="var(--ink)" strokeWidth={1.5} />}
         <g
           role="slider"

@@ -31,6 +31,14 @@ pub fn parse_database(text: &str) -> Option<Vec<Filament>> {
     Some(list)
 }
 
+/// [`parse_database`] streamed from the file, which is about half a megabyte: only the fields kept are ever held.
+pub fn read_database(file: impl std::io::Read) -> Option<Vec<Filament>> {
+    let mut de = serde_json::Deserializer::from_reader(std::io::BufReader::with_capacity(16 * 1024, file));
+    let list = (&mut de).deserialize_map(Entries).ok()?;
+    de.end().ok()?;
+    Some(list)
+}
+
 struct Entries;
 
 impl<'de> Visitor<'de> for Entries {
@@ -158,11 +166,14 @@ pub fn by_count<'a>(values: impl Iterator<Item = &'a str>) -> Vec<String> {
             None => counts.push((v.to_string(), 1)),
         }
     }
-    counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| locale_cmp(&a.0, &b.0)));
+    // Each name lower-cased once, not in every comparison: the slot's filament page asks every frame.
+    counts.sort_by_cached_key(|(v, n)| (std::cmp::Reverse(*n), v.to_lowercase(), v.clone()));
     counts.into_iter().map(|(v, _)| v).collect()
 }
 
-/// `localeCompare` closely enough for filament names: case-insensitive first, then by case.
+/// `localeCompare` closely enough for filament names: case-insensitive first, then by case, as [`by_count`] orders
+/// names with the same count.
+#[cfg(test)]
 fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b))
 }
@@ -314,6 +325,21 @@ pub fn save_script(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn by_count_orders_by_count_then_as_locale_compare_does() {
+        let names = ["pla", "PLA", "Petg", "abs", "PETG", "pla", "ABS", "Pla", "", "asa", "PETG"];
+        let mut want: Vec<(String, usize)> = Vec::new();
+        for v in names.iter().filter(|v| !v.is_empty()) {
+            match want.iter_mut().find(|(k, _)| k == v) {
+                Some((_, n)) => *n += 1,
+                None => want.push((v.to_string(), 1)),
+            }
+        }
+        want.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| locale_cmp(&a.0, &b.0)));
+        let want: Vec<String> = want.into_iter().map(|(v, _)| v).collect();
+        assert_eq!(by_count(names.into_iter()), want);
+    }
     use crate::data::qbox::parse_filament_list;
 
     fn db() -> Vec<Filament> {

@@ -290,12 +290,20 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     };
     let home = view.tab == Tab::Home;
     let files_tab = view.tab == Tab::Files;
-    let bar = home.then(|| print_flow::bar(s, &view.print, &job)).flatten().unwrap_or_else(|| frame::Bar {
-        status: status_line(s),
-        progress: printing.then(|| job.progress()),
-        back,
-        own_title: view.tab == Tab::Settings || (files_tab && setup.is_none()),
-        ..frame::Bar::default()
+    // Worked out once a frame: the bar, the page, and the start stages' memory each need it.
+    let flow = print_flow::screen(s, &view.print, &job);
+    let bar = home.then(|| print_flow::bar_for(s, &job, flow.as_ref())).flatten().unwrap_or_else(|| {
+        let own_title = view.tab == Tab::Settings || (files_tab && setup.is_none());
+        // The status line shows only under the printer's name, never beside a back button, Control's tabs, or a
+        // page's own title.
+        let shows_status = back.is_none() && view.tab != Tab::Control && !own_title;
+        frame::Bar {
+            status: if shows_status { status_line(s) } else { String::new() },
+            progress: printing.then(|| job.progress()),
+            back,
+            own_title,
+            ..frame::Bar::default()
+        }
     });
     if view.tab == Tab::Settings && view.settings.screen_rows_visible() {
         settings::screen::draw(&mut ui, s, look, &view.settings);
@@ -305,7 +313,7 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     match view.tab {
         Tab::Settings => settings::draw(&mut ui, s, &view.settings, title),
         _ if klipper::shown(s) => klipper::draw(&mut ui, s),
-        Tab::Home if print_flow::draw(&mut ui, s, &view.print, &job) => {}
+        Tab::Home if print_flow::draw_screen(&mut ui, s, &view.print, &job, flow.as_ref()) => {}
         Tab::Home if printing => printing::draw(&mut ui, s, &job, &view.print),
         Tab::Home => match &view.preheat {
             Some(p) => preheat::draw(&mut ui, s, p),
@@ -330,35 +338,35 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
             }
         }
     }
-    if !matches!(print_flow::screen(s, &view.print, &job), Some(print_flow::Screen::Start(_))) {
+    if !matches!(flow, Some(print_flow::Screen::Start(_))) {
         print_flow::start::forget();
     }
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
-    let stop_question = ui.tr("Stop the printer now?");
-    let keep_going = ui.tr("Keep going");
-    let stop = ui.tr("Stop");
-    let cancel_question = ui.tr("Cancel this print?");
-    let keep_printing = ui.tr("Keep printing");
-    let cancel_print = ui.tr("Cancel print");
     match view.dialog {
-        Some(Dialog::Estop) => widgets::confirm(
-            &mut ui,
-            screen,
-            stop_question,
-            Label::new(keep_going, 16.0),
-            (Label::new(stop, 16.0).icon(crate::gfx::icons::Icon::OctagonX, 20.0), ButtonKind::Danger),
-            Action::Dismiss,
-            Action::StopNow,
-        ),
-        Some(Dialog::Cancel) => widgets::confirm(
-            &mut ui,
-            screen,
-            cancel_question,
-            Label::new(keep_printing, 16.0),
-            (Label::new(cancel_print, 16.0).icon(crate::gfx::icons::Icon::X, 20.0), ButtonKind::Danger),
-            Action::Dismiss,
-            Action::CancelNow,
-        ),
+        Some(Dialog::Estop) => {
+            let (question, keep, stop) = (ui.tr("Stop the printer now?"), ui.tr("Keep going"), ui.tr("Stop"));
+            widgets::confirm(
+                &mut ui,
+                screen,
+                question,
+                Label::new(keep, 16.0),
+                (Label::new(stop, 16.0).icon(crate::gfx::icons::Icon::OctagonX, 20.0), ButtonKind::Danger),
+                Action::Dismiss,
+                Action::StopNow,
+            )
+        }
+        Some(Dialog::Cancel) => {
+            let (question, keep, cancel) = (ui.tr("Cancel this print?"), ui.tr("Keep printing"), ui.tr("Cancel print"));
+            widgets::confirm(
+                &mut ui,
+                screen,
+                question,
+                Label::new(keep, 16.0),
+                (Label::new(cancel, 16.0).icon(crate::gfx::icons::Icon::X, 20.0), ButtonKind::Danger),
+                Action::Dismiss,
+                Action::CancelNow,
+            )
+        }
         None => {}
     }
     if home && view.dialog.is_none() {

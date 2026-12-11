@@ -5,7 +5,7 @@ import { Slider } from '../control/common'
 import { toast } from '../toast'
 import { errorText } from '../../lib/browser'
 import { BRIGHTNESS_MIN, SCREENSAVERS, SLEEP_CHOICES, useVoScreenBrightness, useVoScreenCaselightSleep, useVoScreenSaver, useVoScreenSleep, useVoScreenSleepDuringPrint } from '../../state/vo-screen-settings'
-import { useBox } from '../../state/box'
+import { useBoxPresent } from '../../state/box'
 import { clearScreenError, screenSwitchDisabled, screenSwitching, switchScreen, useValveOil, watchValveOil } from '../../state/valve-oil'
 import { VO_SCREEN_SWITCH_BLOCKERS, voSentence, type VoScreen, type VoScreenApp, type VoStatusBlocker } from '../../qidi/vo-status'
 import { t, type MessageKey } from '../../i18n'
@@ -60,7 +60,7 @@ function DisplaySettings() {
   const [saver, setSaver, saverLoaded] = useVoScreenSaver()
   const [caselightSleep, setCaselightSleep, caselightSleepLoaded] = useVoScreenCaselightSleep()
   // Spools shows the Box's spools, so it's offered only with a Box, as the VO screen offers it.
-  const boxes = useBox().boxCount > 0
+  const boxes = useBoxPresent()
   return (
     <div className="grid divide-y divide-line border-t border-line pt-3">
       <Row title={t('settings.touchscreen.brightness')} sub={t('settings.touchscreen.brightness_sub')} wide>
@@ -115,7 +115,7 @@ function DisplaySettings() {
 }
 
 export function TouchscreenSettings() {
-  useEffect(watchValveOil, [])
+  useEffect(() => watchValveOil('switches'), [])
   const s = useValveOil()
   const screen = s.status?.screen
   if (!screen)

@@ -178,16 +178,23 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, setup: &Setup) {
     let i = info(s, setup);
     let (left, right) = CONTENT.split_left(LEFT_W, GAP);
     left_card(ui, s, setup, &i, left);
-    let height = right_column(ui, s, setup, &i, right, 0.0, false);
-    let scroll = setup.scroll.clamp(0.0, (height - right.h).max(0.0));
-    right_column(ui, s, setup, &i, right, scroll, true);
+    // Drawn once where it's scrolled to, which a drag keeps within the column; only when the column has since got
+    // shorter is it drawn again, scrolled back to its end.
+    let mark = ui.mark();
+    let scroll = setup.scroll.max(0.0);
+    let height = right_column(ui, s, setup, &i, right, scroll, true);
+    let most = (height - right.h).max(0.0);
+    if scroll > most {
+        ui.rewind(mark);
+        right_column(ui, s, setup, &i, right, most, true);
+    }
     mask(ui, right, right.x - GAP / 2.0, 800.0);
 }
 
 /// What opens over the print setup: the bed mesh picker.
 pub fn over(ui: &mut Ui<Action>, s: &State, setup: &Setup) {
-    let i = info(s, setup);
     if setup.choosing_mesh {
+        let i = info(s, setup);
         let profiles = s.files.profiles.clone().unwrap_or_default();
         let mut labels: Vec<(String, String)> = vec![(String::new(), ui.tr("Measure the print’s area").to_string())];
         labels.extend(profiles.iter().map(|p| {

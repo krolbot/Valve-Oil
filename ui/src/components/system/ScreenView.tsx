@@ -7,9 +7,37 @@ import { t } from '../../i18n'
 // vo-remote-screen service, which the printer's nginx serves at /vo-remote-screen/ws on the same origin as Moonraker.
 // It connects only while the Printer screen window shows it in a visible browser tab, and the service reads the screen
 // only while a viewer is connected.
+//
+// A frame is the whole screen as a JPEG, or, once this view answers the service's hello with `rects`, the parts that
+// changed: RECTS_FRAME, a count, then for each part x and y (u16) and its JPEG's length (u32), big-endian, and the
+// JPEG, drawn where it goes over what is shown (rust/vo-services/src/remote_screen/framebuffer.rs encode_rects).
 
 const RETRY_DELAYS = [1000, 2000, 5000, 10000]
 const MOVE_INTERVAL = 30
+const RECTS_FRAME = 1
+
+type Part = { x: number; y: number; jpeg: Uint8Array }
+
+/** A frame's parts: the whole screen at (0, 0), or the changed parts; null for a frame this view can't read. */
+export function frameParts(data: ArrayBuffer): { whole: boolean; parts: Part[] } | null {
+  const bytes = new Uint8Array(data)
+  if (bytes[0] === 0xff) return { whole: true, parts: [{ x: 0, y: 0, jpeg: bytes }] }
+  if (bytes[0] !== RECTS_FRAME || bytes.length < 2) return null
+  const view = new DataView(data)
+  const parts: Part[] = []
+  let at = 2
+  for (let i = 0; i < bytes[1]; i++) {
+    if (at + 8 > bytes.length) return null
+    const x = view.getUint16(at)
+    const y = view.getUint16(at + 2)
+    const length = view.getUint32(at + 4)
+    at += 8
+    if (at + length > bytes.length) return null
+    parts.push({ x, y, jpeg: bytes.subarray(at, at + length) })
+    at += length
+  }
+  return { whole: false, parts }
+}
 
 /** The touchscreen's shape: 800 by 480 on every supported printer. */
 export const SCREEN_RATIO = 800 / 480
@@ -66,33 +94,48 @@ export function ScreenView({ control, onTouch, ref }: { control: boolean; onTouc
     let retry = 0
     let timer: ReturnType<typeof setTimeout> | undefined
     let decoding = false
-    let nextFrame: Blob | null = null
+    // Frames waiting to be drawn, in order: parts draw over the frames before them, and a whole screen replaces them.
+    let queue: ArrayBuffer[] = []
 
-    const draw = async (blob: Blob) => {
-      if (decoding) return void (nextFrame = blob)
+    const draw = async () => {
+      if (decoding) return
       decoding = true
-      try {
-        const bitmap = await createImageBitmap(blob)
-        const c = canvas.current
-        if (c && !closed) {
-          if (c.width !== bitmap.width) c.width = bitmap.width
-          if (c.height !== bitmap.height) c.height = bitmap.height
-          c.getContext('2d')?.drawImage(bitmap, 0, 0)
-          setHasFrame(true)
+      while (queue.length && !closed) {
+        const frame = frameParts(queue.shift()!)
+        if (!frame) continue
+        try {
+          const bitmaps = await Promise.all(frame.parts.map((part) => createImageBitmap(new Blob([part.jpeg as BlobPart], { type: 'image/jpeg' }))))
+          const c = canvas.current
+          if (c && !closed) {
+            if (frame.whole) {
+              if (c.width !== bitmaps[0].width) c.width = bitmaps[0].width
+              if (c.height !== bitmaps[0].height) c.height = bitmaps[0].height
+            }
+            const ctx = c.getContext('2d')
+            frame.parts.forEach((part, i) => ctx?.drawImage(bitmaps[i], part.x, part.y))
+            setHasFrame(true)
+            // A connection that shows the screen is working: the next drop retries from the start.
+            retry = 0
+          }
+          bitmaps.forEach((bitmap) => bitmap.close())
+        } catch {
+          // A frame that fails to decode is dropped.
         }
-        bitmap.close()
-      } catch {
-        // A frame that fails to decode is dropped.
       }
       decoding = false
-      const next = nextFrame
-      nextFrame = null
-      if (next && !closed) draw(next)
+    }
+
+    const take = (data: ArrayBuffer) => {
+      // A whole screen makes the frames before it moot.
+      if (new Uint8Array(data)[0] === 0xff) queue = []
+      queue.push(data)
+      void draw()
     }
 
     const disconnect = () => {
       clearTimeout(timer)
       timer = undefined
+      queue = []
       const ws = socket.current
       socket.current = null
       pointer.current = null
@@ -117,10 +160,10 @@ export function ScreenView({ control, onTouch, ref }: { control: boolean; onTouc
       connecting = false
       if (closed || document.hidden || socket.current) return
       const ws = new WebSocket(socketUrl(token))
-      ws.binaryType = 'blob'
+      ws.binaryType = 'arraybuffer'
       ws.onmessage = (ev) => {
         if (ws !== socket.current) return
-        if (typeof ev.data !== 'string') return void draw(ev.data as Blob)
+        if (typeof ev.data !== 'string') return void take(ev.data as ArrayBuffer)
         let m: Record<string, unknown>
         try {
           m = JSON.parse(ev.data)
@@ -132,7 +175,8 @@ export function ScreenView({ control, onTouch, ref }: { control: boolean; onTouc
           setMessage(m.touch ? '' : String(m.touch_error || t('system.screen.touch_unavailable')))
           setSize({ width: Number(m.width) || 800, height: Number(m.height) || 480 })
           setTouch(!!m.touch)
-          retry = 0
+          // Ask for the changed parts of each screen rather than the whole of it; older services don't offer them.
+          if (m.rects === true) ws.send(JSON.stringify({ type: 'hello', rects: true }))
         } else if (m.type === 'error') {
           setState('error')
           setMessage(String(m.message ?? ''))

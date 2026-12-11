@@ -1,17 +1,23 @@
 //! `vo-services remote-screen`: serves the QIDI touchscreen to the Printer screen card (vo-remote-screen.service).
 //!
 //! It listens on 127.0.0.1:7130 for one WebSocket route, `GET /ws`, which nginx proxies from `/vo-remote-screen/`
-//! once Moonraker authorizes the client. A viewer gets a `hello` message with the screen's upright size and whether
-//! it can press, or an `error` message saying why the screen is unavailable. The framebuffer is open and read only
-//! while someone watches, and a JPEG is sent only when the screen changes. Touch messages are written to the
+//! once Moonraker authorizes the client. A viewer gets a `hello` message with the screen's upright size, whether it can
+//! press, and `"rects": true`, or an `error` message saying why the screen is unavailable. The framebuffer is open and
+//! read only while someone watches, and a frame is sent only when the screen changes. Touch messages are written to the
 //! touchscreen's evdev node, which qidiclient reads as real presses. Each connection is a thread, with a second one
-//! sending its frames; one more polls the screen while anyone watches.
+//! sending its frames; one more polls the screen while anyone watches, 10 times a second for a while after a change or
+//! a touch, and about 3 times a second while the screen stays the same.
+//!
+//! A frame is the whole screen as a JPEG, or, for a viewer that answered the hello with `{"type": "hello", "rects":
+//! true}`, only the parts that changed ([`framebuffer::Encoder::encode_rects`]). A viewer that didn't, such as the
+//! Fluidd fork's card, gets whole screens. A viewer that falls behind on parts is sent the whole screen instead.
 
 mod framebuffer;
 mod touch;
 
+use std::collections::VecDeque;
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -19,12 +25,19 @@ use serde_json::{json, Value};
 use vo_common::{paths, pyjson, signals::Stop};
 use vo_http::websocket::{self, Connection, Ended, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 
-use framebuffer::{Encoder, Framebuffer, Unavailable};
+use framebuffer::{Encoder, Framebuffer, Rect, Unavailable};
 use touch::Touchscreen;
 
 const LISTEN: &str = "127.0.0.1:7130";
 const FRAMEBUFFER: &str = "/dev/fb0";
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// How often a screen is polled once it has stayed the same, and nobody touched it, for QUIET.
+const QUIET_POLL_INTERVAL: Duration = Duration::from_millis(300);
+const QUIET: Duration = Duration::from_secs(2);
+/// Changed parts covering more of the screen than this go as the whole screen.
+const RECTS_MAX_SHARE: f64 = 0.5;
+/// A viewer with this many frames of parts unsent is sent the whole screen instead.
+const MAX_QUEUED: usize = 8;
 const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(120);
 /// Each poll compares every SAMPLE_STEP-th row, starting one row later each time.
 const SAMPLE_STEP: usize = 8;
@@ -102,6 +115,9 @@ struct State {
     /// Changes each time the devices close, so a capture thread of an earlier session stops.
     session: u64,
     capturing: bool,
+    /// Wakes the capture thread before its next poll: a touch, or a viewer that needs the whole screen.
+    wake: bool,
+    touched_at: Option<Instant>,
 }
 
 impl Server {
@@ -214,6 +230,7 @@ impl Server {
             "height": geometry.display_height,
             "touch": state.touch.is_some(),
             "touch_error": state.touch_error,
+            "rects": true,
         });
         // Written under the lock, so no frame reaches the viewer before it.
         if viewer.send_json(&hello).is_err() {
@@ -224,8 +241,13 @@ impl Server {
         }
         state.viewers.push(Arc::clone(viewer));
         log(&format!("viewer connected ({} watching)", state.viewers.len()));
-        if let Some(latest) = &state.latest {
-            viewer.offer(Arc::clone(latest));
+        match &state.latest {
+            Some(latest) => viewer.offer_whole(Arc::clone(latest)),
+            None => {
+                viewer.wants_whole.store(true, Ordering::SeqCst);
+                state.wake = true;
+                self.changed.notify_all();
+            }
         }
         if !state.capturing {
             state.capturing = true;
@@ -263,8 +285,14 @@ impl Server {
                 OP_TEXT => {
                     let text = std::str::from_utf8(&payload).map_err(|_| Ended::Protocol)?;
                     let message: Value = serde_json::from_str(text).map_err(|_| Ended::Protocol)?;
-                    if message.get("type").and_then(Value::as_str) == Some("touch") {
-                        self.touch(viewer, &message)?;
+                    match message.get("type").and_then(Value::as_str) {
+                        Some("touch") => self.touch(viewer, &message)?,
+                        Some("hello") if message.get("rects") == Some(&Value::Bool(true)) => {
+                            // Under the lock, so a frame is offered either whole or as parts of one it was offered.
+                            let _state = self.lock();
+                            viewer.rects.store(true, Ordering::SeqCst);
+                        }
+                        _ => {}
                     }
                 }
                 _ => {}
@@ -274,11 +302,16 @@ impl Server {
 
     fn touch(&self, viewer: &Viewer, message: &Value) -> Result<(), Ended> {
         let (touch, geometry) = {
-            let state = self.lock();
-            match (&state.touch, &state.framebuffer) {
+            let mut state = self.lock();
+            let devices = match (&state.touch, &state.framebuffer) {
                 (Some(touch), Some(framebuffer)) => (Arc::clone(touch), framebuffer.geometry),
                 _ => return Ok(()),
-            }
+            };
+            // The screen is about to change: poll it often again.
+            state.touched_at = Some(Instant::now());
+            state.wake = true;
+            self.changed.notify_all();
+            devices
         };
         let action = message.get("action").and_then(Value::as_str);
         if action == Some("up") {
@@ -325,17 +358,28 @@ impl Server {
 
     fn capture_loop(&self, session: u64, framebuffer: &Framebuffer) -> Result<(), Unavailable> {
         let mut encoder = Encoder::new()?;
+        let geometry = framebuffer.geometry;
         let mut last: Option<Vec<u8>> = None;
         let mut current = Vec::with_capacity(framebuffer.frame_len());
         let mut start = 0;
         let mut phase = 0;
         let mut sent_at: Option<Instant> = None;
+        let mut changed_at = Instant::now();
         while self.watching(session, Duration::ZERO) {
-            let changed = last
+            let whole_wanted = {
+                let mut state = self.lock();
+                state.wake = false;
+                state
+                    .viewers
+                    .iter()
+                    .any(|viewer| viewer.wants_whole.load(Ordering::SeqCst))
+            };
+            let sampled = last
                 .as_ref()
                 .is_none_or(|last| framebuffer.differs(start, last, phase, SAMPLE_STEP));
             phase = (phase + 1) % SAMPLE_STEP;
-            if changed {
+            let mut published = false;
+            if sampled {
                 if let Some(sent_at) = sent_at {
                     let delay = (sent_at + MIN_FRAME_INTERVAL).saturating_duration_since(Instant::now());
                     if !delay.is_zero() && !self.watching(session, delay) {
@@ -343,27 +387,93 @@ impl Server {
                     }
                 }
                 start = framebuffer.capture(&mut current)?;
-                if !last.as_ref().is_some_and(|last| framebuffer::same(last, &current)) {
-                    let message = Arc::new(encoder.encode(framebuffer, &current)?);
+                // None: the whole screen, as nothing was sent before.
+                let rects = last
+                    .as_ref()
+                    .map(|last| framebuffer::damage(geometry, framebuffer.stride(), last, &current));
+                if rects.as_ref().is_none_or(|rects| !rects.is_empty()) {
                     // The buffers trade places, so the next capture reuses the older one.
                     let older = last.replace(std::mem::take(&mut current));
                     current = older.unwrap_or_default();
                     sent_at = Some(Instant::now());
-                    let mut state = self.lock();
-                    if state.session != session {
+                    changed_at = Instant::now();
+                    if !self.publish(session, &mut encoder, framebuffer, last.as_deref().unwrap(), rects)? {
                         return Ok(());
                     }
-                    state.latest = Some(Arc::clone(&message));
-                    for viewer in &state.viewers {
-                        viewer.offer(Arc::clone(&message));
+                    published = true;
+                }
+            }
+            if whole_wanted && !published {
+                if let Some(last) = last.as_deref() {
+                    if !self.publish(session, &mut encoder, framebuffer, last, None)? {
+                        return Ok(());
                     }
                 }
             }
-            if !self.watching(session, POLL_INTERVAL) {
+            let touched_at = self.lock().touched_at;
+            let lively = touched_at.map_or(changed_at, |touched_at| touched_at.max(changed_at));
+            let interval = if lively.elapsed() < QUIET {
+                POLL_INTERVAL
+            } else {
+                QUIET_POLL_INTERVAL
+            };
+            if !self.watching(session, interval) {
                 return Ok(());
             }
         }
         Ok(())
+    }
+
+    /// Offer the frame to this session's viewers: its changed parts to each viewer that takes them and has the frame
+    /// before, and the whole screen to the others. `rects` None, or parts covering too much, send it whole to all. False
+    /// when the session ended.
+    fn publish(
+        &self,
+        session: u64,
+        encoder: &mut Encoder,
+        framebuffer: &Framebuffer,
+        frame: &[u8],
+        rects: Option<Vec<Rect>>,
+    ) -> Result<bool, Unavailable> {
+        let geometry = framebuffer.geometry;
+        let screen = (geometry.width * geometry.height) as f64;
+        let rects = rects
+            .filter(|rects| rects.iter().map(|rect| rect.area()).sum::<usize>() as f64 <= RECTS_MAX_SHARE * screen);
+        let takes_parts =
+            |viewer: &Viewer| viewer.rects.load(Ordering::SeqCst) && !viewer.wants_whole.load(Ordering::SeqCst);
+        let (whole_needed, parts_needed) = {
+            let state = self.lock();
+            if state.session != session {
+                return Ok(false);
+            }
+            (
+                rects.is_none() || state.viewers.iter().any(|viewer| !takes_parts(viewer)),
+                rects.is_some() && state.viewers.iter().any(|viewer| takes_parts(viewer)),
+            )
+        };
+        let whole = if whole_needed {
+            Some(Arc::new(encoder.encode(framebuffer.layout(), frame)?))
+        } else {
+            None
+        };
+        let parts = match (&rects, parts_needed) {
+            (Some(rects), true) => Some(Arc::new(encoder.encode_rects(framebuffer.layout(), frame, rects)?)),
+            _ => None,
+        };
+        let mut state = self.lock();
+        if state.session != session {
+            return Ok(false);
+        }
+        state.latest = whole.clone();
+        for viewer in &state.viewers {
+            match (&parts, &whole) {
+                (Some(parts), _) if takes_parts(viewer) => viewer.offer_parts(Arc::clone(parts)),
+                (_, Some(whole)) => viewer.offer_whole(Arc::clone(whole)),
+                // A viewer that came after the frame was looked at gets the whole screen on the next pass.
+                _ => viewer.wants_whole.store(true, Ordering::SeqCst),
+            }
+        }
+        Ok(true)
     }
 
     /// Wait up to `timeout`, and say whether the session still has viewers.
@@ -376,7 +486,7 @@ impl Server {
         }
         let (mut state, _) = self
             .changed
-            .wait_timeout_while(state, timeout, |state| active(state))
+            .wait_timeout_while(state, timeout, |state| active(state) && !state.wake)
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         active(&mut state)
     }
@@ -413,7 +523,7 @@ fn integer(value: Option<&Value>) -> Option<i64> {
     number.as_i64().or_else(|| number.as_u64().map(|_| i64::MAX))
 }
 
-/// One viewer's socket, written by its threads one frame at a time, and the newest screen it hasn't been sent.
+/// One viewer's socket, written by its threads one frame at a time, and the frames it hasn't been sent.
 struct Viewer {
     id: u64,
     /// The socket, apart from the writer's lock, so closing never waits on a blocked write.
@@ -421,11 +531,16 @@ struct Viewer {
     writer: Mutex<TcpStream>,
     outbox: Mutex<Outbox>,
     ready: Condvar,
+    /// Whether it takes the changed parts of a screen, as its hello said.
+    rects: AtomicBool,
+    /// Whether the next frame it is sent must be the whole screen: it has none yet, or fell behind.
+    wants_whole: AtomicBool,
 }
 
 #[derive(Default)]
 struct Outbox {
-    frame: Option<Arc<Vec<u8>>>,
+    /// A whole screen, then the changed parts since it, in order; or the changed parts since the last frame sent.
+    frames: VecDeque<Arc<Vec<u8>>>,
     closed: bool,
 }
 
@@ -437,6 +552,8 @@ impl Viewer {
             writer: Mutex::new(writer),
             outbox: Mutex::new(Outbox::default()),
             ready: Condvar::new(),
+            rects: AtomicBool::new(false),
+            wants_whole: AtomicBool::new(false),
         }
     }
 
@@ -456,12 +573,27 @@ impl Viewer {
         self.send(OP_TEXT, pyjson::dumps_compact(message).as_bytes())
     }
 
-    /// A slow viewer skips to the newest frame instead of queueing old ones.
-    fn offer(&self, frame: Arc<Vec<u8>>) {
-        self.outbox
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .frame = Some(frame);
+    /// A whole screen: a slow viewer skips to it from whatever it hadn't been sent.
+    fn offer_whole(&self, frame: Arc<Vec<u8>>) {
+        let mut outbox = self.outbox.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        outbox.frames.clear();
+        outbox.frames.push_back(frame);
+        self.wants_whole.store(false, Ordering::SeqCst);
+        drop(outbox);
+        self.ready.notify_one();
+    }
+
+    /// The changed parts of a screen, which follow the frames before. A viewer too far behind drops them and is sent
+    /// the whole screen next.
+    fn offer_parts(&self, frame: Arc<Vec<u8>>) {
+        let mut outbox = self.outbox.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if outbox.frames.len() >= MAX_QUEUED {
+            outbox.frames.clear();
+            self.wants_whole.store(true, Ordering::SeqCst);
+            return;
+        }
+        outbox.frames.push_back(frame);
+        drop(outbox);
         self.ready.notify_one();
     }
 
@@ -481,15 +613,17 @@ impl Viewer {
             let outbox = self.outbox.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let (mut outbox, _) = self
                 .ready
-                .wait_timeout_while(outbox, PING_INTERVAL, |outbox| outbox.frame.is_none() && !outbox.closed)
+                .wait_timeout_while(outbox, PING_INTERVAL, |outbox| {
+                    outbox.frames.is_empty() && !outbox.closed
+                })
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if outbox.closed {
                 return;
             }
-            let frame = outbox.frame.take();
+            let frame = outbox.frames.pop_front();
             drop(outbox);
             let sent = match frame {
-                // Already a binary message ([`framebuffer::Encoder::encode`]).
+                // Already a binary message ([`framebuffer::Encoder::encode`], [`framebuffer::Encoder::encode_rects`]).
                 Some(message) => self.write(&message),
                 None => self.send(OP_PING, b""),
             };

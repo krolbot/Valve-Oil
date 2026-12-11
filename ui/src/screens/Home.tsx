@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Camera, ChevronRight, Folder, Layers, Loader2, Pause, Play, RotateCcw, SlidersHorizontal, X } from 'lucide-react'
 import { HoldButton, confirm } from '../components/ui'
-import { SpoolmanCard } from '../components/spoolman/SpoolmanCard'
+import { SpoolmanCard } from '../components/spoolman/LazySpoolmanCard'
 import { FileRow } from '../components/FileCard'
 import { DropZone } from '../components/Upload'
 import { PrintDialog } from '../components/PrintDialog'
@@ -23,7 +23,9 @@ import { ToolheadCard } from '../components/home-deck/ToolheadCard'
 import { TempsCard } from '../components/home-deck/TempsCard'
 import { PhoneFoldTitle, usePhoneFold } from '../components/home-deck/fold'
 import { attempt } from '../components/toast'
-import { client, onKlippyReady, runGcode, useConnected } from '../state/printer'
+import { stopImage, useOnScreen, usePageVisible } from '../components/visibility'
+import { client, runGcode, usePrinter } from '../state/printer'
+import { createStore, useStore } from '../lib/store'
 import { useBoxPresent } from '../state/box'
 import { jobProgress, remainingSeconds, useJob, usePauseReason, useResuming, useRunout, useStartSpoolChoice, useStartStages } from '../state/job'
 import { fileHistory, thumbnailUrl, useFileMeta, useFiles, useGcodesFile, useHistory, type HistoryJob } from '../state/files'
@@ -42,8 +44,8 @@ import { tr } from '../i18n/rich'
  * under the camera, each stacking its cards straight under one another, and a phone one.
  */
 export function HomeScreen() {
-  const job = useJob()
-  const showJob = !!job.filename && job.state !== 'standby'
+  // Only whether there is a job. The job's own numbers change every status, and they'd re-render all of Home.
+  const showJob = usePrinter((s) => !!s.status.print_stats?.filename && (s.status.print_stats?.state ?? 'standby') !== 'standby')
   const jobs = useHistory(500)
   const boxPresent = useBoxPresent()
   const twoColumns = useMedia('(min-width: 768px) and (not (min-width: 100rem))')
@@ -147,7 +149,10 @@ export function JobCard() {
     error: t('home.job.error'),
     standby: '',
   }[job.state]
-  const fill = job.state === 'complete' ? 1 : p
+  // The bar and the thumbnail move in steps of a tenth of a percent, too small to see. Without M73 the progress moves
+  // every status, and each move would restart their transitions, laying the page out every frame for the whole print.
+  const fill = job.state === 'complete' ? 1 : Math.floor(p * 1000) / 1000
+  const barFill = Math.floor(p * 1000) / 1000
 
   return (
     <section className="card grid content-start gap-3.5 @container">
@@ -205,7 +210,7 @@ export function JobCard() {
                 )}
               </div>
               <div className={`bar -mt-1.5 ${job.state === 'printing' || resuming ? 'live' : ''}`}>
-                <i style={{ width: `${p * 100}%` }} />
+                <i style={{ width: `${barFill * 100}%` }} />
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <Stat label={t('home.job.remaining')} value={fmtDuration(remaining)} />
@@ -360,20 +365,7 @@ const RECENT_ROWS_KEY = 'vo-home-recent-rows'
 const RECENT_ROW_PX = 52
 
 export function RecentFiles({ jobs, className = '' }: { jobs: HistoryJob[] | null; className?: string }) {
-  const files = useFiles()
   const [open, setOpen] = useState<string | null>(null)
-  const recent = useMemo(() => {
-    if (!files) return []
-    const historyOf = fileHistory(jobs)
-    const rows = files.map((f) => ({ ...f, history: historyOf(f.path, f.modified) }))
-    const lastUsed = (f: (typeof rows)[number]) => Math.max(f.history?.last.start_time ?? 0, f.modified)
-    return rows.sort((a, b) => lastUsed(b) - lastUsed(a)).slice(0, 20)
-  }, [files, jobs])
-  // Until the list arrives, the card keeps the room its rows took last time, so the cards under it don't move.
-  useEffect(() => {
-    if (files) saveLocal(RECENT_ROWS_KEY, String(recent.length))
-  }, [files, recent.length])
-  const reserved = files ? undefined : Math.min(Number(readLocal(RECENT_ROWS_KEY)) || 0, 20) * RECENT_ROW_PX
   const fold = usePhoneFold('recent')
   return (
     <section className={fold.open ? `card grow ${className}` : 'card folded'}>
@@ -387,16 +379,34 @@ export function RecentFiles({ jobs, className = '' }: { jobs: HistoryJob[] | nul
           </a>
         )}
       </h3>
-      {fold.open && (
-        <div className="grow-body -mx-1.5 max-wide:max-h-[340px] max-wide:overflow-auto" style={reserved ? { minHeight: Math.min(reserved, 340) } : undefined}>
-          {recent.map((f) => (
-            <FileRow key={f.path} path={f.path} last={f.history?.last} count={f.history?.count ?? 0} onOpen={() => setOpen(f.path)} />
-          ))}
-          {files && files.length === 0 && <div className="px-1.5 text-ink-3">{t('home.recent.none')}</div>}
-        </div>
-      )}
+      {/* The file list is read only while the card is open, so folded on a phone nothing reads the gcodes folder. */}
+      {fold.open && <RecentRows jobs={jobs} onOpen={setOpen} />}
       {open && <PrintDialog filename={open} onClose={() => setOpen(null)} />}
     </section>
+  )
+}
+
+function RecentRows({ jobs, onOpen }: { jobs: HistoryJob[] | null; onOpen: (path: string) => void }) {
+  const files = useFiles()
+  const recent = useMemo(() => {
+    if (!files) return []
+    const historyOf = fileHistory(jobs)
+    const rows = files.map((f) => ({ ...f, history: historyOf(f.path, f.modified) }))
+    const lastUsed = (f: (typeof rows)[number]) => Math.max(f.history?.last.start_time ?? 0, f.modified)
+    return rows.sort((a, b) => lastUsed(b) - lastUsed(a)).slice(0, 20)
+  }, [files, jobs])
+  // Until the list arrives, the card keeps the room its rows took last time, so the cards under it don't move.
+  useEffect(() => {
+    if (files) saveLocal(RECENT_ROWS_KEY, String(recent.length))
+  }, [files, recent.length])
+  const reserved = files ? undefined : Math.min(Number(readLocal(RECENT_ROWS_KEY)) || 0, 20) * RECENT_ROW_PX
+  return (
+    <div className="grow-body -mx-1.5 max-wide:max-h-[340px] max-wide:overflow-auto" style={reserved ? { minHeight: Math.min(reserved, 340) } : undefined}>
+      {recent.map((f) => (
+        <FileRow key={f.path} path={f.path} last={f.history?.last} count={f.history?.count ?? 0} onOpen={() => onOpen(f.path)} />
+      ))}
+      {files && files.length === 0 && <div className="px-1.5 text-ink-3">{t('home.recent.none')}</div>}
+    </div>
   )
 }
 
@@ -438,29 +448,45 @@ function savedWebcams(): Webcam[] {
   }
 }
 
+const streams = (list: Webcam[]) => list.filter((w) => w.enabled !== false && /mjpeg|uv4l|ipstream|stream/i.test(w.service + w.stream_url))
+
+// One list for the page, which every camera card shares, read when the page connects and kept current by
+// Moonraker's notice of a change, as Settings → Cameras changes it.
+const webcams = createStore<Webcam[]>(savedWebcams())
+let watchingWebcams = false
+
+function takeWebcams(list: Webcam[]) {
+  const shown = streams(list)
+  const text = JSON.stringify(shown)
+  saveLocal(WEBCAMS_KEY, text)
+  if (text !== JSON.stringify(webcams.get())) webcams.set(shown)
+}
+
+function loadWebcams() {
+  client
+    .call<{ webcams: Webcam[] }>('server.webcams.list')
+    .then((r) => takeWebcams(r.webcams))
+    .catch(() => webcams.set([]))
+}
+
+function watchWebcams() {
+  if (watchingWebcams) return
+  watchingWebcams = true
+  client.on('notify_webcams_changed', (p) => {
+    const list = (p[0] as { webcams?: Webcam[] } | undefined)?.webcams
+    if (Array.isArray(list)) takeWebcams(list)
+  })
+  client.onState((conn) => conn === 'open' && loadWebcams())
+  if (client.state === 'open') loadWebcams()
+}
+
 /**
  * Moonraker's enabled cameras that stream, in its order. It starts from the list this browser last read, so after a
  * reload the camera card is there from the start rather than arriving and pushing the cards below it down.
  */
 export function useWebcams(): Webcam[] {
-  const [cams, setCams] = useState<Webcam[]>(savedWebcams)
-  const ready = useConnected()
-  useEffect(() => {
-    if (!ready) return
-    const load = () =>
-      client
-        .call<{ webcams: Webcam[] }>('server.webcams.list')
-        .then((r) => {
-          const list = r.webcams.filter((w) => w.enabled !== false && /mjpeg|uv4l|ipstream|stream/i.test(w.service + w.stream_url))
-          saveLocal(WEBCAMS_KEY, JSON.stringify(list))
-          setCams(list)
-        })
-        .catch(() => setCams([]))
-    load()
-    const off = onKlippyReady(load)
-    return () => void off()
-  }, [ready])
-  return cams
+  useEffect(watchWebcams, [])
+  return useStore(webcams, (c) => c)
 }
 
 /** Full screen for the camera: the browser's, or where a page element can't have it (iPhone), the whole page. */
@@ -513,7 +539,22 @@ export function CameraView({ cam, toggle, fit, name }: { cam: Webcam; toggle?: R
   // The shape last measured in this browser comes first, so a reload doesn't change the card's height.
   const shapeKey = `vo-camera-shape:${cam.stream_url}`
   const [measured, setMeasured] = useState<number | null>(() => Number(readLocal(shapeKey)) || null)
-  const img = useRef<HTMLImageElement>(null)
+  const [shapeRead, setShapeRead] = useState(false)
+  const img = useRef<HTMLImageElement | null>(null)
+  // Stable, so React calls its cleanup only when the image goes, which then stops the stream.
+  const imgRef = useCallback((el: HTMLImageElement | null) => {
+    img.current = el
+    return () => {
+      stopImage(el)
+      if (img.current === el) img.current = null
+    }
+  }, [])
+  const fs = useFullScreen()
+  // The stream runs only while someone can see it, with the tab shown and the camera on screen. Each stream keeps the
+  // camera capturing at full rate on the printer and sends every frame over its Wi-Fi.
+  const pageVisible = usePageVisible()
+  const onScreen = useOnScreen(fs.box)
+  const live = pageVisible && onScreen
   const clearRetry = () => {
     if (retryTimer.current) clearTimeout(retryTimer.current)
     retryTimer.current = null
@@ -530,23 +571,35 @@ export function CameraView({ cam, toggle, fit, name }: { cam: Webcam; toggle?: R
     failures.current = 0
     setFailed(false)
     setExhausted(false)
+    setShapeRead(false)
     setRetryKey(0)
     return clearRetry
   }, [cam.stream_url])
+  // Paused, a retry waits; back, the stream starts again on a new connection, so the browser can't show a cached frame.
+  const wasLive = useRef(live)
   useEffect(() => {
-    if (!fit) return
-    const t = setInterval(() => {
-      const el = img.current
-      if (el?.naturalWidth && el.naturalHeight) {
-        const shape = el.naturalWidth / el.naturalHeight
-        saveLocal(shapeKey, String(shape))
-        setMeasured(shape)
-        clearInterval(t)
-      }
-    }, 250)
+    if (live === wasLive.current) return
+    wasLive.current = live
+    if (!live) return clearRetry()
+    if (failures.current > 3) return
+    setFailed(false)
+    setRetryKey((key) => key + 1)
+  }, [live])
+  const readShape = (el: HTMLImageElement | null) => {
+    if (!el?.naturalWidth || !el.naturalHeight) return false
+    const shape = el.naturalWidth / el.naturalHeight
+    saveLocal(shapeKey, String(shape))
+    setMeasured(shape)
+    setShapeRead(true)
+    return true
+  }
+  // Not every browser reports a stream's first frame as loaded, so its size is looked for until it arrives.
+  const showing = live && !failed
+  useEffect(() => {
+    if (!fit || shapeRead || !showing) return
+    const t = setInterval(() => readShape(img.current) && clearInterval(t), 250)
     return () => clearInterval(t)
-  }, [fit, cam.stream_url])
-  const fs = useFullScreen()
+  }, [fit, shapeRead, showing, cam.stream_url])
   const srcUrl = new URL(cam.stream_url, client.httpBase + '/')
   if (retryKey) srcUrl.searchParams.set('vo_retry', String(retryKey))
   const src = srcUrl.toString()
@@ -555,17 +608,18 @@ export function CameraView({ cam, toggle, fit, name }: { cam: Webcam; toggle?: R
   const ratio = cameraRatio(cam, measured)
   return (
     <div ref={fs.box} className={`overflow-hidden bg-[#14161b] ${size}`} style={fit && !fs.full ? { aspectRatio: ratio, flex: `${ratio} 1 0`, maxWidth: camMaxWidth(ratio) } : undefined} onDoubleClick={fs.toggle}>
-      {!failed ? (
+      {failed ? null : live ? (
         <img
-          ref={img}
+          ref={imgRef}
           src={src}
           alt={cam.name}
           className="absolute inset-0 h-full w-full object-contain"
           style={{ transform }}
-          onLoad={() => {
+          onLoad={(e) => {
             clearRetry()
             failures.current = 0
             setExhausted(false)
+            if (fit && !shapeRead) readShape(e.currentTarget)
           }}
           onError={() => {
             clearRetry()
@@ -583,7 +637,8 @@ export function CameraView({ cam, toggle, fit, name }: { cam: Webcam; toggle?: R
             }
           }}
         />
-      ) : (
+      ) : null}
+      {failed && (
         <div className="grid h-full place-content-center justify-items-center gap-2 text-[#9aa1ad]">
           <span className="flex items-center gap-2">
             <Camera size={16} /> {t('home.camera.unavailable')}

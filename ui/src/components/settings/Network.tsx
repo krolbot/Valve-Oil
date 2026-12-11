@@ -14,6 +14,10 @@ import { joinable, parseWifi, WIFI_BLOCKERS, WIFI_POLL_MS, wifiBand, wifiBars, w
 import { Row, SettingsCard } from './common'
 import { t, type MessageKey } from '../../i18n'
 
+// After this many failed asks in a row while a join runs (two minutes), the printer is asked less often.
+const LOST_SLOW_AFTER = 60
+const LOST_POLL_MS = 10_000
+
 const BAR_ICONS = [WifiZero, WifiLow, WifiHigh, Wifi, Wifi]
 
 function blockedText(blockedBy: WifiBlocker[]) {
@@ -104,19 +108,27 @@ export function NetworkSettings() {
     if (wifi.scan.state === 'idle' && wifi.scanAllowed) scan()
   }, [wifi, scan])
 
-  // While a scan or a join runs, ask again every 2 seconds until it finishes. A join may take the printer off the
-  // network this page reaches it on, so failures then mean it's away, not that something broke.
+  // While a scan or a join runs, ask again every 2 seconds until it finishes, while the tab is shown. A join may take
+  // the printer off the network this page reaches it on, so failures then mean it's away, not that something broke;
+  // after two minutes away it's asked every 10 seconds.
   const scanning = wifi?.scan.state === 'scanning'
+  const [shown, setShown] = useState(() => !document.hidden)
+  useEffect(() => {
+    const on = () => setShown(!document.hidden)
+    document.addEventListener('visibilitychange', on)
+    return () => document.removeEventListener('visibilitychange', on)
+  }, [])
   useEffect(() => {
     if (!scanning && !joining) return
     if (joining && failures > 0) setLost(true)
+    if (!shown) return
     const controller = new AbortController()
-    const timer = setTimeout(() => load(controller.signal), WIFI_POLL_MS)
+    const timer = setTimeout(() => load(controller.signal), joining && failures >= LOST_SLOW_AFTER ? LOST_POLL_MS : WIFI_POLL_MS)
     return () => {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [scanning, joining, wifi, failures, load])
+  }, [scanning, joining, wifi, failures, load, shown])
 
   if (absent)
     return (

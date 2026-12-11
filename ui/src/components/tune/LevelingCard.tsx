@@ -6,15 +6,8 @@ import { tiltScrews, type TiltScrew } from './calibrate'
 import { usePrinterFlags } from './common'
 import { t } from '../../i18n'
 import { HelpTip } from './HelpTip'
-
-/** The leveling tools the printer has: Z tilt, SCREWS_TILT_CALCULATE, and Klipper's by-hand bed screws helper. */
-export function useLeveling() {
-  const settings = usePrinter((s) => s.settings)
-  const zTilt = useHasCommand('Z_TILT_ADJUST') && !!settings.z_tilt
-  const screws = useHasCommand('SCREWS_TILT_CALCULATE') && !!settings.screws_tilt_adjust
-  const byHand = useHasCommand('BED_SCREWS_ADJUST') && !!settings.bed_screws
-  return { zTilt, screws, byHand, any: zTilt || screws || byHand }
-}
+import { useAxisLimits } from './BedMesh'
+import { useLeveling } from './bed-tools'
 
 export function LevelingCard() {
   const { zTilt, screws, byHand } = useLeveling()
@@ -22,7 +15,7 @@ export function LevelingCard() {
   const zt = useObject('z_tilt')
   const sta = useObject('screws_tilt_adjust')
   const settings = usePrinter((s) => s.settings)
-  const toolhead = useObject('toolhead')
+  const limits = useAxisLimits()
   const list = tiltScrews(settings.screws_tilt_adjust, sta)
   const hasResults = list.some((s) => s.adjust != null)
   const corner = useHasCommand('VO_CORNER_BED_SCREW_CHECK')
@@ -66,7 +59,7 @@ export function LevelingCard() {
               </button>
             )}
           </div>
-          <ScrewMap screws={list} min={toolhead.axis_minimum as number[] | undefined} max={toolhead.axis_maximum as number[] | undefined} />
+          <ScrewMap screws={list} min={limits.min} max={limits.max} />
           <p className="m-0 text-[12.5px] text-ink-3">
             {[corner ? t('tune.calibrate.corner_hint') : '', hasResults ? t('tune.calibrate.results_hint') : t('tune.calibrate.no_results'), thread ? t('tune.calibrate.screw_thread', { thread }) : '']
               .filter(Boolean)

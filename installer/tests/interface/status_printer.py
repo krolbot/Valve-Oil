@@ -28,6 +28,10 @@ WIFI_SCAN = f"{BUNDLE}/installer/runtime/wifi_scan.py"
 WIFI_JOIN = f"{BUNDLE}/installer/runtime/wifi_join.py"
 DIAGNOSTICS = f"{BUNDLE}/installer/runtime/diagnostics.py"
 STATE_DIR = f"{HOME}/.cache/valve-oil/status"
+# How long vo-status shares a status answer among the GETs that ask for it, with a margin.
+SHARED_STATUS_SECONDS = 1.1
+# How long vo-status keeps the units' states it read.
+UNIT_STATES_SECONDS = 9.0
 STATUS_FILE = f"{PRINTER_DATA}/.vo_status.json"
 ENROLLMENT = f"{PRINTER_DATA}/.vo_auto_update_enrolled"
 EXPERIMENTAL = f"{PRINTER_DATA}/.vo_experimental_updates"
@@ -65,13 +69,15 @@ class KlipperError(Exception):
 class FakeKlipper:
     """Klipper's API socket: answers `objects/query` from `status` and `info` with `state`, and each method in
     `methods` with its function of the params (raising KlipperError for an error), each request recorded with its
-    time.monotonic() in `times`."""
+    time.monotonic() in `times`, and the connections made in `connections`."""
 
     def __init__(self, path: Path, status: dict, state: str = "ready", methods: dict | None = None) -> None:
         self.status, self.state = status, state
         self.methods = methods or {}
         self.requests: list[dict] = []
         self.times: list[float] = []
+        self.connections = 0
+        self.clients: list[socket.socket] = []
         self.lock = threading.Lock()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.unlink(missing_ok=True)
@@ -90,29 +96,41 @@ class FakeKlipper:
             threading.Thread(target=self._serve, args=(client,), daemon=True).start()
 
     def _serve(self, client: socket.socket) -> None:
+        """Answer each request on a connection in turn, as Klipper does, until the client closes it."""
+        with self.lock:
+            self.connections += 1
+            self.clients.append(client)
         buffer = b""
         with client:
-            while b"\x03" not in buffer:
-                chunk = client.recv(65536)
-                if not chunk:
-                    return
-                buffer += chunk
-            request = json.loads(buffer.split(b"\x03", 1)[0])
-            with self.lock:
-                self.times.append(time.monotonic())
-                self.requests.append(request)
-            answer = {"id": request["id"]}
-            if request["method"] in self.methods:
+            while True:
+                while b"\x03" not in buffer:
+                    try:
+                        chunk = client.recv(65536)
+                    except OSError:
+                        return
+                    if not chunk:
+                        return
+                    buffer += chunk
+                message, buffer = buffer.split(b"\x03", 1)
+                request = json.loads(message)
+                with self.lock:
+                    self.times.append(time.monotonic())
+                    self.requests.append(request)
+                answer = {"id": request["id"]}
+                if request["method"] in self.methods:
+                    try:
+                        answer["result"] = self.methods[request["method"]](request["params"])
+                    except KlipperError as error:
+                        answer["error"] = {"error": "WebRequestError", "message": str(error)}
+                elif request["method"] == "info":
+                    answer["result"] = {"state": self.state}
+                else:
+                    answer["result"] = {"eventtime": 1.0, "status": {name: self.status.get(name, {})
+                                                                     for name in request["params"]["objects"]}}
                 try:
-                    answer["result"] = self.methods[request["method"]](request["params"])
-                except KlipperError as error:
-                    answer["error"] = {"error": "WebRequestError", "message": str(error)}
-            elif request["method"] == "info":
-                answer["result"] = {"state": self.state}
-            else:
-                answer["result"] = {"eventtime": 1.0, "status": {name: self.status.get(name, {})
-                                                                 for name in request["params"]["objects"]}}
-            client.sendall(json.dumps(answer).encode() + b"\x03")
+                    client.sendall(json.dumps(answer).encode() + b"\x03")
+                except OSError:
+                    return
 
     def close(self) -> None:
         # On Linux a listener closed while a thread waits in accept() keeps listening until that accept returns.
@@ -122,6 +140,13 @@ class FakeKlipper:
         except OSError:
             pass
         self.listener.close()
+        # Klipper stopping closes every connection to its socket too.
+        with self.lock:
+            for client in self.clients:
+                try:
+                    client.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
         self.path.unlink(missing_ok=True)
 
 
@@ -266,8 +291,18 @@ class StatusCase:
         return store
 
     def get(self, path: str = "/api/status") -> tuple[int, dict]:
+        if path == "/api/status":
+            self.past_shared_status()
         status, _, data = self.call("GET", path)
+        if path == "/api/status":
+            self.status_asked = time.monotonic()
         return status, json.loads(data)
+
+    def past_shared_status(self) -> None:
+        """Wait until the service no longer shares its last status answer, so the next one is made fresh."""
+        asked = getattr(self, "status_asked", None)
+        if asked is not None:
+            time.sleep(max(0.0, asked + SHARED_STATUS_SECONDS * (self.time_scale or 1.0) - time.monotonic()))
 
     def status(self) -> dict:
         status, body = self.get()

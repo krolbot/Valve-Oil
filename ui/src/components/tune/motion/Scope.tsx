@@ -45,6 +45,7 @@ export function Scope({
   const hudBox = useRef<HTMLDivElement>(null)
   const hudValue = useRef<HTMLSpanElement>(null)
   const readout = useRef<HTMLDivElement>(null)
+  const screen = useRef<HTMLDivElement>(null)
   const hover = useRef<number | null>(null)
   const stats = useStats(live)
 
@@ -54,6 +55,33 @@ export function Scope({
   const data = live.data
   data.frozen = frozen
 
+  // Anything this render changed (options, peaks, the readout's label) is drawn on the next frame.
+  useEffect(() => loop.wake())
+
+  // New frames wake the drawing; it sleeps once they stop and everything has settled.
+  useEffect(() => {
+    data.onChange = () => loop.wake()
+    return () => void (data.onChange = null)
+  }, [data, loop])
+
+  // Nothing is drawn while the scope is scrolled out of view, or until it's resized back to a size.
+  const onScreen = useRef(true)
+  useEffect(() => {
+    const el = screen.current
+    if (!el) return
+    const io = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver((entries) => {
+      onScreen.current = entries.some((e) => e.isIntersecting)
+      if (onScreen.current) loop.wake()
+    }) : null
+    io?.observe(el)
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => loop.wake()) : null
+    ro?.observe(el)
+    return () => {
+      io?.disconnect()
+      ro?.disconnect()
+    }
+  }, [loop])
+
   useEffect(() => {
     const sp = new SpectrumRenderer()
     const wf = new WaterfallRenderer()
@@ -62,17 +90,24 @@ export function Scope({
     let side: 'left' | 'right' = 'right'
     let lastValue = ''
     let sideCheck = 0
+    let shownReadout = ''
+    let readoutX = NaN
+    let readoutWidth = 0
+    let upTo = Infinity
     const now = t('motion.scope.now')
     const ago = (s: number) => t('motion.scope.seconds_ago', { seconds: s })
     return loop.add((time, dt) => {
       const o = opts.current
-      if (!spectrum.current || !waterfall.current || !traces.current) return
+      if (!onScreen.current || !spectrum.current || !waterfall.current || !traces.current) return false
       pal ??= readPalette(spectrum.current)
-      data.tick(time)
+      const easing = data.tick(time, dt, upTo)
       const f = data.spectrum
       const g = sp.draw(spectrum.current, data, { fmin: 0, fmax: o.fmax, axes: o.axes, peakHold: o.peakHold, peaks: o.peaks, excitation: f?.freq ?? null, response: o.showResponse, hoverX: hover.current }, pal, dt)
       wf.draw(waterfall.current, data, 0, o.fmax, pal, dt, o.frozen, (s) => (s ? ago(s) : now))
-      tr.draw(traces.current, data, pal, time, o.frozen)
+      const scrolling = tr.draw(traces.current, data, pal, time, o.frozen)
+      // The spectrum's peak markers read two bins either side of a peak.
+      if (g) upTo = g.i1 + 3
+      const busy = easing || scrolling || !!g?.moving
 
       // The big readout: the excitation while one is set, else the strongest peak.
       let value: number | null = null
@@ -85,7 +120,8 @@ export function Scope({
         hudValue.current.textContent = text
         hudBox.current.style.opacity = text ? '1' : '0'
       }
-      if (g && hudBox.current && time - sideCheck > 500) {
+      // The last frame before the drawing sleeps checks too, so the readout ends on the quieter side.
+      if (g && hudBox.current && (time - sideCheck > 500 || !busy)) {
         sideCheck = time
         const next = quieterSide(data.shown.sum, g.i0, g.i1, side)
         if (next !== side) {
@@ -94,17 +130,31 @@ export function Scope({
         }
       }
 
+      // The hover readout changes its text, and is measured, only when its bin or the frame changes.
       const r = readout.current
       if (r) {
         if (g?.hoverBin != null && f) {
           const i = g.hoverBin
           const hz = (i * data.binWidth).toFixed(1)
-          r.style.display = 'block'
-          r.innerHTML = `<b>${hz} Hz</b>&nbsp; <span style="color:var(--sx)">X ${fmtPow(levelPower(f.x[i]))}</span> · <span style="color:var(--sy)">Y ${fmtPow(levelPower(f.y[i]))}</span> · <span style="color:var(--sz)">Z ${fmtPow(levelPower(f.z[i]))}</span>`
-          const w = spectrum.current.clientWidth
-          r.style.left = `${Math.min(w - r.offsetWidth - 6, (hover.current ?? 0) + 12)}px`
-        } else r.style.display = 'none'
+          const html = `<b>${hz} Hz</b>&nbsp; <span style="color:var(--sx)">X ${fmtPow(levelPower(f.x[i]))}</span> · <span style="color:var(--sy)">Y ${fmtPow(levelPower(f.y[i]))}</span> · <span style="color:var(--sz)">Z ${fmtPow(levelPower(f.z[i]))}</span>`
+          if (!shownReadout) r.style.display = 'block'
+          if (html !== shownReadout) {
+            r.innerHTML = html
+            shownReadout = html
+            readoutWidth = r.offsetWidth
+            readoutX = NaN
+          }
+          const x = Math.min(spectrum.current.clientWidth - readoutWidth - 6, (hover.current ?? 0) + 12)
+          if (x !== readoutX) {
+            r.style.left = `${x}px`
+            readoutX = x
+          }
+        } else if (shownReadout) {
+          r.style.display = 'none'
+          shownReadout = ''
+        }
       }
+      return busy
     })
   }, [loop, data])
 
@@ -117,7 +167,7 @@ export function Scope({
   ]
   const rate = stats.rate ? Math.round(stats.rate).toLocaleString(locale()) : '—'
   return (
-    <div className="motion-screen">
+    <div ref={screen} className="motion-screen">
       <div className="motion-toolbar">
         <span className={`motion-tag ${tagMuted ? 'muted' : ''}`}>{tag}</span>
         <span className="motion-stat num">
@@ -172,8 +222,12 @@ export function Scope({
             onPointerMove={(e) => {
               if (e.pointerType === 'touch') return
               hover.current = e.clientX - e.currentTarget.getBoundingClientRect().left
+              loop.wake()
             }}
-            onPointerLeave={() => (hover.current = null)}
+            onPointerLeave={() => {
+              hover.current = null
+              loop.wake()
+            }}
           />
           <div ref={readout} className="motion-readout" />
         </div>
@@ -196,7 +250,9 @@ function useStats(live: LiveAccel) {
     const id = setInterval(() => {
       const f = live.data.spectrum
       if (!f) return
-      setStats((s) => (s.rate === f.sampleRate && s.overflows === f.overflows && s.readErrors === f.readErrors && s.dropped === f.dropped ? s : { rate: f.sampleRate, overflows: f.overflows, readErrors: f.readErrors, dropped: f.dropped }))
+      // The rate shows to the whole hertz, so a change in its fraction doesn't render the scope again.
+      const rate = Math.round(f.sampleRate)
+      setStats((s) => (s.rate === rate && s.overflows === f.overflows && s.readErrors === f.readErrors && s.dropped === f.dropped ? s : { rate, overflows: f.overflows, readErrors: f.readErrors, dropped: f.dropped }))
     }, 500)
     return () => clearInterval(id)
   }, [live.data])

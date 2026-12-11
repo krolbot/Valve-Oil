@@ -6,12 +6,12 @@ const delayedRussian = vi.hoisted(() => {
   return { wait, release: () => release() }
 })
 
-vi.mock('./locales/ru/app.json', async (importOriginal) => {
+vi.mock('virtual:vo-messages/ru/first', async (importOriginal) => {
   await delayedRussian.wait
   return importOriginal()
 })
 
-import { clockStore, initLanguage, languageStore, locale, setClock, setLanguage } from './index'
+import { clockStore, collator, dateTimeFormat, initLanguage, languageStore, locale, numberFormat, setClock, setLanguage } from './index'
 
 it('keeps the latest language when an earlier translation finishes loading afterward', async () => {
   const values = new Map<string, string>()
@@ -35,7 +35,7 @@ it('keeps the latest language when an earlier translation finishes loading after
 
 it('restores English document metadata when the initial translation cannot load', async () => {
   vi.resetModules()
-  vi.doMock('./locales/ru/app.json', () => { throw new Error('Locale chunk unavailable') })
+  vi.doMock('virtual:vo-messages/ru/first', () => { throw new Error('Locale chunk unavailable') })
   vi.stubGlobal('localStorage', { getItem: () => 'ru' })
   const document = { documentElement: { lang: 'ru' } }
   vi.stubGlobal('document', document)
@@ -45,7 +45,7 @@ it('restores English document metadata when the initial translation cannot load'
     expect(fresh.languageStore.get()).toEqual({ lang: 'en', choice: 'ru' })
     expect(document.documentElement.lang).toBe('en')
   } finally {
-    vi.doUnmock('./locales/ru/app.json')
+    vi.doUnmock('virtual:vo-messages/ru/first')
     vi.unstubAllGlobals()
   }
 })
@@ -127,6 +127,38 @@ it('starts on the printer clock this browser last saw, and drops the old per-bro
     values.set('vo-printer-clock', 'x')
     expect(savedClock()).toBeNull()
   } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('works out the locale once per language, clock, and browser language, and keeps formatters for it', async () => {
+  vi.stubGlobal('localStorage', { getItem: () => 'en', setItem: () => {}, removeItem: () => {} })
+  vi.stubGlobal('navigator', { languages: ['de-DE'], language: 'de-DE' })
+  vi.stubGlobal('document', { documentElement: { lang: 'en' } })
+  const maximize = vi.spyOn(Intl.Locale.prototype, 'maximize')
+  try {
+    await setLanguage('en')
+    const first = locale()
+    expect(locale()).toBe(first)
+    expect(maximize).toHaveBeenCalledTimes(1)
+    const options = { hour: 'numeric', minute: '2-digit' } as const
+    expect(dateTimeFormat(options)).toBe(dateTimeFormat({ ...options }))
+    expect(dateTimeFormat(options).format(new Date(2026, 11, 9, 15, 4))).toBe(new Date(2026, 11, 9, 15, 4).toLocaleTimeString(first, options))
+    expect(dateTimeFormat().format(new Date(2026, 11, 9))).toBe(new Date(2026, 11, 9).toLocaleDateString(first))
+    expect(collator({ numeric: true }).compare('file10', 'file9')).toBe('file10'.localeCompare('file9', first, { numeric: true }))
+    expect(numberFormat({ maximumFractionDigits: 0 }).format(12345.6)).toBe((12345.6).toLocaleString(first, { maximumFractionDigits: 0 }))
+
+    // A change of clock or browser language works it out again, with new formatters.
+    const before = dateTimeFormat(options)
+    setClock(12)
+    expect(locale()).not.toBe(first)
+    expect(dateTimeFormat(options)).not.toBe(before)
+    expect(dateTimeFormat(options).format(new Date(2026, 11, 9, 15, 4)).replace(/\s/g, ' ')).toBe('3:04 pm')
+    vi.stubGlobal('navigator', { languages: ['en-US'], language: 'en-US' })
+    expect(locale()).toBe('en-US-u-hc-h12')
+  } finally {
+    maximize.mockRestore()
+    clockStore.set(null)
     vi.unstubAllGlobals()
   }
 })

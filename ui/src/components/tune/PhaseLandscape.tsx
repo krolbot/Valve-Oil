@@ -5,7 +5,7 @@ import { RotateCcw } from 'lucide-react'
 import { Segmented } from '../ui'
 import { useTheme } from '../../lib/theme'
 import { useWidth } from './common'
-import { heatColor } from './ShakeTuneCharts'
+import { heatColor, heatInto } from './ShakeTuneCharts'
 import { orbitProject, type OrbitView, type Projected } from './orbit'
 import { prefersReducedMotion } from './phase-anim'
 import { Caption, ChartHead, ScaleBar, divColor, divStops, fmtSpeed, fmtUm, logTicks } from './PhaseCharts'
@@ -33,6 +33,15 @@ export function LandscapeSurface({ land, periodMm, harmonics, height: tall = 380
   const [hover, setHover] = useState<Hover | null>(null)
   const drag = useRef<{ x: number; y: number } | null>(null)
   const cur = useRef(blend)
+  // Whether any of the surface is on screen: the sink below the fold ends without drawing its frames.
+  const seen = useRef(true)
+  useEffect(() => {
+    const c = canvas.current
+    if (!c || typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver(([e]) => (seen.current = e.isIntersecting))
+    io.observe(c)
+    return () => io.disconnect()
+  }, [])
 
   // The once-on-open sink to on, after a moment on off.
   useEffect(() => {
@@ -55,7 +64,8 @@ export function LandscapeSurface({ land, periodMm, harmonics, height: tall = 380
       const u = Math.min(1, (now - start) / 1600)
       const e = u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2
       cur.current = from + (target - from) * e
-      setBlend(cur.current)
+      // Off screen nobody sees the frames between, so only the last is drawn; scrolled to midway, it carries on.
+      if (seen.current || u >= 1) setBlend(cur.current)
       if (u < 1) frame = requestAnimationFrame(step)
     }
     frame = requestAnimationFrame(step)
@@ -72,22 +82,32 @@ export function LandscapeSurface({ land, periodMm, harmonics, height: tall = 380
   const zn = useCallback((d: number) => ((d - land.lo) / (land.hi - land.lo || 1) - 0.5) * BOX, [land.lo, land.hi])
   const project = useCallback((f: number, s: number, d: number): Projected => orbitProject(xn(f), yn(s), zn(d), view, width, height), [xn, yn, zn, view, width, height])
 
+  // The theme's colours, read once per theme rather than on every frame of a drag or the sink.
+  const colors = useRef<{ ink: string; ink2: string; line: string; ghostInk: string } | null>(null)
   const draw = useCallback(() => {
     const c = canvas.current
     if (!c) return
     const dpr = window.devicePixelRatio || 1
-    c.width = Math.round(width * dpr)
-    c.height = Math.round(height * dpr)
+    // Setting a canvas's size clears and reallocates it, so only a new size sets it.
+    const W = Math.round(width * dpr)
+    const H = Math.round(height * dpr)
+    if (c.width !== W) c.width = W
+    if (c.height !== H) c.height = H
     const ctx = c.getContext('2d')
     if (!ctx) return
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, width, height)
-    const css = getComputedStyle(c)
-    const ink = css.getPropertyValue('--ink-3').trim() || '#888'
-    const ink2 = css.getPropertyValue('--ink-2').trim() || '#aaa'
-    const line = css.getPropertyValue('--line-strong').trim() || '#444'
+    if (!colors.current) {
+      const css = getComputedStyle(c)
+      colors.current = {
+        ink: css.getPropertyValue('--ink-3').trim() || '#888',
+        ink2: css.getPropertyValue('--ink-2').trim() || '#aaa',
+        line: css.getPropertyValue('--line-strong').trim() || '#444',
+        ghostInk: css.getPropertyValue('--ink').trim() || '#fff',
+      }
+    }
+    const { ink, ink2, line, ghostInk } = colors.current
     const font = '11px Montserrat Variable, Montserrat, sans-serif'
-    const ghostInk = css.getPropertyValue('--ink').trim() || '#fff'
     const { freqs, speeds, lo, hi } = land
     const f0 = freqs[0]
     const f1 = freqs[freqs.length - 1]
@@ -150,13 +170,14 @@ export function LandscapeSurface({ land, periodMm, harmonics, height: tall = 380
     // The surface, back to front.
     type Quad = { pts: Projected[]; depth: number; fill: string }
     const quads: Quad[] = []
+    const rgb = [0, 0, 0]
     const pts = grid.map((row, i) => row.map((d, j) => project(freqs[j], speeds[i], d)))
     for (let i = 0; i < speeds.length - 1; i++)
       for (let j = 0; j < freqs.length - 1; j++) {
         const q = [pts[i][j], pts[i][j + 1], pts[i + 1][j + 1], pts[i + 1][j]]
         const d = (grid[i][j] + grid[i][j + 1] + grid[i + 1][j + 1] + grid[i + 1][j]) / 4
-        const [r, g, b] = heatColor((d - lo) / (hi - lo || 1))
-        quads.push({ pts: q, depth: q.reduce((a, p) => a + p.depth, 0) / 4, fill: `rgb(${r},${g},${b})` })
+        heatInto(rgb, 0, (d - lo) / (hi - lo || 1))
+        quads.push({ pts: q, depth: q.reduce((a, p) => a + p.depth, 0) / 4, fill: `rgb(${rgb[0]},${rgb[1]},${rgb[2]})` })
       }
     quads.sort((a, b) => a.depth - b.depth)
     ctx.lineJoin = 'round'
@@ -224,26 +245,23 @@ export function LandscapeSurface({ land, periodMm, harmonics, height: tall = 380
       ctx.fillText(`H${h}`, end.sx + 5, y)
     })
     ctx.setLineDash([])
-    if (hover) {
-      const p = pts[hover.i]?.[hover.j]
-      if (p) {
-        ctx.fillStyle = '#fff'
-        ctx.strokeStyle = '#0b0b0b'
-        ctx.lineWidth = 2
-        ctx.beginPath()
-        ctx.arc(p.sx, p.sy, 4.5, 0, Math.PI * 2)
-        ctx.fill()
-        ctx.stroke()
-      }
-    }
-  }, [land, grid, blend, project, width, height, harmonics, periodMm, hover])
+  }, [land, grid, blend, project, width, height, harmonics, periodMm])
 
-  useEffect(draw, [draw])
+  // One draw per animation frame however many drags, wheel turns or sink steps come in it.
+  const drawRef = useRef(draw)
+  drawRef.current = draw
   useEffect(() => {
-    const mo = new MutationObserver(draw)
+    const id = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(id)
+  }, [draw])
+  useEffect(() => {
+    const mo = new MutationObserver(() => {
+      colors.current = null
+      drawRef.current()
+    })
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
     return () => mo.disconnect()
-  }, [draw])
+  }, [])
   useEffect(() => {
     const c = canvas.current
     if (!c) return
@@ -266,6 +284,8 @@ export function LandscapeSurface({ land, periodMm, harmonics, height: tall = 380
     return best
   }
   const hv = hover ? { f: land.freqs[hover.j], s: land.speeds[hover.i], d: grid[hover.i][hover.j] } : null
+  // The hovered point's dot sits over the surface on its own, so pointing doesn't redraw the surface.
+  const dot = hover && hv ? project(hv.f, hv.s, hv.d) : null
 
   return (
     <div className="min-w-0">
@@ -318,6 +338,9 @@ export function LandscapeSurface({ land, periodMm, harmonics, height: tall = 380
           onPointerLeave={() => setHover(null)}
           onDoubleClick={() => setView(viewFor(width))}
         />
+        {dot && (
+          <span className="pointer-events-none absolute rounded-full" style={{ left: dot.sx - 5.5, top: dot.sy - 5.5, width: 11, height: 11, background: '#fff', border: '2px solid #0b0b0b' }} />
+        )}
         {hover && hv && (
           <div className="pointer-events-none absolute z-10 rounded-lg bg-surface px-2.5 py-1.5 text-[12px] leading-snug" style={{ left: Math.min(hover.sx + 12, width - 180), top: Math.max(0, hover.sy - 56), boxShadow: 'var(--shadow-overlay)' }}>
             <div className="num text-ink-2">

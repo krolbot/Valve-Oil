@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { stopsPrint, COMMANDS } from './commands'
-import { acceptInput, autoSignIn, commandLine, startedCommand, flaggedLines, ghostText, initialState, mergeHistory, onMessage, onOpen, pasteLines, suggest, trimCopy, waitLeft, type BufferRows } from './model'
+import { acceptInput, autoSignIn, commandLine, startedCommand, flaggedLines, ghostText, initialState, mergeHistory, onMessage, onOpen, pasteLines, suggest, trimCopy, waitLeft, type BufferRows, SHELL_LIFE_MS, shouldRetry } from './model'
 
 function rows(lines: [string, boolean?][], cols = 20): BufferRows {
   return { length: lines.length, line: (y) => (lines[y] ? { text: lines[y][0].padEnd(cols, ' '), wrapped: !!lines[y][1] } : undefined) }
@@ -175,5 +175,21 @@ describe('startedCommand', () => {
   })
   it('is null before the cursor moves on', () => {
     expect(startedCommand(rows([['$ ls']]), { y: 0, x: 2 }, 0)).toBeNull()
+  })
+})
+
+describe('shouldRetry', () => {
+  const base = { phase: 'connecting' as const, shown: false, hidden: false, key: null, sinceAnswer: Infinity }
+  it('keeps trying while the console shows or the service has not yet failed', () => {
+    expect(shouldRetry(base)).toBe(true)
+    expect(shouldRetry({ ...base, phase: 'unavailable', shown: true })).toBe(true)
+  })
+  it('waits once the service is unavailable and the console is closed, and while the page is hidden', () => {
+    expect(shouldRetry({ ...base, phase: 'unavailable' })).toBe(false)
+    expect(shouldRetry({ ...base, hidden: true, shown: true })).toBe(false)
+  })
+  it('always seeks a shell this page had in the last 10 minutes, so it is not left to end', () => {
+    expect(shouldRetry({ ...base, phase: 'unavailable', hidden: true, key: 'k', sinceAnswer: 60_000 })).toBe(true)
+    expect(shouldRetry({ ...base, phase: 'unavailable', hidden: true, key: 'k', sinceAnswer: SHELL_LIFE_MS })).toBe(false)
   })
 })

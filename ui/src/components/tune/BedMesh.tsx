@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { Download, FolderOpen, Grid3x3, RotateCcw, Trash2, TriangleAlert } from 'lucide-react'
 import { CancelButton, Card, Dialog, Field, Segmented, Choices, Toggle, Empty, confirm } from '../ui'
-import { useObject } from '../../state/printer'
+import { useObject, usePrinter } from '../../state/printer'
 import { send } from '../control/common'
 import { encodeGcodeParamValue } from '../control/gcode'
 import { useStore } from '../../lib/store'
@@ -19,12 +19,19 @@ import { HelpTip } from './HelpTip'
 const bold = (c: ReactNode) => <b className="text-ink-2">{c}</b>
 
 function useProblemPoints() {
-  return voProbeReportPoints(useObject('vo_probe_report'))
+  const report = useObject('vo_probe_report')
+  return useMemo(() => voProbeReportPoints(report), [report])
+}
+
+/** The toolhead's axis limits, without the rest of toolhead, whose print time changes on every status update. */
+export function useAxisLimits() {
+  const [min, max] = usePrinter((s) => [s.status.toolhead?.axis_minimum, s.status.toolhead?.axis_maximum] as const)
+  return { min: min as number[] | undefined, max: max as number[] | undefined }
 }
 
 export function MeshCard() {
   const bedMesh = useObject('bed_mesh') as BedMeshStatus
-  const toolhead = useObject('toolhead')
+  const limits = useAxisLimits()
   const report = useObject('vo_probe_report')
   const preview = useStore(meshPreview, (p) => p)
   const view = useStore(meshView, (v) => v)
@@ -38,9 +45,12 @@ export function MeshCard() {
     [preview, bedMesh, view.matrix],
   )
   const stats = useMemo(() => (grid ? meshStats(grid.z) : null), [grid])
-  const bed = useMemo(() => (grid ? bedBounds(toolhead.axis_minimum as number[] | undefined, toolhead.axis_maximum as number[] | undefined, grid) : null), [grid, toolhead.axis_minimum, toolhead.axis_maximum])
+  const bed = useMemo(() => (grid ? bedBounds(limits.min, limits.max, grid) : null), [grid, limits.min, limits.max])
   const scale = stats ? meshScale(stats, view.colorScale, view.boxScale, !!preview) : null
-  const markers: MeshMarker[] = preview ? preview.markers : problems.map((p) => ({ x: p.x, y: p.y, label: t('tune.mesh.point_tries', { point: bedSoakPointName(p), count: p.tries }) }))
+  const markers: MeshMarker[] = useMemo(
+    () => (preview ? preview.markers : problems.map((p) => ({ x: p.x, y: p.y, label: t('tune.mesh.point_tries', { point: bedSoakPointName(p), count: p.tries }) }))),
+    [preview, problems],
+  )
   const unit = preview ? 'µm' : 'mm'
   const height = wide ? 460 : 300
 

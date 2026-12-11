@@ -530,11 +530,20 @@ fn spark_items(fonts: &Fonts, key: &SparkKey, values: &VecDeque<f32>, first_inde
 pub fn wrap<A: Clone + PartialEq>(ui: &Ui<A>, s: &str, style: &TextStyle, width: f32, max_lines: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut current = String::new();
+    // The line so far with the next word, in one buffer kept for the whole text.
+    let mut candidate = String::new();
     let words: Vec<&str> = s.split_whitespace().collect();
     for (i, word) in words.iter().enumerate() {
-        let candidate = if current.is_empty() { word.to_string() } else { format!("{current} {word}") };
-        if current.is_empty() || ui.measure(&candidate, style) <= width {
-            current = candidate;
+        if current.is_empty() {
+            current.push_str(word);
+            continue;
+        }
+        candidate.clear();
+        candidate.push_str(&current);
+        candidate.push(' ');
+        candidate.push_str(word);
+        if ui.measure(&candidate, style) <= width {
+            std::mem::swap(&mut current, &mut candidate);
             continue;
         }
         lines.push(std::mem::take(&mut current));
@@ -544,7 +553,7 @@ pub fn wrap<A: Clone + PartialEq>(ui: &Ui<A>, s: &str, style: &TextStyle, width:
             lines.push(ui.fit(&format!("{last} {rest}"), style, width));
             return lines;
         }
-        current = word.to_string();
+        current.push_str(word);
     }
     if !current.is_empty() {
         lines.push(ui.fit(&current, style, width));

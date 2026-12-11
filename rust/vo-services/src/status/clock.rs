@@ -9,8 +9,11 @@
 //! last wrote; without one the clock follows and Valve Oil wrote nothing, and it is written only once that changes. installer/runtime/uninstall.py reads it to
 //! take back a value Valve Oil wrote.
 //!
-//! Settling runs every [`SETTLE_EVERY_SECONDS`] on a thread of its own ([`start`]), so the clock follows the zone with no
-//! display open, and when the status is read, with Moonraker's value read at most every [`READ_EVERY_SECONDS`].
+//! Settling runs when the status is read, with Moonraker's value read at most every [`READ_EVERY_SECONDS`], and on a
+//! thread of its own ([`start`]) so the clock follows the zone with no display open: that thread looks every
+//! [`SETTLE_EVERY_SECONDS`] and settles when the zone's country changed or nothing read the value for
+//! [`IDLE_READ_EVERY_SECONDS`]. Moonraker is asked outside the lock the readers share, so a stalled Moonraker holds up
+//! only the one settling.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -31,8 +34,10 @@ const TWENTY_FOUR: &str = "hours24";
 const FORMATS: [&str; 3] = ["iso", "hours12", "hours24"];
 /// How often Fluidd's value is read, at most.
 const READ_EVERY_SECONDS: f64 = 30.0;
-/// How often the clock settles with nobody reading the status.
+/// How often the settling thread looks at the zone.
 const SETTLE_EVERY_SECONDS: f64 = 60.0;
+/// How often the settling thread reads Fluidd's value while the zone's country stays the same and nothing else reads it.
+const IDLE_READ_EVERY_SECONDS: f64 = 3600.0;
 const TIMEOUT: Duration = Duration::from_secs(3);
 const NO_ANSWER: &str = "Moonraker didn't answer, so the clock wasn't changed.";
 
@@ -138,9 +143,21 @@ struct Seen {
     at: Option<Instant>,
     /// None until Moonraker has answered once.
     value: Option<Option<String>>,
+    /// The zone's country at the last settling.
+    country: Option<Option<String>>,
 }
 
-static SEEN: Mutex<Seen> = Mutex::new(Seen { at: None, value: None });
+static SEEN: Mutex<Seen> = Mutex::new(Seen {
+    at: None,
+    value: None,
+    country: None,
+});
+/// Held while Moonraker's value is read and changed, so one settling or pick runs at a time.
+static SETTLING: Mutex<()> = Mutex::new(());
+
+fn seen() -> std::sync::MutexGuard<'static, Seen> {
+    SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn item_path() -> String {
     format!("/server/database/item?namespace={NAMESPACE}&key={}", quote(KEY))
@@ -192,10 +209,20 @@ fn block(record: &Record, value: Option<&Option<String>>, country: Option<&str>)
     })
 }
 
-/// Settle now and every [`SETTLE_EVERY_SECONDS`] after.
+/// Settle now, then whenever the zone's country changes or the value went unread for [`IDLE_READ_EVERY_SECONDS`].
 pub fn start() {
     let started = std::thread::Builder::new().name("clock".into()).spawn(|| loop {
-        status();
+        let country = country();
+        let due = {
+            let seen = seen();
+            seen.at
+                .is_none_or(|at| at.elapsed() >= vo_common::clock::seconds(IDLE_READ_EVERY_SECONDS))
+                || seen.country.as_ref() != Some(&country)
+        };
+        if due {
+            zone_changed();
+            status();
+        }
         std::thread::sleep(vo_common::clock::seconds(SETTLE_EVERY_SECONDS));
     });
     if let Err(error) = started {
@@ -205,46 +232,56 @@ pub fn start() {
 
 /// The printer's zone changed here: settle at the next status read.
 pub fn zone_changed() {
-    SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).at = None;
+    seen().at = None;
 }
 
 /// Settle the clock and give the status's `clock` block: `{"hours": 12|24, "follows_zone", "country", "zone_hours"}`,
 /// where `zone_hours` is the clock the zone gives.
 pub fn status() -> Value {
-    let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let country = country();
-    if seen
-        .at
-        .is_none_or(|at| at.elapsed() >= vo_common::clock::seconds(READ_EVERY_SECONDS))
-    {
-        seen.at = Some(Instant::now());
-        if let Some(value) = read_value() {
-            seen.value = Some(value);
-            let before = Record::read();
-            let (record, change) = plan(
-                before.clone(),
-                seen.value.as_ref().and_then(Option::as_deref),
-                country.as_deref(),
-            );
-            let applied = match change {
-                Some(change) if apply(change) => {
-                    log(&format!(
-                        "Clock {} from the time zone ({})",
-                        if change == Some(TWELVE) { "12-hour" } else { "24-hour" },
-                        country.as_deref().unwrap_or("no country")
-                    ));
-                    seen.value = Some(change.map(str::to_string));
-                    true
-                }
-                Some(_) => false,
-                None => true,
-            };
-            if applied && record != before {
-                record.save();
-            }
+    let due = {
+        let mut seen = seen();
+        let due = seen
+            .at
+            .is_none_or(|at| at.elapsed() >= vo_common::clock::seconds(READ_EVERY_SECONDS));
+        if due {
+            seen.at = Some(Instant::now());
         }
+        due
+    };
+    if due {
+        settle(country.as_deref());
     }
-    block(&Record::read(), seen.value.as_ref(), country.as_deref())
+    let value = seen().value.clone();
+    block(&Record::read(), value.as_ref(), country.as_deref())
+}
+
+/// Read Fluidd's value, and change it when the clock follows the zone and the zone gives another.
+fn settle(country: Option<&str>) {
+    let _settling = SETTLING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(value) = read_value() else {
+        return;
+    };
+    let before = Record::read();
+    let (record, change) = plan(before.clone(), value.as_deref(), country);
+    let (applied, value) = match change {
+        Some(change) if apply(change) => {
+            log(&format!(
+                "Clock {} from the time zone ({})",
+                if change == Some(TWELVE) { "12-hour" } else { "24-hour" },
+                country.unwrap_or("no country")
+            ));
+            (true, change.map(str::to_string))
+        }
+        Some(_) => (false, value),
+        None => (true, value),
+    };
+    if applied && record != before {
+        record.save();
+    }
+    let mut seen = seen();
+    seen.value = Some(value);
+    seen.country = Some(country.map(str::to_string));
 }
 
 /// `POST api/clock {"clock": "zone"|"12"|"24"}`.
@@ -258,7 +295,7 @@ pub fn post(body: &Object) -> Result<Value, Refusal> {
             ))
         }
     };
-    let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _settling = SETTLING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(value) = read_value() else {
         return Err(Refusal::request(503, NO_ANSWER));
     };
@@ -275,16 +312,19 @@ pub fn post(body: &Object) -> Result<Value, Refusal> {
     };
     record.save();
     log(&format!("Clock set to {choice}"));
+    let value = Some(value);
+    let block = block(&record, value.as_ref(), country.as_deref());
+    let mut seen = seen();
     seen.at = Some(Instant::now());
-    seen.value = Some(value);
-    Ok(json!({"clock": block(&record, seen.value.as_ref(), country.as_deref())}))
+    seen.value = value;
+    seen.country = Some(country);
+    Ok(json!({ "clock": block }))
 }
 
-/// The support bundle's printer details line.
-pub fn details() -> String {
-    let clock = status();
-    let seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    details_line(seen.value.as_ref(), &clock)
+/// The support bundle's printer details line, for the status's `clock` block.
+pub fn details(clock: &Value) -> String {
+    let value = seen().value.clone();
+    details_line(value.as_ref(), clock)
 }
 
 fn details_line(value: Option<&Option<String>>, clock: &Value) -> String {

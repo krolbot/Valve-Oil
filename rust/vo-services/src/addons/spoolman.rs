@@ -8,9 +8,9 @@ use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Map, Value};
 use vo_common::{clock, net, paths, pytext};
@@ -25,6 +25,9 @@ const PROBE_SECONDS: Duration = Duration::from_secs(3);
 // (2 s each), and the restart wait stay well under it, so a save the page gave up on doesn't go through afterwards.
 const RESTART_SECONDS: f64 = 30.0;
 const MOONRAKER_READ: Duration = Duration::from_secs(2);
+/// How long the address the page is shown stays kept while Moonraker's configuration files stay the same. Moonraker
+/// reads them only when it starts, so the address changes with a restart after an edit.
+const SAVED_KEPT_SECONDS: f64 = 60.0;
 const ENTER: &str = "Enter an HTTP or HTTPS address without credentials, a query, or a fragment.";
 const BUSY: &str = "Spoolman can be configured only while the printer is idle.";
 
@@ -250,20 +253,77 @@ fn busy() -> bool {
     }
 }
 
+/// The configuration files Moonraker named, with their modification times.
+type FileTimes = Vec<(PathBuf, Option<SystemTime>)>;
+
+/// The address from Moonraker's configuration as last read for the page, when, and its files' times then.
+static SAVED: Mutex<Option<(Instant, FileTimes, Option<String>)>> = Mutex::new(None);
+
+fn file_times(config: &Value) -> FileTimes {
+    let folder = paths::host(MOONRAKER_CONF)
+        .parent()
+        .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
+    config["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["filename"].as_str())
+        .map(|name| {
+            let path = folder.join(name);
+            let modified = fs::metadata(&path).and_then(|info| info.modified()).ok();
+            (path, modified)
+        })
+        .collect()
+}
+
+/// The saved address, from the last read of Moonraker's whole configuration while it is recent and its files are
+/// unchanged, as the page asks every few seconds.
+fn saved_now() -> Result<Option<String>, Refusal> {
+    {
+        let kept = SAVED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((at, times, server)) = kept.as_ref() {
+            let unchanged = times
+                .iter()
+                .all(|(path, modified)| fs::metadata(path).and_then(|info| info.modified()).ok() == *modified);
+            if unchanged && at.elapsed() < clock::seconds(SAVED_KEPT_SECONDS) {
+                return Ok(server.clone());
+            }
+        }
+    }
+    let config = self::config()?;
+    let server = saved(&config);
+    *SAVED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+        Some((Instant::now(), file_times(&config), server.clone()));
+    Ok(server)
+}
+
+fn forget_saved() {
+    *SAVED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+}
+
+/// [`busy`] as the page is shown it, from a print state read at most a moment ago.
+fn shown_busy() -> bool {
+    match super::shown_print_state() {
+        Some(status) if status["print_stats"]["state"].is_string() && status["idle_timeout"]["state"].is_string() => {
+            busy_state(&status)
+        }
+        _ => true,
+    }
+}
+
 /// `{"server", "connected", "printer_busy"}` for the page.
 pub fn status(config: Option<Value>) -> Result<Value, Refusal> {
-    let config = match config {
-        Some(config) => config,
-        None => self::config()?,
+    let server = match config {
+        Some(config) => saved(&config),
+        None => saved_now()?,
     };
-    let server = saved(&config);
     let mut connected = false;
     if server.as_deref().is_some_and(|server| !server.is_empty()) {
         if let Ok(answer) = moonraker().get_json("/server/spoolman/status", MOONRAKER_READ) {
             connected = answer["result"].get("spoolman_connected") == Some(&json!(true));
         }
     }
-    Ok(json!({"server": server, "connected": connected, "printer_busy": busy()}))
+    Ok(json!({"server": server, "connected": connected, "printer_busy": shown_busy()}))
 }
 
 /// The one file to change: moonraker.conf, or the single file it includes with the spoolman section, inside the config
@@ -438,6 +498,12 @@ pub fn check_request(body: &Map<String, Value>) -> Result<(String, Option<String
 
 /// Write the address and restart Moonraker. Called with the add-on and installer locks held.
 pub fn apply(server: &str, previous: Option<&str>) -> Result<Value, Refusal> {
+    let applied = apply_now(server, previous);
+    forget_saved();
+    applied
+}
+
+fn apply_now(server: &str, previous: Option<&str>) -> Result<Value, Refusal> {
     let config = config()?;
     if saved(&config).as_deref() != previous {
         return Err(Refusal::conflict(

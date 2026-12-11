@@ -1,14 +1,17 @@
 // The selected slot: what it holds, and its actions on one row, enabled exactly as the fork's QIDI Box card enables
 // them.
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { ArrowDown, ArrowUp, Flame, Nfc, Pencil, RefreshCw, Tag } from 'lucide-react'
 import { Spool } from '../Spool'
 import { SLOT_SPOOL } from './BoxUnits'
 import { send } from '../control/common'
-import { TagWriteDialog, WriteTagIcon } from '../TagWriteDialog'
+import { WriteTagIcon } from '../WriteTagIcon'
 import { boxCommands, externalIdle, externalSpoolLoads, reloadText, shownButtons, slotActions, slotOverline, QIDI_BOX_EXTERNAL_SLOT, type BoxState, type QidiBoxSlot } from '../../state/box'
 import { FilamentDialog } from './FilamentDialog'
 import { t } from '../../i18n'
+
+// Loaded when first opened, as few people write tags.
+const TagWriteDialog = lazy(() => import('../TagWriteDialog').then((m) => ({ default: m.TagWriteDialog })))
 
 const JOG = 10
 
@@ -137,7 +140,11 @@ export function SlotPanel({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
       )}
       <SlotActions box={box} slot={slot} />
       {editOpen && <FilamentDialog box={box} slot={slot} onClose={() => setEditOpen(false)} />}
-      {tagOpen && <TagWriteDialog box={box} slot={slot} onClose={() => setTagOpen(false)} />}
+      {tagOpen && (
+        <Suspense fallback={null}>
+          <TagWriteDialog box={box} slot={slot} onClose={() => setTagOpen(false)} />
+        </Suspense>
+      )}
     </section>
   )
 }

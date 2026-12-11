@@ -143,6 +143,29 @@ class Jobs(StatusCase):
         self.assertEqual((job["state"], job["message"]), ("failed", "The update stopped before it finished."))
         self.assertFalse(self.exists(JOB_RC))
 
+    def test_a_job_log_goes_out_while_a_page_can_show_it(self) -> None:
+        # The pages show a job that succeeded for a day and one that failed until it is dismissed, so the log of a
+        # success over 25 hours old stays on the printer; the job's state and message still go out.
+        def record(state: str, hours_ago: float) -> None:
+            finished = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours_ago * 3600))
+            self.write_json(JOB, {"id": "a" * 32, "kind": "update_now", "state": state, "started_at": finished,
+                                  "finished_at": finished, "pid": None, "boot_id": "boot-1", "run_id": None})
+
+        self.printer.write(JOB_LOG, "Downloading\nInstalled.\n")
+        record("succeeded", 26)
+        self.start()
+        job = self.job()
+        self.assertEqual((job["state"], job["log"]), ("succeeded", []))
+        for state, hours_ago in (("succeeded", 24), ("failed", 26)):
+            with self.subTest(state=state, hours_ago=hours_ago):
+                record(state, hours_ago)
+                self.assertEqual(self.job()["log"], ["Downloading", "Installed."])
+        # A run the status file says failed keeps it too.
+        record("succeeded", 26)
+        self.write_json(STATUS_FILE, {"schema": 1, "run": {"id": "run-1", "kind": "update_now", "state": "failed",
+                                                         "job": "a" * 32}})
+        self.assertEqual(self.job()["log"], ["Downloading", "Installed."])
+
     def test_a_job_outlives_a_restart_of_the_service_and_is_followed_again(self) -> None:
         self.hold(output=["Installing..."])
         self.start()

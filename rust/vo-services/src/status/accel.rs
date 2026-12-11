@@ -15,13 +15,17 @@
 //!
 //! A ping goes to each viewer every 3 s, and a viewer heard nothing from for 8 s, not even a pong, is dropped, so a
 //! viewer whose network went away stops the stream within 10 s.
+//!
+//! The session asks Klipper over one connection to its API socket, made again when it fails. While a print runs, nothing
+//! streams, and Klipper is asked every [`PRINTING_CHECK_SECONDS`] instead of every [`RENEW_SECONDS`]. A paused stream
+//! keeps the shorter check, so a test started from elsewhere shows from its start.
 
 mod stream;
 mod tap;
 
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
-use std::os::unix::net::UnixDatagram;
+use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
@@ -45,6 +49,8 @@ const ANSWER: Duration = Duration::from_secs(2);
 /// The lease Klipper is asked for, and how often it is renewed.
 const LEASE: u64 = 5;
 const RENEW_SECONDS: f64 = 2.;
+/// How often Klipper is asked while a print runs: the print's end starts the stream again within this.
+const PRINTING_CHECK_SECONDS: f64 = 10.;
 const HOLD_RENEW_SECONDS: f64 = 1.;
 /// A stream with no test, hold, or tap test pauses after this long.
 const IDLE_SECONDS: f64 = 600.;
@@ -57,6 +63,8 @@ const OUTBOX: usize = 32;
 const DATAGRAM: usize = 256 * 1024;
 /// The longest the socket thread waits for a datagram before it looks for a tap test or the session's end.
 const RECEIVE_WAIT: Duration = Duration::from_millis(200);
+/// The same while nothing streams.
+const RECEIVE_WAIT_IDLE: Duration = Duration::from_secs(1);
 const RECEIVE_BUFFER: libc::c_int = 1024 * 1024;
 
 const PRINTING: &str = "A print is running or paused.";
@@ -337,13 +345,14 @@ impl Hub {
             samples: Vec::new(),
         };
         loop {
-            let requested = {
+            let (requested, streaming) = {
                 let mut shared = self.lock();
                 if !Hub::active(&shared, session) {
                     break;
                 }
                 shared.tap_active = tap.is_some();
-                std::mem::take(&mut shared.tap_requested)
+                let streaming = shared.state.as_ref().is_none_or(|state| state.state == "streaming");
+                (std::mem::take(&mut shared.tap_requested), streaming)
             };
             if requested {
                 tap = Some(Tap::new(Instant::now(), analyzer.rate()));
@@ -363,7 +372,12 @@ impl Hub {
                 tap = None;
                 self.broadcast_json(session, &json!({"type": "tap", "state": "none"}));
             }
-            let wait = playout.wait(Instant::now(), RECEIVE_WAIT).max(Duration::from_millis(1));
+            let longest = if streaming || requested || tap.is_some() {
+                RECEIVE_WAIT
+            } else {
+                RECEIVE_WAIT_IDLE
+            };
+            let wait = playout.wait(Instant::now(), longest).max(Duration::from_millis(1));
             let _ = socket.set_read_timeout(Some(wait));
             if let Ok(count) = socket.recv(&mut buffer) {
                 if stream::parse_into(&buffer[..count], &mut incoming) {
@@ -412,20 +426,29 @@ impl Hub {
             .klipper_thread
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut link = KlipperLink::default();
         let mut leased = false;
         let mut paused = false;
         let mut activity = Instant::now();
         let mut checked: Option<Instant> = None;
+        // How long until the next check: shorter while the stream runs, when the lease needs renewing.
+        let mut every = clock::seconds(RENEW_SECONDS);
         // Klipper's answers missed in a row. One is ridden over, since the lease outlasts a missed renewal.
         let mut missed = 0u32;
         loop {
             let (active, resume, stop_hold, hold) = {
                 let shared = self.lock();
+                // A hold is renewed every HOLD_RENEW_SECONDS; otherwise nothing is due before the next check.
+                let wait = if shared.hold.is_some() {
+                    clock::seconds(HOLD_RENEW_SECONDS) / 2
+                } else {
+                    checked
+                        .map_or(Duration::ZERO, |checked| every.saturating_sub(checked.elapsed()))
+                        .clamp(Duration::from_millis(1), clock::seconds(PRINTING_CHECK_SECONDS))
+                };
                 let (mut shared, _) = self
                     .changed
-                    .wait_timeout_while(shared, clock::seconds(HOLD_RENEW_SECONDS) / 2, |shared| {
-                        Hub::active(shared, session) && !shared.kick
-                    })
+                    .wait_timeout_while(shared, wait, |shared| Hub::active(shared, session) && !shared.kick)
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 shared.kick = false;
                 let active = Hub::active(&shared, session);
@@ -444,14 +467,15 @@ impl Hub {
                 (active, resume, stop_hold, hold)
             };
             if stop_hold {
-                let _ = klipper("vo_shaketune/hold", json!({"stop": true}));
+                let _ = link.request("vo_shaketune/hold", json!({"stop": true}));
             }
             if let Some((owner, target)) = hold {
                 let params = match target {
                     Some((axis, freq)) => json!({"axis": axis, "freq": freq}),
                     None => json!({"renew": true}),
                 };
-                let running = klipper("vo_shaketune/hold", params)
+                let running = link
+                    .request("vo_shaketune/hold", params)
                     .ok()
                     .and_then(|answer| answer.get("running").and_then(Value::as_bool));
                 let mut shared = self.lock();
@@ -471,13 +495,18 @@ impl Hub {
                 paused = false;
                 activity = Instant::now();
             }
-            if !resume && checked.is_some_and(|checked| checked.elapsed() < clock::seconds(RENEW_SECONDS)) {
+            if !resume && checked.is_some_and(|checked| checked.elapsed() < every) {
                 continue;
             }
             checked = Some(Instant::now());
-            let Some(state) = self.check(&mut leased, &mut paused, &mut activity, &mut missed) else {
+            let Some(state) = self.check(&mut link, &mut leased, &mut paused, &mut activity, &mut missed) else {
                 continue;
             };
+            every = clock::seconds(if state.state == "printing" {
+                PRINTING_CHECK_SECONDS
+            } else {
+                RENEW_SECONDS
+            });
             let mut shared = self.lock();
             if shared.session == session && shared.state.as_ref() != Some(&state) {
                 for viewer in &shared.viewers {
@@ -487,15 +516,22 @@ impl Hub {
             }
         }
         if leased {
-            let _ = klipper("vo_shaketune/live", json!({"lease": 0}));
+            let _ = link.request("vo_shaketune/live", json!({"lease": 0}));
         }
     }
 
     /// Read the printer, and renew the lease or end it: the state the viewers are told.
     /// The stream's state, or None to keep the last one when Klipper missed one answer: a busy moment in Klipper
     /// shouldn't flash "Klipper isn't running" while the lease still holds.
-    fn check(&self, leased: &mut bool, paused: &mut bool, activity: &mut Instant, missed: &mut u32) -> Option<State> {
-        let state = self.check_once(leased, paused, activity);
+    fn check(
+        &self,
+        link: &mut KlipperLink,
+        leased: &mut bool,
+        paused: &mut bool,
+        activity: &mut Instant,
+        missed: &mut u32,
+    ) -> Option<State> {
+        let state = self.check_once(link, leased, paused, activity);
         match state {
             Err(_) if *missed == 0 && *leased => {
                 *missed += 1;
@@ -514,29 +550,35 @@ impl Hub {
     }
 
     /// One check: Err for Klipper not answering at all.
-    fn check_once(&self, leased: &mut bool, paused: &mut bool, activity: &mut Instant) -> Result<State, State> {
-        let end = |leased: &mut bool| {
+    fn check_once(
+        &self,
+        link: &mut KlipperLink,
+        leased: &mut bool,
+        paused: &mut bool,
+        activity: &mut Instant,
+    ) -> Result<State, State> {
+        let end = |link: &mut KlipperLink, leased: &mut bool| {
             if std::mem::take(leased) {
-                let _ = klipper("vo_shaketune/live", json!({"lease": 0}));
+                let _ = link.request("vo_shaketune/live", json!({"lease": 0}));
             }
         };
         let objects =
             json!({"objects": {"print_stats": ["state"], "webhooks": ["state"], "vo_shaketune": ["phase", "hold"]}});
-        let status = match klipper("objects/query", objects) {
+        let status = match link.request("objects/query", objects) {
             Ok(answer) => record(answer.get("status")),
             Err(Error::Rpc(_)) => {
-                end(leased);
+                end(link, leased);
                 return Ok(State::new("unavailable", Some(NOT_READY)));
             }
             Err(_) => return Err(State::new("unavailable", Some(NO_KLIPPER))),
         };
         if text(record(status.get("webhooks")).get("state")).as_deref() != Some("ready") {
-            end(leased);
+            end(link, leased);
             return Ok(State::new("unavailable", Some(NOT_READY)));
         }
         let print = text(record(status.get("print_stats")).get("state"));
         if matches!(print.as_deref(), Some("printing" | "paused")) {
-            end(leased);
+            end(link, leased);
             return Ok(State::new("printing", Some(PRINTING)));
         }
         let shaketune = record(status.get("vo_shaketune"));
@@ -554,10 +596,10 @@ impl Hub {
             *paused = true;
         }
         if *paused {
-            end(leased);
+            end(link, leased);
             return Ok(State::new("idle", Some(IDLE)));
         }
-        match klipper("vo_shaketune/live", json!({"lease": LEASE})) {
+        match link.request("vo_shaketune/live", json!({"lease": LEASE})) {
             Ok(_) => {
                 *leased = true;
                 Ok(State::new("streaming", None))
@@ -571,8 +613,81 @@ impl Hub {
     }
 }
 
-fn klipper(method: &str, params: Value) -> Result<Value, Error> {
-    rpc::request_once(&host(vo_moonraker::KLIPPER_SOCKET), method, params, ANSWER)
+/// The session's connection to Klipper's API socket, kept between requests and made again when one fails.
+#[derive(Default)]
+struct KlipperLink {
+    stream: Option<UnixStream>,
+    /// What was read past the last answer.
+    buffer: Vec<u8>,
+    next_id: u64,
+}
+
+impl KlipperLink {
+    /// Ask Klipper, as `rpc::request_once` does, on the kept connection. A kept connection Klipper closed since, as a
+    /// restart does, fails at once, and the request goes once more on a new one.
+    fn request(&mut self, method: &str, params: Value) -> Result<Value, Error> {
+        let kept = self.stream.is_some();
+        match self.send(method, &params) {
+            Err(Error::Closed | Error::Io(_)) if kept => self.send(method, &params),
+            answer => answer,
+        }
+    }
+
+    fn send(&mut self, method: &str, params: &Value) -> Result<Value, Error> {
+        let answer = self.exchange(method, params);
+        if !matches!(answer, Ok(_) | Err(Error::Rpc(_))) {
+            // What the connection holds now isn't known: the next request makes a new one.
+            self.stream = None;
+        }
+        answer
+    }
+
+    fn exchange(&mut self, method: &str, params: &Value) -> Result<Value, Error> {
+        let deadline = Instant::now() + ANSWER;
+        if self.stream.is_none() {
+            let stream = UnixStream::connect(host(vo_moonraker::KLIPPER_SOCKET))?;
+            stream.set_write_timeout(Some(ANSWER))?;
+            self.stream = Some(stream);
+            self.buffer.clear();
+        }
+        let stream = self.stream.as_mut().unwrap();
+        self.next_id += 1;
+        let id = json!(self.next_id);
+        let mut request = pyjson::dumps(&json!({"id": id, "method": method, "params": params})).into_bytes();
+        request.push(0x03);
+        stream.write_all(&request)?;
+        let mut chunk = [0u8; 16384];
+        loop {
+            while let Some(end) = self.buffer.iter().position(|byte| *byte == 0x03) {
+                let raw: Vec<u8> = self.buffer.drain(..=end).collect();
+                let message: Value = serde_json::from_slice(&raw[..raw.len() - 1])
+                    .map_err(|error| Error::Io(io::Error::new(io::ErrorKind::InvalidData, error)))?;
+                if message.get("id") != Some(&id) {
+                    continue;
+                }
+                if let Some(error) = message.get("error") {
+                    return Err(Error::Rpc(rpc::RpcError::new(
+                        error.get("code").and_then(Value::as_i64).unwrap_or(0),
+                        error.get("message").and_then(Value::as_str).unwrap_or(""),
+                    )));
+                }
+                return Ok(message.get("result").cloned().unwrap_or(Value::Null));
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(Error::Timeout);
+            }
+            stream.set_read_timeout(Some(left))?;
+            match stream.read(&mut chunk) {
+                Ok(0) => return Err(Error::Closed),
+                Ok(count) => self.buffer.extend_from_slice(&chunk[..count]),
+                Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                    return Err(Error::Timeout)
+                }
+                Err(error) => return Err(Error::Io(error)),
+            }
+        }
+    }
 }
 
 /// The datagram socket at `path`, in place of any left behind, with room for a few seconds of batches.

@@ -9,6 +9,7 @@
 import { useEffect, useState } from 'react'
 import { client, printer, usePrinter, type KlippyState } from './printer'
 import type { HistoryJob } from './files'
+import { historyChanged } from './history'
 import { createStore, useStore } from '../lib/store'
 
 export const RECORDED_LAYER_SECTION = 'print_state'
@@ -92,4 +93,5 @@ export async function discardPowerLoss(offer: PowerLossOffer) {
   handled.set((h) => [...h, offer.jobId])
   // Moonraker sends no history notification for this change.
   printer.set((s) => ({ ...s, historyRev: s.historyRev + 1 }))
+  historyChanged()
 }
