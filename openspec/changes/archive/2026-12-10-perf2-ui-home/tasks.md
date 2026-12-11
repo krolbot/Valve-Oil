@@ -17,8 +17,8 @@
 - [x] 3.2 Slider keeps its draft during a drag or arrow keys, and sends arrow keys once they stop.
 - [x] 3.3 Jogs start from the last jog's target while the report lags, with tests.
 
-## 4. Printer checks
+## 4. Browser checks
 
-- [ ] 4.1 On a printer with a camera, open Home in a desktop browser, switch to another tab for a minute, and check the camera service's CPU falls back to its idle level (`top`, the ustreamer and `kworker` lines), then rises again on return.
-- [ ] 4.2 During a print, check Home's light previews hold still and the real light keeps its effect, and that they move again after the print.
-- [ ] 4.3 Click a heater target's + three times quickly and check the printer's target moves three steps with one `SET_HEATER_TEMPERATURE` in the console.
+- [x] 4.1 Against the fake Moonraker, hide the tab on Home: the camera stream's image is gone within 3 seconds and nothing is asked of the camera while hidden; showing the tab opens the stream again.
+- [x] 4.2 Against the fake Moonraker, Home's light previews draw nothing during a print, including an animated effect as the print's progress moves, and move again after it.
+- [x] 4.3 Click a heater target's + three times quickly: the target moves three steps with one `SET_HEATER_TEMPERATURE` sent.

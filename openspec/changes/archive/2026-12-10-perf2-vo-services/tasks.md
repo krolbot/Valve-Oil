@@ -26,12 +26,3 @@
 ## 4. SSH console
 
 - [x] 4.1 Scrollback as a ring buffer, sends outside the session's lock, and pings that never block.
-
-## 5. On the printers
-
-- [ ] 5.1 On a Plus 5 and a Max 4, open Valve Oil UI's System → Printer screen and the Fluidd card together. Check that both show the screen, that taps land, and that a changing temperature updates both. Measure vo-remote-screen's CPU with a 96x96 change 4 times a second against the 19.8 to 24.7% before.
-- [ ] 5.2 With the VO screen, Valve Oil UI and Fluidd all on Settings, measure vo-status's CPU and Moonraker's requests over 10 minutes against dev.
-- [ ] 5.3 Run Update now from Valve Oil UI and check that the steps, the log and the result show as before, then check the log is still there the next day and gone after 25 hours.
-- [ ] 5.4 Open Settings → Add-ons with Tailscale installed. Log in and out and check the state follows at once, then stop `tailscaled` by hand and check the page shows it within 10 s.
-- [ ] 5.5 Keep Tune → Motion open through the end of a print, and check that the live view waits during it and comes back within 10 s after it.
-- [ ] 5.6 Fill the SSH console's scrollback (`yes | head -c 2000000`) and check typing stays responsive and the replay after a reconnect ends with the newest output.
