@@ -151,7 +151,7 @@ When a print stops on an error, such as a failed probe during print start, the h
 
 Cancelling from Fluidd or Valve Oil UI while print start meshes the bed ends the mesh within a few seconds. `CANCEL_PRINT` typed in the console still waits for the command running to finish.
 
-On the Q2 the cancel also drops the bed 20 mm and goes into the waste chute, along QIDI's own Q2 path and one axis at a time, so it never cuts diagonally into or out of the chute's pocket behind the bed: from over the bed it goes to X85, then to Y260, then into the chute. From behind the bed, outside X85 to X112, it first comes straight forward to Y270. While a home has set positions it hasn't found yet, the cancel moves nothing. QIDI's Q2 `PRINT_END`, which the cancel ends with, turns the part fan off, so on the Q2 the fan doesn't keep running until the nozzle is below 170°C.
+On the Q2 the cancel also drops the bed 20 mm and goes into the waste chute, along QIDI's own Q2 path and one axis at a time, so it never cuts diagonally into or out of the chute's pocket behind the bed: from over the bed it goes to X85, then to Y260, then into the chute. From behind the bed, outside X85 to X112, it first comes straight forward to Y270. While a home has set positions it hasn't found yet, the cancel moves nothing.
 
 ## A print that pauses on its own
 

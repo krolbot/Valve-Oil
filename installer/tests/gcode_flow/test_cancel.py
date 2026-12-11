@@ -342,8 +342,8 @@ class Q2CancelTests(CancelTests):
         first_park = next(i for i, line in enumerate(lines) if line.startswith("G1 Z"))
         self.assertLess(lines.index("M104 S0"), first_park)
         self.assertEqual(printer.status("extruder")["target"], 0.)
-        # QIDI's Q2 PRINT_END turns the part fan off with M106 P0 S0, which the cancel's hold doesn't hold.
-        self.assertEqual(printer.lookup_object("fan_generic cooling_fan").speed, 0.)
+        # QIDI's Q2 PRINT_END turns the part fan off with M106 P0 S0, which the cancel's hold leaves on.
+        self.assertEqual(printer.lookup_object("fan_generic cooling_fan").speed, 1.)
 
     def test_stop_behind_the_bed_leaves_straight_forward(self):
         stop_behind = "\n".join(["G1 X120 Y280 F3000", "G1 X130 Y280 E1 F3000", "_TEST_STOP", "G1 X140 Y280 E1"])
@@ -419,12 +419,6 @@ class Q2CancelTests(CancelTests):
         checks.assert_no_errors(self, printer)
         self.assert_parked(printer, stopped, drop=BED_DROP, chute=True)
 
-    # The flows CancelTests runs on every other printer; QIDI's Q2 PRINT_END turns the part fan off at once.
-    test_stop_turns_the_nozzle_off_and_the_part_fan_on_before_it_parks = None
-    test_stop_while_paused_cools_the_nozzle_with_the_part_fan = None
-    test_stop_drops_the_bed_only_as_far_as_z_travels = None
-    test_stop_after_a_power_loss_resume_drops_the_bed_and_goes_to_the_chute = None
-    test_a_cold_nozzle_and_a_new_print_keep_their_fan = None
 
 
 if __name__ == "__main__":
