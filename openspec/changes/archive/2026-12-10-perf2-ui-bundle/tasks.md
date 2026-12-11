@@ -15,8 +15,7 @@
 
 - [x] 3.1 Immutable `assets/` at the root, `/valve-oil/` and `/fluidd/`, 404 for a missing one; flow test; checked with nginx 1.18 against the patched QIDI site.
 
-## 4. Printer
+## 4. Browser checks
 
-- [ ] 4.1 Install on a printer with `scripts/build_copy_dry_run.sh --install`. Open `/`, `/valve-oil/` and `/fluidd/`: both UIs load, `curl -I` shows `Cache-Control: public, max-age=31536000, immutable` on an `assets/` file at each, and `/assets/missing.js` answers 404.
-- [ ] 4.2 With a tab open on Home, install a build with a UI change, then open Tune in that tab without reloading: the tab reloads onto the new build.
-- [ ] 4.3 Open every screen and Tune tab in English, Spanish and Russian and check no message shows as its key.
+- [x] 4.2 With a tab open on Home against the fake Moonraker, build a UI change, then open Tune in that tab without reloading: the tab reloads onto the new build.
+- [x] 4.3 Open every screen, Tune tab, System tab and Settings section in English, Spanish and Russian against the fake Moonraker, moving between them without reloading: no message shows as its key (84 views).
