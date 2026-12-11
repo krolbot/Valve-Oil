@@ -157,7 +157,7 @@ Forbidden patterns:
 
 Condition: `macros that home Z; homing_override then runs the raw path once`
 
-Source: `installer/klipper/macros/kinematics.cfg:28-29`
+Source: `installer/klipper/macros/kinematics.cfg:29-30`
 
 Direct visible macro calls in branch slice:
 
@@ -202,7 +202,7 @@ Forbidden patterns:
 
 Condition: `whenever a macro puts the print acceleration back`
 
-Source: `installer/klipper/macros/kinematics.cfg:34-47`
+Source: `installer/klipper/macros/kinematics.cfg:35-49`
 
 Direct visible macro calls in branch slice:
 

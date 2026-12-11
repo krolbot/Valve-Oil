@@ -29,7 +29,7 @@ import { createStore, useStore } from '../lib/store'
 import { useBoxPresent } from '../state/box'
 import { jobProgress, remainingSeconds, useJob, usePauseReason, useResuming, useRunout, useStartSpoolChoice, useStartStages } from '../state/job'
 import { fileHistory, thumbnailUrl, useFileMeta, useFiles, useGcodesFile, useHistory, type HistoryJob } from '../state/files'
-import { discardPowerLoss, resumeAllowedNow, resumePowerLoss, usePowerLossOffer, type PowerLossOffer } from '../state/power-loss'
+import { discardPowerLoss, resumeAllowedNow, resumePowerLoss, useNeedsFilament, usePowerLossOffer, type PowerLossOffer } from '../state/power-loss'
 import { displayName, fmtAgo, fmtDuration, fmtEta } from '../lib/format'
 import { normalizeQidiColor } from '../qidi/qidi-box'
 import { readLocal, saveLocal, useMedia } from '../lib/browser'
@@ -310,9 +310,10 @@ export function ReadyCard({ jobs }: { jobs: HistoryJob[] | null }) {
   )
 }
 
-// A print a power cut stopped, offered for resuming as QIDI's touchscreen offers it.
+// A print a power cut or a Klipper stop interrupted, offered for resuming as QIDI's touchscreen offers it.
 function PowerLossResume({ offer }: { offer: PowerLossOffer }) {
   const [busy, setBusy] = useState(false)
+  const needsFilament = useNeedsFilament()
   // Busy from the first click until the call ends, so a double click can't send two resumes.
   const run = async (ask: () => Promise<boolean>, action: () => Promise<unknown>) => {
     if (busy) return
@@ -346,10 +347,11 @@ function PowerLossResume({ offer }: { offer: PowerLossOffer }) {
           {displayName(offer.filename)}
         </div>
         <div className="text-[12.5px] text-ink-3">{t('home.power_loss.stopped', { layer: offer.layer })}</div>
+        {needsFilament && <div className="text-[12.5px] text-warn">{t('home.power_loss.load_first')}</div>}
       </div>
       {/* Side by side, each on its own line when the language's labels don't fit. */}
       <div className="flex flex-wrap gap-2">
-        <button className="btn btn-primary flex-auto" disabled={busy} onClick={resume}>
+        <button className="btn btn-primary flex-auto" disabled={busy || needsFilament} onClick={resume}>
           <Play size={14} /> {t('home.power_loss.resume')}
         </button>
         <button className="btn flex-auto" disabled={busy} onClick={discard}>

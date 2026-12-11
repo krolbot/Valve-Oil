@@ -26,11 +26,15 @@ VO UI and the VO screen SHALL each set the VO screen's brightness (50% to 100%),
 - **THEN** the VO screen's brightness, sleep time, and screensaver stay as they were
 
 ### Requirement: One touchscreen app at a time, chosen by the operator
-While Valve Oil is installed, exactly one of QIDI's app and the VO screen SHALL run on the touchscreen, the one the operator chose. The operator SHALL be able to change the choice from the VO screen and from VO UI, and from nowhere else, and the choice SHALL hold across reboots, updates, QIDI firmware updates, and power cuts.
+While Valve Oil is installed, exactly one of QIDI's app and the VO screen SHALL run on the touchscreen, the one the operator chose. The operator SHALL be able to change the choice from the VO screen and from VO UI, and from nowhere else, and the choice SHALL hold across reboots, updates, QIDI firmware updates, and power cuts, except that where the VO screen is not offered an install or update SHALL record QIDI's app. The VO screen SHALL be offered on an 800x480 or 480x272 touchscreen.
 
 #### Scenario: Installed
 - **WHEN** an install finishes without the operator keeping QIDI's app at the install prompt or with `--keep-stock-screen`, and the printer reboots
 - **THEN** the touchscreen shows the VO screen, QIDI's app is on the printer but not running, and VO UI shows the VO screen as chosen
+
+#### Scenario: A touchscreen of another size
+- **WHEN** an install or update finds a touchscreen that is neither 800x480 nor 480x272
+- **THEN** the VO screen is not asked about or installed, QIDI's app is recorded as chosen and stays on the touchscreen, the run says so when the VO screen was chosen or asked for, and a switch to the VO screen is refused with that reason
 
 #### Scenario: Updated from a version without the VO screen
 - **WHEN** a printer with no touchscreen app on record updates to a release with the VO screen, over SSH, with `--yes`, from Update now, or as an automatic update, without `--keep-stock-screen`
@@ -172,7 +176,7 @@ Control's Move tab SHALL offer VO UI's Extrude section: the nozzle's temperature
 - **THEN** the extruder runs the chosen length, and the VO screen asks for no tool and sends no Box command
 
 ### Requirement: QIDI Box slots on the touchscreen
-The VO screen SHALL show each QIDI Box slot's filament, color, and state as VO UI shows them, and SHALL let an operator set a slot's filament, write it to the spool's tag, and load, unload, or eject a slot. It SHALL show only the slot actions VO UI's Box card shows for where the slot's filament is. The materials and brands it offers SHALL be the lists edited in VO UI.
+The VO screen SHALL show each QIDI Box slot's filament, color, and state as VO UI shows them, and SHALL let an operator set a slot's filament, write it to the spool's tag, and load, unload, or eject a slot. It SHALL show only the slot actions VO UI's Box card shows for where the slot's filament is. The materials and brands it offers SHALL be the lists edited in VO UI, offered as VO UI's filament dialog offers them, with its Same as, In use, and named colors.
 
 #### Scenario: Slot changed on the touchscreen
 - **WHEN** an operator sets a slot's filament from the VO screen
@@ -469,3 +473,25 @@ The VO screen's runout screen SHALL list the sources a runout can continue from,
 #### Scenario: External runout with a Box on the touchscreen
 - **WHEN** the external spool runs out with a Box connected
 - **THEN** the runout screen lists the matching Box slots instead of the pause card
+
+### Requirement: A slot's filament is set from a summary on the touchscreen
+The VO screen's slot filament page SHALL show Same as and the chosen Material, Brand, Filament, and Color, each opening a page of its choices. Picking a choice SHALL return to the summary. Filament SHALL be listed only when the brand makes more than one of the type. Save and the tag actions SHALL stay on the summary.
+
+#### Scenario: Setting a slot step by step
+- **WHEN** an operator taps Material, picks PLA and then PLA-CF, taps Brand and picks QIDI, and taps Color and picks Black
+- **THEN** each pick returns to the summary, which reads PLA · PLA-CF, QIDI, and Black, and Save saves that filament and color
+
+#### Scenario: A family with one type
+- **WHEN** an operator picks a family with a single type on the Material page
+- **THEN** the summary shows again at once
+
+### Requirement: Touchscreen choices scroll instead of paging
+The VO screen's Brand and Filament pages SHALL scroll when their choices don't fit, and Same as and In use SHALL scroll sideways, with no More or page buttons. The Color page SHALL show the whole palette at once, so a picked color always stays in view with its check.
+
+#### Scenario: A brand with many filaments
+- **WHEN** an operator opens Filament for Bambu PLA
+- **THEN** every Bambu PLA filament is reachable by scrolling the page, and none is behind More
+
+#### Scenario: Picking a color
+- **WHEN** an operator picks any palette color
+- **THEN** the palette doesn't move, and the picked color shows its check until the summary shows again

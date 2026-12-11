@@ -6,6 +6,8 @@ The **QIDI Box** card in [this project's Fluidd](fluidd.md) shows every Box's sl
 
 This page covers what Valve Oil changes for the Box.
 
+**On the Q2,** the USB Boxes keep QIDI's firmware. See [Board firmware](firmware.md#qidi-box-firmware).
+
 ## Tool mapping
 
 A normal print end restores the default tool mapping, T0 → 1A, T1 → 1B, and so on. `VO_RESET_TOOL_MAPPINGS` restores it while the printer is idle.
@@ -80,7 +82,7 @@ The empty slots of a drying Box [turn their spools](#turning-spools-while-the-bo
 
 A print starts while a Box dries, and a Box can start drying during a print. Neither waits for the other, and the print doesn't pause or slow for the Box.
 
-The print's end, a cancel, and the printer's idle timeout leave a Box heating on a timer alone, so it heats until its time runs out. Heat without a time goes off at the end of a print.
+The print's end, a cancel, and the printer's idle timeout leave a Box heating on a timer alone, so it heats until its time runs out. Heat without a time goes off at the end of a print, except on the Q2, where QIDI's print end, cancel, and idle timeout turn off only the Boxes the print heated.
 
 Each Box's processor temperature shows in Fluidd's temperature card as **Box1 MCU** through **Box4 MCU**. These sensors have no limits, so they never stop a print.
 
@@ -169,6 +171,8 @@ The installer saves this project's defaults unless you've already saved any of t
 
 **Smart 5.** The settings are off, and the Box loads and unloads at QIDI's values until a Smart 5 Box load has been measured.
 
+**Q2.** No defaults are saved on the Q2, whose Box loads and unloads at QIDI's values.
+
 ```gcode
 VO_BOX_MOTION HUB_SPEED=120 PARK_SPEED=120
 ```
@@ -216,7 +220,7 @@ EJECT_FILAMENT_CONTROL SLOT=1
 UNLOAD_FILAMENT_CONTROL SLOT=16
 ```
 
-Slot 16 is the external spool. You can unload while a finished print cools on the bed. QIDI's loads and unloads home only X and Y, never Z, so the nozzle doesn't come down onto the part.
+Slot 16 is the external spool. On every printer the touchscreen's **Unload** runs `UNLOAD_FILAMENT_CONTROL SLOT=16`, as Valve Oil UI's does, so it unloads the external spool or the Box slot loaded, cold between prints, and leaves the toolhead at the waste chute. On the Q2 the touchscreen's load homes only X and Y. You can unload while a finished print cools on the bed. QIDI's loads and unloads home only X and Y, never Z, so the nozzle doesn't come down onto the part.
 
 Between prints, an unload or eject, and a load that cuts first, lowers the bed before the toolhead moves, so a nozzle left down on the bed or a part doesn't drag across it. With Z homed and the nozzle less than 10 mm above the bed, the bed drops to 10 mm. If Z isn't homed, as after a failed print start, the bed moves 10 mm down from wherever it is, and Z stays unhomed.
 
@@ -245,6 +249,18 @@ The QIDI Box card in Fluidd has **In** and **Out** buttons that jog the selected
 - A jog is refused while printing or while the Box is moving filament. It works while a print is paused and while a failed Box step waits, for example to free filament after [an unload stops](#filament-caught-at-the-toolhead).
 - Jogging out past the slot's inlet sensor takes the filament out of the feeder, and jogging in won't grab it again. Push it back into the inlet by hand and the Box loads it as newly inserted filament.
 
+## Setting a slot's filament
+
+Select a slot on the Box card in [Valve Oil UI](valve-oil-ui.md) and use the pencil beside its filament. Nothing changes on the printer until you press **Save**.
+
+- **Material** lists families, such as PLA, PETG, and PA. A family with several types shows them under it. PLA-CF and PLA Aero are under PLA, every nylon (PA6, PA12, PAHT, UltraPA) is under PA, and each support filament is under the material it supports.
+- **Brand** lists every brand making that type, Generic first. If you change the type and the brand doesn't make it, the brand becomes Generic, or QIDI when Generic doesn't make it either.
+- **Same as** gives the slot another slot's filament and color in one click, from any slot holding filament or the external spool. Use it for the slot a spool should run out into, since [automatic reload](#when-a-slot-runs-out-during-a-print) looks for the same filament and color.
+- **In use** shows the colors already in the slots, each once with the slots holding it, before the palette.
+- A color you pick with **+**, or one a spool tag set, shows its hex code. A slot keeps its color until you pick another, even one the palette no longer has.
+
+On firmware without QIDI's filament files, the dialog offers QIDI's numbered filaments, vendors, and colors instead, with **Same as** and **In use**. **In use** then shows only QIDI's colors, since the printer saves no other.
+
 ## Editing QIDI's filament list
 
 On Max 4 firmware `01.01.07.01` and later, the Vendor and Filament lists on the touchscreen and in Fluidd come from QIDI's filament files. Fluidd's **Filaments** page edits the list for the 0.4 mm nozzle, `filament-0.4.json`, the one Klipper and the touchscreen read:
@@ -268,7 +284,7 @@ The filaments taken out are kept in `~/printer_data/.vo_removed_filaments.json` 
 
 ## Spool tags
 
-With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the installer puts on every USB Box, the Box reads **Anycubic**, **Elegoo**, **Bambu Lab**, **Creality**, **TigerTag**, and **OpenTag3D** spool tags as well as QIDI's. They read as QIDI spools do, when you insert filament or with **Read RFID** on the touchscreen. Boxes on QIDI's firmware read only QIDI tags.
+With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the installer puts on every USB Box except on the Q2, the Box reads **Anycubic**, **Elegoo**, **Bambu Lab**, **Creality**, **TigerTag**, and **OpenTag3D** spool tags as well as QIDI's. They read as QIDI spools do, when you insert filament or with **Read RFID** on the touchscreen. Boxes on QIDI's firmware read only QIDI tags.
 
 - A tag sets the slot to that brand's filament in QIDI's list, such as **Anycubic PLA High Speed**, **Elegoo Rapid PLA+**, **Bambu PLA Basic**, or **Creality Hyper PLA**. If the list has no such filament, the slot gets the brand's plain filament of that type, then Generic's, then QIDI's. A two-color Bambu Lab spool sets both colors. TigerTag and OpenTag3D tags name their brand, so a TigerTag spool from Polymaker sets the Polymaker filament. A filament you added yourself with the same name is used instead of this project's.
 - Creality, TigerTag, and OpenTag3D support follows their published formats and hasn't been tried on real spools yet. If one doesn't read, [send a report](#spools-that-dont-read).
@@ -290,9 +306,9 @@ When a Box slot or the external spool holds a filament whose ID isn't in the pri
 
 ### Writing spool tags
 
-With the Valve Oil Box firmware, you can write a filament to a spool's RFID tag, so the Box sets the slot from it like a QIDI spool. Use it for spools with no tag, blank tags you stick on yourself, or an empty QIDI spool's tag. MIFARE Classic 1K, NTAG213, NTAG215, and NTAG216 work.
+With the Valve Oil Box firmware, you can write a filament to a spool's RFID tag, so the Box sets the slot from it like a QIDI spool. Use it for spools with no tag, blank tags you stick on yourself, or an empty QIDI spool's tag. MIFARE Classic 1K, NTAG213, NTAG215, and NTAG216 work. On the Q2, whose Box keeps QIDI's firmware, **Write spool tag** stops with an error saying the Box firmware is needed.
 
-On the Box card in [Valve Oil UI](valve-oil-ui.md), or the QIDI Box card in Fluidd, select the slot and use **Write spool tag** beside the pencil. Pick the vendor, filament, and up to four colors.
+On the Box card in [Valve Oil UI](valve-oil-ui.md), or the QIDI Box card in Fluidd, select the slot and use **Write spool tag** beside the pencil. Pick the filament and up to four colors.
 
 - **Spool on an empty slot's rollers, filament not fed:** the Box turns the spool backward until its tag passes the reader, at most about one and a half turns.
 - **Filament fed from the slot:** turn the spool slowly backward by hand for up to a minute.
@@ -420,6 +436,8 @@ A runout during a Box unload inside a resume or the print-start load used to be 
 
 ## Connecting, disconnecting, and moving Boxes
 
+On the Q2, connect or disconnect a Box only with the printer off, as QIDI's label says.
+
 QIDI's touchscreen app restarted Klipper whenever the USB Boxes it found changed, including a Box board briefly resetting. It could restart several times in a row, turn the heaters off, and restart during a print. It numbered Boxes by USB port, so a Box moved to another port took another Box's slots.
 
 With Valve Oil:
@@ -429,7 +447,7 @@ With Valve Oil:
 - **A new Box** gets the lowest free number. While a Box is disconnected, the Boxes after it move up, and they get their numbers back when it returns.
 - **Klipper restarts only while the printer is idle,** and the heaters are never turned off for it. Otherwise a printer warning says `A USB Box was connected or disconnected.`, and Klipper restarts once the printer is idle.
 
-This applies to the touchscreen apps of Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, and Smart 5 firmware `01.01.02.01`. A `box.cfg` you've edited out of QIDI's layout is left as it is. RS-485 Boxes aren't affected.
+This applies to the touchscreen apps of Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, Smart 5 firmware `01.01.02.01`, and Q2 firmware `01.01.03.04`, with QIDI's app or the VO screen on the touchscreen. On the Q2, `box.cfg` is written in the layout the Q2's app writes, with the buffer's pin in `[box_extras]`. A `box.cfg` you've edited out of QIDI's layout is left as it is. RS-485 Boxes aren't affected.
 
 ## Box disconnects
 
@@ -437,7 +455,7 @@ See [Fixes](fixes.md#qidi-box-disconnects) for what this project changes, and [T
 
 ## RS-485 Boxes
 
-Max 4 firmware `01.01.07.01` and later, and Plus 5 and Smart 5 firmware `01.01.02.01` and later, support Boxes, buffers, and filament racks that connect over RS-485 through a USB adapter. This project hasn't been tested with RS-485 hardware yet, so it watches for it:
+Max 4 firmware `01.01.07.01` and later, Plus 5 and Smart 5 firmware `01.01.02.01` and later, and Q2 firmware `01.01.03.04` support Boxes, buffers, and filament racks that connect over RS-485 through a USB adapter. This project hasn't been tested with RS-485 hardware yet, so it watches for it, on the Q2 too:
 
 - **If you have RS-485 hardware,** the console asks you to open a [GitHub issue](https://github.com/thelegendtubaguy/valve-oil/issues) once per Klipper start. Attach `vo_box485_report.json` and `vo_box485.log` from the `logs` folder in Fluidd. Chip ids and USB serial numbers are replaced with codes that can't be traced back to your hardware. Nothing about how the hardware works is changed.
 - **To write the report yourself,** run `VO_RS_BOX_REPORT`.

@@ -2,14 +2,17 @@
 //!
 //! ```text
 //! vo-services screen                 run on the touchscreen (vo-screen.service runs this)
-//! vo-services screen render STATE.json OUT.png [--repeat N] [--whole N] [--profile N] [--bands N] [--updates N]
-//!                                    draw the state in a JSON file to a PNG, without a printer
+//! vo-services screen render STATE.json OUT.png [--panel WxH] [--repeat N] [--whole N] [--profile N] [--bands N]
+//!                                    [--updates N]
+//!                                    draw the state in a JSON file to a PNG, without a printer, on an 800x480
+//!                                    (default) or 480x272 panel
 //! ```
 //!
 //! Exits with status 78 when the panel isn't one it can draw on, so the service gives the screen to QIDI's app.
 
 use crate::app;
 use crate::fixture;
+use crate::gfx::geom::Scale;
 use crate::screens::{self, Look};
 use crate::ui::frame::{Frame, MemoryPanel, Renderer, Ui};
 use std::path::PathBuf;
@@ -22,8 +25,8 @@ pub fn run(args: &[String]) -> ExitCode {
         Some("render") if args.len() >= 3 => render(&args[1..]),
         _ => {
             eprintln!(
-                "usage: vo-services screen [run] | vo-services screen render STATE.json OUT.png [--repeat N] \
-                 [--whole N] [--profile N] [--bands N] [--updates N]"
+                "usage: vo-services screen [run] | vo-services screen render STATE.json OUT.png [--panel WxH] \
+                 [--repeat N] [--whole N] [--profile N] [--bands N] [--updates N]"
             );
             ExitCode::from(2)
         }
@@ -183,6 +186,12 @@ fn profile_bands(state: &crate::data::state::State, look: &Look, view: &screens:
     }
 }
 
+/// The scale for a panel size written `WxH`.
+fn panel_scale(size: &str) -> Option<Scale> {
+    let (w, h) = size.split_once('x')?;
+    Scale::for_panel(w.parse().ok()?, h.parse().ok()?)
+}
+
 /// Draws a state file to a PNG; with `--repeat N`, draws it N more times and reports how long a frame with nothing
 /// changed takes to record and compare.
 fn render(args: &[String]) -> ExitCode {
@@ -193,9 +202,18 @@ fn render(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    let size = args.iter().position(|a| a == "--panel").map(|i| args.get(i + 1).map_or("", String::as_str));
+    let scale = match size.map_or(Some(Scale::of_800x480()), panel_scale) {
+        Some(scale) => scale,
+        None => {
+            eprintln!("--panel {}: not a panel size it draws on (800x480 or 480x272)", size.unwrap_or(""));
+            return ExitCode::from(2);
+        }
+    };
     let look = Look::new(&state.identity);
-    let mut renderer = Renderer::new();
-    let mut panel = MemoryPanel::new(800, 480);
+    let mut renderer = Renderer::with_scale(scale);
+    let screen = scale.panel();
+    let mut panel = MemoryPanel::new(screen.w as usize, screen.h as usize);
     let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
     let stats = renderer.draw(frame.items, look.theme.page, &mut panel);
     eprintln!("first frame: {} us", stats.micros);

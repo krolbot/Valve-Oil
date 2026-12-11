@@ -5,8 +5,9 @@
 # The USB hand-off's postinst copies this, update_screen.py, and starting.png to /run/valve-oil-usb/ and starts it as
 # root in a transient systemd unit:
 #   launch.sh launch <printer_data> <drive mount point> <bundle sha256> <qidi-client InvocationID at the hand-off>
-# It waits for QIDI's touchscreen app to restart after the package install, then stops the app and shows the starting
-# screen, so Valve Oil is on the touchscreen from then on.
+# It stops, without installing anything, on a touchscreen of a size the installer's screens aren't drawn for. It waits
+# for QIDI's touchscreen app to restart after the package install, then stops the app and shows the starting screen,
+# so Valve Oil is on the touchscreen from then on.
 #
 #   launch.sh start <printer_data> <drive mount point> <bundle sha256>
 # is the same run started from the VO screen (installer/runtime/usb_start.py stages the same files without QIDI's app):
@@ -22,8 +23,8 @@
 #
 # Overridable for tests: VO_USB_SUDOERS_DIR, VO_USB_TMPFILES_DIR, VO_USB_RUN_DIR, VO_USB_MOONRAKER_URL, and the
 # waits in seconds, VO_USB_CLIENT_TIMEOUT, VO_USB_KLIPPER_TIMEOUT, VO_USB_KLIPPER_SETTLE, VO_USB_DPKG_TIMEOUT,
-# VO_USB_POLL; VO_USB_PYTHON, the interpreter the installer is exec'd with; and VO_USB_SCREEN_PYTHON, the one that
-# draws the starting screen.
+# VO_USB_POLL; VO_USB_PYTHON, the interpreter the touchscreen check runs with and the installer is exec'd with; and
+# VO_USB_SCREEN_PYTHON, the one that draws the starting screen.
 
 SUDOERS_DIR=${VO_USB_SUDOERS_DIR:-/etc/sudoers.d}
 TMPFILES_DIR=${VO_USB_TMPFILES_DIR:-/etc/tmpfiles.d}
@@ -219,6 +220,37 @@ grant_sudo() {
   log "gave $USER_NAME passwordless sudo until the unit stops"
 }
 
+# Fail before anything is installed, taking away what the postinst left. With the files of QIDI's update folder put
+# back, only the logs and the package file, qidi.deb, which QIDI's app removes, differ from before the drive went in.
+refuse() {
+  case $(sed -n 's/^result=//p' "${archive%/*}/restore" 2>/dev/null) in
+    restored|restored-copy|untouched) kept="Nothing was changed" ;;
+    *) kept="QIDI's update folder was left empty" ;;
+  esac
+  purge_handoff_package
+  rm -f "$archive" "${archive%/*}/restore"
+  rmdir "${archive%/*}" "$HOME_DIR/.cache/valve-oil" 2>/dev/null
+  fail "$*. $kept"
+}
+
+# The installer's screens are drawn for an 800x480 touchscreen, upright or turned, and shrunk on the Q2's 480x272 one; on
+# any other it doesn't start, and what the package install left is removed. The bundle's framebuffer reader, run from
+# this unit's own folder, tells.
+check_screen() {
+  archive="$HOME_DIR/.cache/valve-oil/usb/$BUNDLE"
+  [ -f "$archive" ] || refuse "the bundle was not copied from the drive (see the postinst lines above)"
+  [ "$(sha256sum < "$archive" | cut -d' ' -f1)" = "$BUNDLE_SHA256" ] || refuse "$archive does not match the zip's pin"
+  reader="$RUN_DIR/update_screen.py"
+  tar -xzOf "$archive" "$BUNDLE_NAME/installer/runtime/update_screen.py" > "$reader" \
+    || refuse "could not read the touchscreen check from $archive"
+  screen=$("$PYTHON" -I -S "$reader")
+  if [ $? = 3 ]; then
+    refuse "the touchscreen is ${screen:-unknown}, a size or pixel format the USB installer can't draw on: it" \
+      "runs on 800x480, 480x800, and 480x272 touchscreens; install Valve Oil over SSH instead"
+  fi
+  log "the touchscreen is ${screen:-unknown}"
+}
+
 # Members of the bundle, checked as each is read and unpacked in one pass: one valve-oil/ root, regular files and
 # folders only, no absolute or parent paths. Prints the problem and exits 3 for a bundle that breaks a rule.
 UNPACK='
@@ -279,6 +311,7 @@ launch() {
   # The installer's own output goes to the unit's journal; this script's to the hand-off log.
   exec 3>&1 4>&2 >> "$LOG" 2>&1
   log "started (drive: ${DRIVE:-none})"
+  check_screen
   # shellcheck disable=SC2046 # ls's fields
   set -- $(ls -ld "$PRINTER_DATA" 2>/dev/null)
   USER_NAME=$3

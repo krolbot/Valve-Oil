@@ -20,6 +20,7 @@ VO_SCREEN_SWITCH_BLOCKERS = {
     "firmware_update_pending": "a QIDI firmware update is pending",
     "recovery_required": "an unfinished installer or board operation needs recovery first",
     "vo_screen_unavailable": "the VO screen isn't installed on this printer yet",
+    "vo_screen_unsupported_panel": "the VO screen can't draw on this printer's touchscreen",
 }
 SYSTEM_CHANGES_APPLYING = "Applying system changes. This can take a few minutes."
 SYSTEM_CHANGES_RESTORING = "Restoring system changes. This can take a few minutes."
@@ -56,6 +57,8 @@ HOST_REBOOT_POSTFLIGHT_FAILED = "Host reboot completed, but Rockchip postflight 
 HOST_REBOOT_CURRENT_STATE_FAILED = "Host reboot remains pending because the Rockchip repair no longer passes postflight verification."
 HOST_REBOOT_VERIFIED = "Host reboot and Rockchip repair verified."
 REBOOT_RECOMMENDED = "Reboot the printer when it's idle, so it starts with zram swap, the CPU governor, and service priorities: sudo reboot"
+# Without sudo, which the Q2's user may not run: QIDI's firmware lets the printer's user reboot through systemd.
+REBOOT_RECOMMENDED_WITHOUT_ZRAM = "Reboot the printer when it's idle, so it starts with the CPU governor and service priorities: systemctl reboot"
 REBOOT_SCHEDULED = "Printer reboot scheduled. It begins in about 10 seconds."
 
 
@@ -95,6 +98,15 @@ AUTO_UPDATE_SKIPPED_KLIPPER_NOT_READY = "Auto-update skipped because Klipper isn
 AUTO_UPDATE_SKIPPED_CHECKSUM_UNAVAILABLE = "Auto-update skipped because the latest release checksum could not be fetched."
 AUTO_UPDATE_SUDO_MISSING = "sudo is not available."
 AUTO_UPDATE_SUDO_FAILED = "sudo authentication failed."
+# A printer whose user sudoers refuses (the Q2), where privileged steps go through QIDI's second account.
+SUDO_SECOND_ACCOUNT_INITIAL_FAILED = "Initial sudo authentication through the {account} account failed."
+SUDO_SECOND_ACCOUNT_PROMPT = "Enter the password of the {account} account to continue:"
+SUDO_SECOND_ACCOUNT_FAILED = "sudo authentication through the {account} account failed."
+ADDON_SUDO_SECOND_ACCOUNT_FAILED = ("sudo through the {account} account didn't accept its password. Run {command} over "
+                                    "SSH and enter the {account} account's password there.")
+SUDO_SECOND_ACCOUNT_REFUSED = "sudo authentication failed: neither the printer's user nor the {account} account may run sudo."
+SUDO_SECOND_ACCOUNT_SHELL = ("sudo authentication failed: the printer's user may not run sudo, and the {account} "
+                             "account's login shell, {shell}, can't run Valve Oil's commands.")
 AUTO_UPDATE_CHECKSUM_FETCH_FAILED = "Could not fetch latest release checksum."
 AUTO_UPDATE_CHECKSUM_INVALID = "Latest release checksum was invalid."
 AUTO_UPDATE_INSTALLER_FETCH_FAILED = "Could not fetch latest installer."
@@ -105,6 +117,11 @@ INSTALL_SUPERSEDED_UPDATE = "Valve Oil {version} is installed."
 
 COULD_NOT_DETECT_FIRMWARE_VERSION = "Could not detect firmware version."
 YOUR_FIRMWARE_VERSION_IS_NOT_SUPPORTED = "Your firmware version is not supported."
+# A printer this release knows, on a QIDI firmware it doesn't list (firmware.unsupported_firmware_message).
+PRINTER_FIRMWARE_NOT_SUPPORTED = "This {printer} runs QIDI firmware {version}. Valve Oil {release} supports {supported} on it."
+UPDATE_QIDI_FIRMWARE_FIRST = ("Update the printer to QIDI firmware {target} with QIDI's update on its touchscreen first, "
+                              "then install Valve Oil again.")
+NEWER_RELEASE_MAY_SUPPORT_FIRMWARE = "A newer Valve Oil release may support {version}."
 COULD_NOT_VALIDATE_PREVIOUS_PACKAGE_VERSION = "Could not validate previous package version."
 CANNOT_CONTINUE_MISSING_THINGS = "Cannot continue because you're missing these things."
 COULD_NOT_DETERMINE_PRINTER_STATE = "Could not determine printer state."

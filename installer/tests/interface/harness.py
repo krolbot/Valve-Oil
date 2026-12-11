@@ -49,7 +49,7 @@ ROOT_ENV = "VO_SERVICES_TEST_ROOT"
 TIME_SCALE_ENV = "VO_SERVICES_TEST_TIME_SCALE"
 SIOCGIFADDR = 0x8915
 FAKE_COMMANDS = {"ip": "/usr/bin/ip", "systemctl": "/bin/systemctl", "systemd-run": "/usr/bin/systemd-run",
-                 "busctl": "/usr/bin/busctl", "sudo": "/usr/bin/sudo", "chpasswd": "/usr/sbin/chpasswd",
+                 "busctl": "/usr/bin/busctl", "sudo": "/usr/bin/sudo", "su": "/bin/su", "chpasswd": "/usr/sbin/chpasswd",
                  "nice": "/usr/bin/nice", "ionice": "/usr/bin/ionice", "timedatectl": "/usr/bin/timedatectl"}
 PORTS_ENV = "VO_SERVICES_TEST_PORTS"
 # Moonraker, vo-remote-screen, vo-addons, OctoEverywhere's plugin, vo-status, vo-ssh-console, and the camera stream.

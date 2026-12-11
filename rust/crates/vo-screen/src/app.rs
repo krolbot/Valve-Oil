@@ -6,6 +6,7 @@
 //! nothing changing, the loop sleeps until the next second's temperature sample.
 
 mod pace;
+mod power_loss;
 mod print_flow;
 mod probe;
 mod probe_notice;
@@ -114,6 +115,12 @@ enum Req {
     Saver(saver::SaverReq),
     /// The probe Z offset notice's "I understand".
     ProbeNotice,
+    /// The power-loss resume's recorded layer, for the newest job.
+    RecordedLayer(String),
+    /// The power-loss resume's Resume, for the job.
+    PowerLossResume(String),
+    /// The power-loss resume's Discard, for the job.
+    PowerLossDiscard(String),
     /// Moonraker timelapse settings.
     Timelapse,
     /// A timelapse setting saved from the Timelapse page.
@@ -143,7 +150,7 @@ pub fn run() -> ExitCode {
     let (tx, rx) = mpsc::channel();
     match touch::find(&paths::host("/sys/class/input")) {
         Some(device) => {
-            if let Err(e) = touch::start(&device, geometry.width, geometry.height, tx.clone(), Event::Touch) {
+            if let Err(e) = touch::start(&device, geometry.width, geometry.height, fb.scale, tx.clone(), Event::Touch) {
                 eprintln!("vo-screen: no touches: {e}");
             }
         }
@@ -154,7 +161,9 @@ pub fn run() -> ExitCode {
     }
     // The printer's model name comes with the first status-service answer (`system_tick`).
     let mr = Moonraker::start_for(moonraker::default_socket(), tx.clone(), Event::Moonraker, App::handles);
+    let scale = fb.scale;
     let mut app = App::new(Box::new(fb), mr, tx, started);
+    app.renderer.set_scale(scale);
     app.run(rx);
     ExitCode::SUCCESS
 }
@@ -717,6 +726,7 @@ impl App {
                 self.time_zone_press();
                 self.timelapse_press();
                 self.screen_press();
+                qbox::press(&mut self.view, &self.state, x, y);
                 self.dirty = true;
                 self.files_drag_end();
             }
@@ -745,6 +755,7 @@ impl App {
                 self.time_zone_drag(from, to);
                 self.timelapse_drag(from, to);
                 self.screen_drag(from, to);
+                self.box_drag(from, to);
                 if self.pressed.take().is_some() {
                     self.dirty = true;
                 }
@@ -765,6 +776,14 @@ impl App {
                 self.files_drag_end();
             }
         }
+    }
+
+    /// Dragging the Box filament page's Same as or In use strip, or its Brand or Filament list, scrolls only the one
+    /// the finger went down in.
+    fn box_drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        let ui =
+            crate::ui::frame::Ui::new(&self.renderer.fonts, &self.look.theme, None).language(self.state.language());
+        self.dirty |= qbox::drag(&mut self.view, &ui, &self.state, from, to);
     }
 
     /// Carries out what a touch asked for, with VO UI's commands and confirmations.
@@ -863,6 +882,7 @@ impl App {
             Action::Klipper(a) => self.klipper_act(a),
             Action::Settings(a) => self.settings_act(a),
             Action::ProbeNotice(a) => self.probe_notice_act(a),
+            Action::PowerLoss(a) => self.power_loss_act(a),
         }
     }
 
@@ -1004,6 +1024,7 @@ impl App {
     /// Requests in flight are lost with the connection: the marks that stop each being asked twice go with them.
     fn forget_requests(&mut self) {
         self.loading.retain(|k| !k.starts_with("meta:") && k != "box-settings");
+        self.state.power_loss.sending = false;
         self.saver_requests_lost();
     }
 
@@ -1207,6 +1228,9 @@ impl App {
             Req::Print(why) => self.print_reply(why),
             Req::Move => self.move_done(),
             Req::ProbeNotice => self.probe_notice_answered(None),
+            Req::RecordedLayer(job) => self.power_loss_layer(job, Some(&v)),
+            Req::PowerLossResume(job) => self.power_loss_resumed(job, None),
+            Req::PowerLossDiscard(job) => self.power_loss_discarded(job, Ok(&v)),
             Req::BoxSettings => {
                 self.loading.remove("box-settings");
                 qbox::take_settings(&mut self.state, &v);
@@ -1228,6 +1252,7 @@ impl App {
     /// The last print, for Home and the screensavers.
     fn last_job(&mut self, job: Option<PastJob>) {
         self.state.last_job = job;
+        self.power_loss_check();
         self.keep_job_files();
         if let Some(job) = self.state.last_job.clone() {
             self.load_thumbnail(&job.filename, &job.meta);
@@ -1302,6 +1327,12 @@ impl App {
                 self.note(format_args!("refused: {message}"));
                 self.print_reply(why);
             }
+            Req::RecordedLayer(job) => self.power_loss_layer(job, None),
+            Req::PowerLossResume(job) => {
+                self.note(format_args!("refused: {message}"));
+                self.power_loss_resumed(job, Some(message));
+            }
+            Req::PowerLossDiscard(job) => self.power_loss_discarded(job, Err(message)),
             _ => self.note(format_args!("request failed ({code}): {message}")),
         }
     }
@@ -1724,5 +1755,106 @@ mod tests {
             assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
         }
         std::fs::remove_file(path).unwrap();
+    }
+
+    fn box_app(fixture: &str) -> App {
+        let mut app = app();
+        let (state, view) = crate::fixture::load(&Path::new("tests/fixtures").join(fixture)).unwrap();
+        app.state = state;
+        app.view = view;
+        app
+    }
+
+    fn box_edit(app: &App) -> &qbox::Edit {
+        match &app.view.qbox.page {
+            qbox::Page::Edit(e) => e,
+            page => panic!("no filament page: {page:?}"),
+        }
+    }
+
+    fn box_drag(app: &mut App, from: (f32, f32), to: (f32, f32)) {
+        app.draw(Instant::now());
+        app.gesture(Gesture::Press(from.0, from.1));
+        app.gesture(Gesture::Drag { from, to });
+        app.gesture(Gesture::Release);
+        app.draw(Instant::now());
+    }
+
+    fn offered(app: &App, action: BoxAction) -> Option<Rect> {
+        let action = Action::Box(action);
+        app.hits.iter().find(|(_, a)| *a == action).map(|(r, _)| *r)
+    }
+
+    #[test]
+    fn box_same_as_drags_sideways_and_picks_nothing() {
+        let mut app = box_app("box-slot-edit-four-boxes.json");
+        if let qbox::Page::Edit(e) = &mut app.view.qbox.page {
+            e.same_as_x = 0.0;
+        }
+        let picked = box_edit(&app).picked.clone();
+        box_drag(&mut app, (300.0, 118.0), (100.0, 130.0));
+        assert_eq!(box_edit(&app).same_as_x, 200.0);
+        assert_eq!(box_edit(&app).picked, picked, "a drag picks no slot");
+        // It stops at the last card, the external spool, with all of it in view.
+        assert!(offered(&app, BoxAction::SameAs(data_qbox::EXTERNAL_SLOT)).is_none());
+        box_drag(&mut app, (300.0, 118.0), (-3000.0, 118.0));
+        assert_eq!(box_edit(&app).same_as_x, 24.0 + 15.0 * 164.0 + 14.0 * 8.0 - 716.0);
+        let ext = offered(&app, BoxAction::SameAs(data_qbox::EXTERNAL_SLOT)).expect("the external spool");
+        assert!(ext.right() <= 800.0 - 12.0 + 0.01 && ext.w == 164.0, "{ext:?}");
+        // The cards scrolled under the rail can't be tapped there.
+        assert!(app.hits.iter().all(|(r, a)| !matches!(a, Action::Box(BoxAction::SameAs(_))) || r.x >= 84.0));
+        // A drag that starts on the rows below scrolls nothing and opens nothing.
+        let x = box_edit(&app).same_as_x;
+        box_drag(&mut app, (400.0, 250.0), (100.0, 250.0));
+        assert_eq!((box_edit(&app).same_as_x, box_edit(&app).step), (x, None));
+        assert_eq!(box_edit(&app).picked, picked);
+    }
+
+    #[test]
+    fn box_in_use_drags_sideways_and_the_palette_stays() {
+        let mut app = box_app("box-slot-edit-color.json");
+        let color = box_edit(&app).picked.color;
+        box_drag(&mut app, (300.0, 112.0), (100.0, 112.0));
+        assert_eq!(box_edit(&app).in_use_x, 200.0);
+        assert_eq!(box_edit(&app).picked.color, color, "a drag picks no color");
+        // A drag over the palette moves nothing.
+        let black = offered(&app, BoxAction::Color(crate::gfx::color::Color::hex(0))).unwrap();
+        box_drag(&mut app, (400.0, 300.0), (100.0, 200.0));
+        assert_eq!(box_edit(&app).in_use_x, 200.0);
+        assert_eq!(offered(&app, BoxAction::Color(crate::gfx::color::Color::hex(0))), Some(black));
+        assert_eq!((box_edit(&app).step, box_edit(&app).picked.color), (Some(qbox::Step::Color), color));
+    }
+
+    #[test]
+    fn box_filament_list_scrolls_to_its_last_choice() {
+        // Every Bambu PLA fits the page.
+        let mut app = box_app("box-slot-edit-filament.json");
+        app.draw(Instant::now());
+        let wood = offered(&app, BoxAction::Filament("QFZ33".into())).expect("Bambu PLA Wood, the last");
+        assert!(wood.bottom() <= 468.0, "{wood:?}");
+        // With more than fit, the last one is reached by dragging the list up.
+        let db = app.state.filament_db.as_mut().unwrap();
+        for i in 0..30 {
+            db.push(crate::data::filaments::Filament {
+                id: format!("QFZ9{i:02}"),
+                name: format!("Bambu PLA Extra {i}"),
+                kind: "PLA".into(),
+                vendor: "Bambu".into(),
+            });
+        }
+        app.draw(Instant::now());
+        assert!(offered(&app, BoxAction::Filament("QFZ929".into())).is_none());
+        let picked = box_edit(&app).picked.clone();
+        box_drag(&mut app, (400.0, 400.0), (400.0, -2000.0));
+        let last = offered(&app, BoxAction::Filament("QFZ929".into())).expect("the last filament, scrolled to");
+        assert!(last.bottom() <= 472.0 && last.h == 48.0, "{last:?}");
+        assert!(box_edit(&app).list_y > 0.0);
+        assert_eq!(box_edit(&app).picked, picked, "a drag picks no filament");
+        // The chips scrolled under the label can't be tapped there.
+        assert!(app.hits.iter().all(|(r, a)| !matches!(a, Action::Box(BoxAction::Filament(_))) || r.y >= 86.0));
+        // A sideways drag on the list leaves it where it is.
+        let y = box_edit(&app).list_y;
+        box_drag(&mut app, (400.0, 300.0), (100.0, 300.0));
+        assert_eq!(box_edit(&app).list_y, y);
     }
 }

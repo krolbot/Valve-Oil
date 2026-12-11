@@ -10,6 +10,11 @@
 //! speed factor, and the plate. Both records go back to the defaults when the print ends, is cancelled, fails, or goes
 //! to standby, so a field equal to its default is never written. QIDI's Moonraker clears the rows itself when a job
 //! starts or ends other than by an error.
+//!
+//! With the record goes [`TOOLHEAD_KEY`], where the toolhead is, which QIDI's app doesn't write. QIDI's Moonraker sends
+//! every key of the section to Klipper's resume, whose script otherwise takes the toolhead to be at the recorded
+//! G-code position. That is wrong after a pause, which raises Z and parks the head while nothing is recorded, so the
+//! position is written with each record while printing and, at once, each time it changes while a print is paused.
 
 use std::sync::Arc;
 
@@ -41,7 +46,11 @@ pub const OBJECTS: &[(&str, &[&str])] = &[
     ("fan_generic chamber_circulation_fan", &["speed"]),
     ("fan_generic auxiliary_cooling_fan", &["speed"]),
     ("exclude_object", &["excluded_objects", "objects"]),
+    ("toolhead", &["position"]),
 ];
+
+/// Where the toolhead is, as compact JSON, in the print_state section; Valve Oil's power-loss resume reads it.
+const TOOLHEAD_KEY: &str = "vo_toolhead_position";
 
 const RESET_STATES: [&str; 4] = ["standby", "complete", "error", "cancelled"];
 const ALL_OBJECTS_LIMIT: usize = 64;
@@ -185,6 +194,8 @@ pub struct Recorder {
     current: Vec<Field>,
     written: Vec<Field>,
     state: Option<Value>,
+    toolhead: Option<String>,
+    toolhead_written: Option<String>,
 }
 
 impl Recorder {
@@ -193,6 +204,8 @@ impl Recorder {
             current: defaults(),
             written: defaults(),
             state: None,
+            toolhead: None,
+            toolhead_written: None,
         }
     }
 
@@ -203,6 +216,18 @@ impl Recorder {
     fn reset(&mut self) {
         self.current = defaults();
         self.written = defaults();
+        self.toolhead = None;
+        self.toolhead_written = None;
+    }
+
+    /// The toolhead row, when its position changed since it was last written.
+    fn toolhead_row(&mut self) -> Option<(&'static str, String)> {
+        let position = self.toolhead.clone()?;
+        if self.toolhead_written.as_ref() == Some(&position) {
+            return None;
+        }
+        self.toolhead_written = Some(position.clone());
+        Some((TOOLHEAD_KEY, position))
     }
 
     /// Fill the current record from `source`: the status update, or all of Klipper's status as a print starts.
@@ -294,7 +319,19 @@ impl Recorder {
                 started = state.as_str() == Some("printing");
             }
         }
-        let printing = self.state.as_ref().and_then(Value::as_str) == Some("printing");
+        let state = self.state.as_ref().and_then(Value::as_str);
+        let printing = state == Some("printing");
+        // Paused, or any other state of a print that hasn't ended.
+        let held = !printing && state.is_some_and(|state| !RESET_STATES.contains(&state));
+        let source = if started { status } else { changes };
+        if printing || held {
+            if let Some(position) = object(source, "toolhead")
+                .and_then(|toolhead| toolhead.get("position"))
+                .filter(|position| position.is_array())
+            {
+                self.toolhead = Some(pyjson::dumps_compact_sorted_unicode(position));
+            }
+        }
         if let Some(movement) = object(changes, "gcode_move") {
             if let Some(value) = movement.get("absolute_coordinates") {
                 self.set("absolute_coord", Field::Flag(truthy(value)));
@@ -309,8 +346,11 @@ impl Recorder {
         {
             self.set("heater_bed_target", Field::Int(round_half_away(target)));
         }
+        if held {
+            return self.toolhead_row().into_iter().collect();
+        }
         if printing {
-            self.fill(if started { status } else { changes }, changes);
+            self.fill(source, changes);
         }
         let Some(position) = object(changes, "virtual_sdcard").and_then(|sdcard| sdcard.get("file_position")) else {
             return Vec::new();
@@ -332,6 +372,7 @@ impl Recorder {
                     rows.push((*key, written_form(&self.current[index])));
                 }
             }
+            rows.extend(self.toolhead_row());
         }
         rows
     }
@@ -400,6 +441,43 @@ mod tests {
             vec![]
         );
         // The end of the print forgets both records.
+        recorder.update(&map(json!({"print_stats": {"state": "complete"}})), &start);
+        assert_eq!(recorder.current, defaults());
+    }
+
+    #[test]
+    fn the_toolhead_is_recorded_with_the_record_and_at_once_while_paused() {
+        let mut recorder = Recorder::new();
+        let start = map(
+            json!({"print_stats": {"state": "printing", "info": {"current_layer": 3}},
+                               "toolhead": {"position": [10.0, 20.0, 5.12, 100.0]},
+                               "virtual_sdcard": {"file_position": 900}}),
+        );
+        recorder.update(&start, &start);
+        // Printing: only with the record, after its other rows.
+        assert_eq!(
+            recorder.update(
+                &map(json!({"toolhead": {"position": [11.0, 20.0, 5.12, 101.0]}})),
+                &start
+            ),
+            vec![]
+        );
+        let rows = recorder.update(&map(json!({"virtual_sdcard": {"file_position": 2000}})), &start);
+        assert_eq!(rows.last(), Some(&(TOOLHEAD_KEY, "[11.0,20.0,5.12,101.0]".to_string())));
+        // Paused: the pause's raise and park are written at once, and only when the head moved.
+        recorder.update(&map(json!({"print_stats": {"state": "paused"}})), &start);
+        assert_eq!(
+            recorder.update(
+                &map(json!({"toolhead": {"position": [135.0, 403.0, 10.12, 99.0]}})),
+                &start
+            ),
+            vec![(TOOLHEAD_KEY, "[135.0,403.0,10.12,99.0]".to_string())]
+        );
+        assert_eq!(
+            recorder.update(&map(json!({"heater_bed": {"target": 0.0}})), &start),
+            vec![]
+        );
+        // The end of the print forgets it.
         recorder.update(&map(json!({"print_stats": {"state": "complete"}})), &start);
         assert_eq!(recorder.current, defaults());
     }

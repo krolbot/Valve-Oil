@@ -16,7 +16,7 @@
 //! app's pause for a spaghetti report from QIDI's AI service, since Valve Oil keeps that service stopped.
 //!
 //! It connects under the app's agent name, which QIDI's firmware manifest gives as its SOC file's name up to "_SOC_"
-//! (QD_MAX4, QD_PLUS5, S5), and speaks JSON-RPC to Moonraker over Moonraker's Unix socket.
+//! (QD_MAX4, QD_PLUS5, S5, QD_Q2), and speaks JSON-RPC to Moonraker over Moonraker's Unix socket.
 //!
 //! Moonraker's notifications are taken one at a time on the connection's reader thread, holding [`Inner`], as the
 //! Python agent took them on its event loop. Whatever they lead to that waits for Moonraker runs on another thread.

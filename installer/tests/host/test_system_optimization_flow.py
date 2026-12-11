@@ -42,13 +42,14 @@ from installer.runtime import webcam_id
 from installer.runtime import wifi_wait
 from installer.runtime import service_priority
 from installer.runtime import zram_swap
+from installer.runtime import update_screen
 from installer.runtime.fluidd_box_filaments import OPERATION as FLUIDD_BOX_OPERATION, PATCH_MARKER
 from installer.runtime.fluidd_filament_config import OPERATION as FILAMENT_CONFIG_OPERATION
 from installer.runtime.klipper_box_config import OPERATION as KLIPPER_BOX_OPERATION
 from installer.runtime.klipper_print_stats_manager import OPERATION as KLIPPER_PRINT_STATS_OPERATION
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.compatibility import load_supported_upgrade_sources
-from installer.runtime.errors import InstalledPackageValidationError
+from installer.runtime.errors import InstalledPackageValidationError, InstallerError
 from installer.runtime.manifest import load_manifest
 from installer.runtime.models import InstalledState, ManagedTreeState, SystemOptimizationCliOptions
 from installer.runtime.reporter import PlainReporter
@@ -1078,6 +1079,66 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertFalse(paths.host_reboot_marker_path.exists())
         self.assertFalse(_journal_path(paths).exists())
 
+    def test_q2_fluidd_site_is_served_as_on_other_printers_and_restored(self):
+        # The Q2's site names QIDI's Fluidd through /home/mks, its link to /home/qidi, and is otherwise QIDI's.
+        stock = (FIXTURES_ROOT / "nginx_fluidd_site.conf").read_bytes()
+        q2 = stock.replace(b"\r\n    root /home/qidi/fluidd;\r\n", b"\r\n    root /home/mks/fluidd;\r\n")
+        self.assertEqual(hashlib.sha256(q2).hexdigest(), "688e033394f2ccf749df72be7be58edd5712f2e887d24f72f59b0b22534da785")
+        for valve_oil_ui in (False, True):
+            patched = remote_screen.patch_nginx_site(stock.decode(), valve_oil_ui=valve_oil_ui)
+            self.assertEqual(remote_screen.patch_nginx_site(q2.decode(), valve_oil_ui=valve_oil_ui), patched)
+            self.assertEqual(remote_screen.patch_nginx_site(patched, valve_oil_ui=not valve_oil_ui),
+                             remote_screen.patch_nginx_site(stock.decode(), valve_oil_ui=not valve_oil_ui))
+        both = q2.replace(b"\r\n    root /home/mks/fluidd;\r\n", b"\r\n    root /home/mks/fluidd;\r\n    root /home/qidi/fluidd;\r\n")
+        neither = q2.replace(b"\r\n    root /home/mks/fluidd;\r\n", b"\r\n")
+        sites = [both, neither]
+        for root in (*remote_screen.QIDI_FLUIDD_ROOTS, remote_screen.FLUIDD.destination):
+            line = f"\r\n    root {root};".encode()
+            twice = stock.replace(b"\r\n    root /home/qidi/fluidd;", line + line)
+            sites += [twice, twice.replace(b"\r\n", b"\n")]
+        for site in (stock, q2):
+            trailing = site.replace(b"/fluidd;\r\n", b"/fluidd; # served\r\n")
+            sites += [trailing, trailing.replace(b"\r\n", b"\n")]
+        for site in sites:
+            with self.assertRaises(InstallerError):
+                remote_screen.patch_nginx_site(site.decode())
+
+        printer_root = copy_base_runtime(homing_patched=True)
+        system_root = fake_system_root(include_nginx_site=True)
+        nginx_site = system_root / remote_screen.NGINX_SITE.lstrip("/")
+        nginx_site.write_bytes(q2)
+        host_run = fake_host_run(system_root)
+        env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        env[SYSTEM_ROOT_ENV] = str(system_root)
+        boot = printer_root / "boot-id"
+        boot.write_text("test-boot\n")
+        env["VO_BOOT_ID_PATH"] = str(boot)
+        paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env)
+        manifest = with_valve_oil_ui(with_fluidd_build(load_manifest(REPO_ROOT / "installer/package.yaml")))
+        compatibility = load_supported_upgrade_sources(REPO_ROOT / "installer/supported_upgrade_sources.yaml")
+        urlopen = moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg")
+        dry_run = io.StringIO()
+        run_install(paths, manifest, PlainReporter(dry_run), dry_run=True, input_stream=io.StringIO("yes\nno\n"),
+                    urlopen=urlopen, environ=env, run=host_run)
+        self.assertIn(f"would apply {remote_screen.NGINX_OPERATION} and restart nginx", dry_run.getvalue())
+        run_install(paths, manifest, PlainReporter(io.StringIO()), input_stream=io.StringIO("yes\nno\n"),
+                    urlopen=urlopen, environ=env, run=host_run)
+        served = remote_screen.patch_nginx_site(stock.decode(), valve_oil_ui=True).encode()
+        self.assertEqual(nginx_site.read_bytes(), served)
+        state = load_installed_state(printer_root / manifest.state_file)
+        reconciled = apply_system_optimizations(
+            paths=paths, spec=manifest.system_optimizations, ledger=state.system_ledger,
+            reporter=PlainReporter(io.StringIO()), input_stream=None, environ=env,
+            source="auto_update_reconcile", block_qidi_updates=True, run=host_run, urlopen=moonraker_urlopen(),
+        )
+        self.assertEqual(nginx_site.read_bytes(), served)
+        write_installed_state(printer_root / manifest.state_file, _replace_system_ledger(state, reconciled))
+        run_uninstall(
+            paths, manifest, compatibility, PlainReporter(io.StringIO()), input_stream=io.StringIO("yes\nyes\nno\n"),
+            urlopen=moonraker_urlopen(), environ=env, run=host_run,
+        )
+        self.assertEqual(nginx_site.read_bytes(), q2)
+
     def test_moonraker_cache_admission_and_restart_failure_preserve_source(self):
         for fault in ("unknown", "unknown_metascan", "symlink", "restart", "concurrent"):
             with self.subTest(fault=fault):
@@ -1396,6 +1457,84 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertEqual((system_root / "etc/apt/sources.list").read_text(encoding="utf-8"), "old apt\n")
         self.assertEqual((system_root / "home/qidi/QIDI_Client/access/account/process.gif").read_bytes(), b"old")
         self.assertFalse((system_root / zram_swap.DESTINATION.lstrip("/")).exists())
+
+    def test_static_images_are_applied_only_on_a_screen_they_fit(self):
+        manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        compatibility = load_supported_upgrade_sources(REPO_ROOT / "installer/supported_upgrade_sources.yaml")
+        image = "home/qidi/QIDI_Client/access/account/process.gif"
+
+        def context(system_root, printer_root):
+            env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+            env[SYSTEM_ROOT_ENV] = str(system_root)
+            boot = printer_root / "boot-id"
+            boot.write_text("test-boot\n", encoding="utf-8")
+            env["VO_BOOT_ID_PATH"] = str(boot)
+            return resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env), env, fake_host_run(system_root)
+
+        def screen(system_root, size):
+            """A framebuffer of `size` in the fake root; None leaves the printer without one."""
+            framebuffer = system_root / update_screen.FRAMEBUFFER.lstrip("/")
+            framebuffer.unlink(missing_ok=True)
+            if size is None:
+                return mock.patch.object(update_screen, "geometry", side_effect=AssertionError("no framebuffer"))
+            framebuffer.parent.mkdir(parents=True, exist_ok=True)
+            framebuffer.write_bytes(b"")
+            return mock.patch.object(update_screen, "geometry", return_value=update_screen.Geometry(
+                size[0], size[1], 4, ((16, 8), (8, 8), (0, 8)), size[0] * 4, 0))
+
+        def install(system_root, printer_root, size, *, dry_run=False):
+            paths, env, host_run = context(system_root, printer_root)
+            stream = io.StringIO()
+            with screen(system_root, size):
+                if dry_run:
+                    run_install(paths, manifest, PlainReporter(stream), dry_run=True, urlopen=moonraker_urlopen(),
+                                environ=env, run=host_run)
+                    return stream.getvalue()
+                run_install(paths, manifest, PlainReporter(stream), input_stream=io.StringIO("yes\nno\nno\n"),
+                            urlopen=moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg"),
+                            environ=env, run=host_run)
+            return load_installed_state(printer_root / manifest.state_file).system_ledger, stream.getvalue()
+
+        # The images are applied on the panels they are drawn for, and where no framebuffer can be read, as before.
+        for size in ((800, 480), (480, 800), None):
+            with self.subTest(size=size):
+                system_root = fake_system_root()
+                ledger, _ = install(system_root, copy_base_runtime(homing_patched=True), size)
+                self.assertNotEqual((system_root / image).read_bytes(), b"old")
+                self.assertEqual(ledger["outcomes"]["qidiclient_static_gifs"]["status"], "applied")
+                self.assertIn("qidiclient_static_gifs", ledger["restore_preimages"])
+
+        # On a screen of another size QIDI's images stay, the dry run says so, and nothing is owned.
+        system_root = fake_system_root()
+        output = install(system_root, copy_base_runtime(homing_patched=True), (480, 272), dry_run=True)
+        self.assertNotIn("would apply qidiclient_static_gifs", output)
+        self.assertIn("qidiclient_static_gifs: ", output)
+        ledger, output = install(system_root, copy_base_runtime(homing_patched=True), (480, 272))
+        self.assertIn("QIDI's touchscreen images", output)
+        self.assertEqual((system_root / image).read_bytes(), b"old")
+        self.assertEqual(ledger["outcomes"]["qidiclient_static_gifs"]["status"], "unsupported")
+        self.assertNotIn("qidiclient_static_gifs", ledger["restore_preimages"])
+
+        # Images applied earlier stay owned on such a screen, with their outcome and nothing reported as skipped, and
+        # uninstall restores QIDI's.
+        system_root = fake_system_root()
+        printer_root = copy_base_runtime(homing_patched=True)
+        earlier, _ = install(system_root, printer_root, (800, 480))
+        applied = (system_root / image).read_bytes()
+        output = install(system_root, printer_root, (480, 272), dry_run=True)
+        self.assertNotIn("qidiclient_static_gifs", output)
+        ledger, output = install(system_root, printer_root, (480, 272))
+        self.assertNotIn("QIDI's touchscreen images", output)
+        self.assertEqual((system_root / image).read_bytes(), applied)
+        self.assertEqual(ledger["outcomes"]["qidiclient_static_gifs"], earlier["outcomes"]["qidiclient_static_gifs"])
+        self.assertEqual(ledger["restore_preimages"]["qidiclient_static_gifs"],
+                         earlier["restore_preimages"]["qidiclient_static_gifs"])
+        paths, env, host_run = context(system_root, printer_root)
+        with screen(system_root, (480, 272)):
+            run_uninstall(paths, manifest, compatibility, PlainReporter(io.StringIO()),
+                          input_stream=io.StringIO("yes\nyes\nno\n"), urlopen=moonraker_urlopen(), environ=env,
+                          run=host_run)
+        self.assertEqual((system_root / image).read_bytes(), b"old")
 
     def test_legacy_migration_has_no_writes_before_preflight_dry_run_or_failed_plan(self):
         paths, manifest, env, root = self._legacy_host_context()

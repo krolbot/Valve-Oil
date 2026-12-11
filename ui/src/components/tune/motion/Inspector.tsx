@@ -1,18 +1,19 @@
-// Motion's right-hand column: the live tools (levels, Shake, Tap test, peaks), or a Shake&Tune tool's options and Run,
-// its progress while it runs, its saved values and its past results.
-import { useEffect, useState, type ReactNode } from 'react'
-import { Hand, Play, Square, X } from 'lucide-react'
+// Motion's right-hand column: the live tools (levels, Shake, Tap test), or a Shake&Tune tool's Run with its options
+// under Advanced, its progress while it runs, its saved values and its past runs.
+import { useState, type ReactNode } from 'react'
+import { ChevronDown, Hand, Play, Square, X } from 'lucide-react'
 import { Choices, confirm, Spinner } from '../../ui'
 import { send } from '../../control/common'
-import { usePrinter, useObject } from '../../../state/printer'
+import { usePrinter } from '../../../state/printer'
 import { fmtDateTime } from '../bed-soak-format'
-import { axesMapCommand, beltsCommand, compactAxesMap, shaperCommand, vibrationsCommand, vibrationsSpeedCount, type ResultEntry, type ShakeTuneStatus } from '../shaketune'
+import { axesMapCommand, beltsCommand, compactAxesMap, shaperCommand, sweepParams, vibrationsCommand, vibrationsSpeedCount, type ResultEntry, type ResultRun, type ShakeTuneStatus } from '../shaketune'
 import type { LiveAccel } from './useLiveAccel'
 import type { FrameLoop } from './frame-loop'
 import { Meters } from './Meters'
-import { savedShaper, type HoldBlock, type MotionTool } from './motion-tools'
+import { type HoldBlock, type MotionTool } from './motion-tools'
 import type { RunPlan, RunProgress } from './run-progress'
 import { useResults } from './results'
+import { runAxes } from './ResultScreen'
 import { toolName } from './ToolRail'
 import { HelpTip, type HelpTopic } from '../HelpTip'
 import type { LivePeak } from './live-protocol'
@@ -123,9 +124,6 @@ export function LiveInspector({ live, loop, hold, tapBlock, opened, onOpen }: { 
           {tap.state === 'done' && <PeakList peaks={tap.peaks} />}
         </>
       )}
-      <Sep />
-      <Label topic="peaks">{t('motion.live.peaks')}</Label>
-      <PeakList peaks={live.peaks} />
       <ExcitationResults opened={opened} onOpen={onOpen} />
     </>
   )
@@ -219,12 +217,13 @@ function NumField({ label, value, onChange, unit, min, max, digits = 0, wide }: 
   )
 }
 
-export function toolCommand(tool: ToolId, o: ToolOptions): string {
+/** The tool's command, with the sweep's range and acceleration only where they differ from the printer's defaults. */
+export function toolCommand(tool: ToolId, o: ToolOptions, defaults: ToolOptions): string {
   switch (tool) {
     case 'input_shaper':
-      return shaperCommand({ axis: o.axis, freqStart: o.freqStart, freqEnd: o.freqEnd, accelPerHz: o.accelPerHz, maxSmoothing: null })
+      return shaperCommand({ axis: o.axis, ...sweepParams(o, defaults), maxSmoothing: null })
     case 'belts':
-      return beltsCommand({ freqStart: o.freqStart, freqEnd: o.freqEnd, accelPerHz: o.accelPerHz })
+      return beltsCommand(sweepParams(o, defaults))
     case 'vibrations':
       return vibrationsCommand({ size: o.size, minSpeed: o.minSpeed, maxSpeed: o.maxSpeed, speedIncrement: o.speedIncrement, accel: o.accel, zHeight: o.zHeight })
     case 'axes_map':
@@ -257,24 +256,27 @@ export function ToolInspector({
   status,
   progress,
   options,
+  defaults,
   setOptions,
   block,
   homed,
-  opened,
+  runs,
+  shown,
   onOpen,
-  onNewest,
   onRun,
 }: {
   tool: ToolId
   status: ShakeTuneStatus
   progress: RunProgress | null
   options: ToolOptions
+  defaults: ToolOptions
   setOptions: (o: ToolOptions) => void
   block: string | null
   homed: boolean
-  opened: string | null
+  runs: ResultRun[]
+  /** The run the main area shows. */
+  shown: string | null
   onOpen: (path: string) => void
-  onNewest: (tool: ToolId, path: string) => void
   onRun: (plan: RunPlan) => void
 }) {
   const o = options
@@ -293,7 +295,7 @@ export function ToolInspector({
     })
     if (!ok) return
     onRun(runPlan(tool, o))
-    send(`${homed ? '' : 'G28\n'}${toolCommand(tool, o)}`)
+    send(`${homed ? '' : 'G28\n'}${toolCommand(tool, o, defaults)}`)
   }
   const freqFields = (
     <div className="grid grid-cols-2 gap-2">
@@ -302,9 +304,8 @@ export function ToolInspector({
       <NumField label={t('tune.shaketune.accel_per_hz')} value={o.accelPerHz} onChange={set('accelPerHz')} min={10} max={300} wide />
     </div>
   )
-  return (
+  const advanced = (
     <>
-      <Head tool={tool} />
       {tool === 'input_shaper' && (
         <>
           <Label>{t('tune.shaketune.axis')}</Label>
@@ -338,6 +339,11 @@ export function ToolInspector({
           <NumField label={t('tune.shaketune.z_height')} value={o.zHeight} onChange={set('zHeight')} unit="mm" min={1} max={200} />
         </div>
       )}
+    </>
+  )
+  return (
+    <>
+      <Head tool={tool} />
       {running && progress ? (
         <div className="grid gap-2" aria-live="polite">
           <div className={`motion-bar ${progress.fraction == null ? 'busy' : ''}`}>
@@ -355,43 +361,29 @@ export function ToolInspector({
       )}
       {!running && block && <div className="-mt-1 text-[12.5px] text-ink-3">{block}</div>}
       {!running && status.lastError && status.tool === tool && <div className="tone-warn rounded-lg px-3 py-2 text-[12.5px] text-ink">{status.lastError}</div>}
+      {!running && <Advanced>{advanced}</Advanced>}
       <Saved tool={tool} />
-      <ResultList tool={tool} opened={opened} onOpen={onOpen} onNewest={onNewest} />
+      <RunList tool={tool} runs={runs} shown={shown} onOpen={onOpen} />
     </>
+  )
+}
+
+/** A tool's options, closed until asked for: the defaults suit most printers. */
+function Advanced({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="grid gap-2">
+      <button type="button" className="btn btn-sm btn-ghost justify-self-start" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <ChevronDown size={14} className={open ? 'rotate-180' : ''} /> {t('motion.tool_options.advanced')}
+      </button>
+      {open && <div className="grid gap-2">{children}</div>}
+    </div>
   )
 }
 
 function Saved({ tool }: { tool: ToolId }) {
   const settings = usePrinter((s) => s.settings)
-  const cf = useObject('configfile')
   const chip = (settings.resonance_tester as Record<string, unknown> | undefined)?.accel_chip
-  if (tool === 'input_shaper') {
-    const cfg = settings.input_shaper as Record<string, unknown> | undefined
-    const pending = ((cf.save_config_pending_items as Record<string, Record<string, string>> | undefined) ?? {}).input_shaper
-    return (
-      <>
-        <Sep />
-        <Label>{t('motion.saved.title')}</Label>
-        {(['x', 'y'] as const).map((a) => {
-          const s = savedShaper(cfg, a)
-          const p = pending && (pending[`shaper_type_${a}`] || pending[`shaper_freq_${a}`])
-          return (
-            <div key={a} className="tile">
-              <span className="section-label">{a.toUpperCase()}</span>
-              {s ? (
-                <span className="v num">
-                  {s.type} {s.freq.toFixed(1)} <small>Hz</small>
-                </span>
-              ) : (
-                <span className="v text-ink-3">{t('common.off')}</span>
-              )}
-              {p && <span className="text-[12px] font-semibold text-accent-ink">{t('motion.saved.pending', { type: String(pending[`shaper_type_${a}`] ?? s?.type ?? '').toUpperCase(), freq: Number(pending[`shaper_freq_${a}`] ?? s?.freq ?? 0).toFixed(1) })}</span>}
-            </div>
-          )
-        })}
-      </>
-    )
-  }
   if (tool === 'axes_map' && typeof chip === 'string') {
     const section = settings[chip] as Record<string, unknown> | undefined
     const map = typeof section?.axes_map === 'string' ? compactAxesMap(section.axes_map).split(',').join(', ') : 'x, y, z'
@@ -410,17 +402,26 @@ function Saved({ tool }: { tool: ToolId }) {
   return null
 }
 
-function ResultList({ tool, opened, onOpen, onNewest }: { tool: ToolId; opened: string | null; onOpen: (path: string) => void; onNewest: (tool: ToolId, path: string) => void }) {
-  const { entries, loading } = useResults(tool)
-  const newest = entries[0]?.path
-  useEffect(() => {
-    if (newest) onNewest(tool, newest)
-  }, [tool, newest, onNewest])
+function RunList({ tool, runs, shown, onOpen }: { tool: ToolId; runs: ResultRun[]; shown: string | null; onOpen: (path: string) => void }) {
+  const { loading } = useResults(tool)
   return (
     <>
       <Sep />
       <Label>{t('motion.results')}</Label>
-      {loading ? <Spinner /> : entries.length ? <ResultRows entries={entries} opened={opened} onOpen={onOpen} /> : <div className="text-[12.5px] text-ink-3">{t('tune.shaketune.no_results')}</div>}
+      {loading && !runs.length ? (
+        <Spinner />
+      ) : runs.length ? (
+        <div className="grid gap-1">
+          {runs.map((r) => (
+            <button key={r.key} type="button" className={`motion-result-row ${shown === r.key ? 'on' : ''}`} onClick={() => onOpen(r.entries[0].path)}>
+              <span className="num">{fmtDateTime(r.time / 1000)}</span>
+              {runAxes(r) && <small>{runAxes(r)}</small>}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="text-[12.5px] text-ink-3">{t('tune.shaketune.no_results')}</div>
+      )}
     </>
   )
 }

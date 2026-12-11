@@ -1,12 +1,9 @@
 // One Shake&Tune result drawn as charts and tables, per tool.
 import { memo, useMemo, useState } from 'react'
-import { Check, ChevronDown, TriangleAlert } from 'lucide-react'
-import { confirm } from '../ui'
-import { send } from '../control/common'
+import { ChevronDown, TriangleAlert } from 'lucide-react'
 import { Stat } from './common'
 import { ChartFrame, Heatmap, LineChart, PolarEnergy, SERIES, TraceChart, fmtValue, type ChartMark, type LineSeries } from './ShakeTuneCharts'
 import {
-  applyShaperCommand,
   compactAxesMap,
   isValidAxesMap,
   rowMax,
@@ -28,23 +25,15 @@ const secs = (v: number) => `${Math.round(v)}`
 const GOOD_BAND = 'rgb(27 175 122 / 0.13)'
 
 /**
- * A result's charts depend only on the result and whether the printer is busy, so a page that re-renders for anything
- * else (the live accelerometer's peaks, a print's progress) leaves them as they are.
+ * A result's charts depend only on the result, so a page that re-renders for anything else (the live accelerometer's
+ * peaks, a print's progress) leaves them as they are. An input shaper result draws its details here; Motion's input
+ * shaper screen shows its choices.
  */
-export const ShakeTuneResultView = memo(function ShakeTuneResultView({ result, busy }: { result: ShakeTuneResult; busy: boolean }) {
+export const ShakeTuneResultView = memo(function ShakeTuneResultView({ result }: { result: ShakeTuneResult }) {
   return (
     <div className="grid gap-4">
-      {result.warnings.length > 0 && (
-        <div className="tone-warn grid gap-1.5 rounded-xl px-3.5 py-2.5 text-[12.5px]">
-          {result.warnings.map((w, i) => (
-            <span key={i} className="flex items-start gap-2 text-ink">
-              <TriangleAlert size={14} className="mt-0.5 flex-none text-warn" />
-              {w}
-            </span>
-          ))}
-        </div>
-      )}
-      {result.tool === 'input_shaper' && <InputShaperView data={result.data} busy={busy} />}
+      <ResultWarnings warnings={result.warnings} />
+      {result.tool === 'input_shaper' && <InputShaperDetails data={result.data} />}
       {result.tool === 'belts' && <BeltsView data={result.data} />}
       {result.tool === 'vibrations' && <VibrationsView data={result.data} />}
       {result.tool === 'axes_map' && <AxesMapView data={result.data} />}
@@ -54,7 +43,21 @@ export const ShakeTuneResultView = memo(function ShakeTuneResultView({ result, b
   )
 })
 
-function ConsoleSummary({ lines }: { lines: string[] }) {
+export function ResultWarnings({ warnings }: { warnings: string[] }) {
+  if (!warnings.length) return null
+  return (
+    <div className="tone-warn grid gap-1.5 rounded-xl px-3.5 py-2.5 text-[12.5px]">
+      {warnings.map((w, i) => (
+        <span key={i} className="flex items-start gap-2 text-ink">
+          <TriangleAlert size={14} className="mt-0.5 flex-none text-warn" />
+          {w}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+export function ConsoleSummary({ lines }: { lines: string[] }) {
   const [open, setOpen] = useState(false)
   return (
     <div>
@@ -68,7 +71,8 @@ function ConsoleSummary({ lines }: { lines: string[] }) {
 
 // ---------------------------------------------------------------- input shaper
 
-function InputShaperView({ data, busy }: { data: InputShaperData; busy: boolean }) {
+/** One axis's spectra with the shapers' responses, every shaper fitted, the peaks and the spectrogram. */
+export function InputShaperDetails({ data }: { data: InputShaperData }) {
   const [allShapers, setAllShapers] = useState(false)
   const axis = data.axis
   const recommended = [data.performance, data.lowVibration].filter((s): s is FittedShaper => !!s)
@@ -93,37 +97,10 @@ function InputShaperView({ data, busy }: { data: InputShaperData; busy: boolean 
       ]
     : []
 
-  const apply = async (s: FittedShaper) => {
-    if (!axis) return
-    if (
-      await confirm({
-        title: t('tune.shaketune.apply_title', { axis: axis.toUpperCase() }),
-        body: t('tune.shaketune.apply_body', { type: s.name.toUpperCase(), freq: s.freq.toFixed(1), axis: axis.toUpperCase() }),
-        confirm: t('tune.shaketune.apply'),
-      })
-    )
-      send(applyShaperCommand(axis, s.name, s.freq, data.zeta))
-  }
-
   const spectro = useMemo(() => (data.spectrogram ? transpose(data.spectrogram.pdata) : null), [data.spectrogram])
 
   return (
     <>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {data.performance && <Stat label={t('tune.shaketune.for_performance')} value={`${data.performance.name.toUpperCase()} ${data.performance.freq.toFixed(1)}`} unit="Hz" hot />}
-        {data.lowVibration && <Stat label={data.performance ? t('tune.shaketune.for_low_vibrations') : t('tune.shaketune.best_shaper')} value={`${data.lowVibration.name.toUpperCase()} ${data.lowVibration.freq.toFixed(1)}`} unit="Hz" hot={!data.performance} />}
-        {data.zeta != null && <Stat label={t('tune.shaketune.damping_ratio')} value={data.zeta.toFixed(3)} unit="ζ" />}
-        {data.fr != null && <Stat label={t('tune.shaketune.main_resonance')} value={data.fr.toFixed(1)} unit="Hz" />}
-      </div>
-      {axis && recommended.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          {recommended.map((s) => (
-            <button key={s.name} className="btn btn-sm" disabled={busy} onClick={() => apply(s)}>
-              <Check size={14} /> {t('tune.shaketune.apply_shaper', { type: s.name.toUpperCase(), freq: s.freq.toFixed(1), axis: axis.toUpperCase() })}
-            </button>
-          ))}
-        </div>
-      )}
       <ChartFrame
         title={t('tune.shaketune.chart_spectrum', { axis: (axis ?? '').toUpperCase() })}
         legend={series.map((s) => ({ name: s.name, color: s.color, dash: s.dash }))}

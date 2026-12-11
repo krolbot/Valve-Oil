@@ -113,6 +113,42 @@ Forbidden patterns:
 - `_VO_START_PRE_SCRAPE_WIPE`
 - `VO_RESET_TOOL_MAPPINGS`
 
+### OrcaSlicer filament change (Q2)
+
+Path: `orcaslicer_gcode/q2/change_filament.gcode`
+
+Ordered invariants:
+
+- `OPTIMIZED_CUT_FILAMENT
+`
+- `OPTIMIZED_MOVE_TO_TRASH`
+- `UNLOAD_T[current_extruder]`
+- `T[next_extruder]`
+- `M109.0 S`
+
+Forbidden patterns:
+
+- `_VO_START_PRE_SCRAPE_WIPE`
+- `VO_RESET_TOOL_MAPPINGS`
+
+### QIDI Studio filament change (Q2)
+
+Path: `qidistudio_gcode/q2/change_filament.gcode`
+
+Ordered invariants:
+
+- `OPTIMIZED_CUT_FILAMENT
+`
+- `OPTIMIZED_MOVE_TO_TRASH`
+- `UNLOAD_T[current_extruder]`
+- `T[next_extruder]`
+- `M109.0 S`
+
+Forbidden patterns:
+
+- `_VO_START_PRE_SCRAPE_WIPE`
+- `VO_RESET_TOOL_MAPPINGS`
+
 ## Branches
 
 ### cut_or_hand_off_to_vendor_flow
@@ -166,7 +202,7 @@ Forbidden patterns:
 
 Condition: `right after a slicer filament change's T[n]; QIDI's flow returned without moving the toolhead from where the cut was handed to it (Box off, no Box, or the same slot kept)`
 
-Source: `installer/klipper/macros/heaters.cfg:63-80`
+Source: `installer/klipper/macros/heaters.cfg:69-86`
 
 Direct visible macro calls in branch slice:
 
@@ -240,7 +276,7 @@ Forbidden patterns:
 
 Condition: `the Box is in use; QIDI's flow controller cuts and unloads for itself`
 
-Source: `installer/klipper/macros/filament.cfg:147-170`
+Source: `installer/klipper/macros/filament.cfg:147-179`
 
 Direct visible macro calls in branch slice:
 
@@ -271,6 +307,39 @@ Forbidden patterns:
 
 - `PATTERN=MIXED`
 - `_VO_REAR_BED_SCRAPE`
+
+### touchscreen_unload_is_valve_oils_unload
+
+Condition: `QIDI's touchscreen Unload on every printer; Valve Oil runs the slot 16 unload cold between prints and lets it home only X and Y`
+
+Source: `installer/klipper/macros/filament.cfg:183-192`
+
+Direct visible macro calls in branch slice:
+
+- `DISABLE_ALL_SENSOR`
+
+Ordered invariants:
+
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=filament_unload_7`
+- `DISABLE_ALL_SENSOR`
+- `M118 Heat up complete`
+- `SET_PRINT_SUB_STATUS SUB_STATUS=cut_filamenting`
+- `UNLOAD_FILAMENT_CONTROL SLOT=16`
+- `SET_PRINT_SUB_STATUS SUB_STATUS=unload_filamenting`
+- `M400`
+- `M118 Unload finish`
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=ready`
+
+Forbidden patterns:
+
+- `G28`
+- `_CG28`
+- `G1 `
+- `M104`
+- `M109`
+- `E_UNLOAD`
+- `CUT_FILAMENT`
+- `COLD=0`
 
 ## Macro scope
 

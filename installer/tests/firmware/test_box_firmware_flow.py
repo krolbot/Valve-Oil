@@ -24,7 +24,9 @@ from installer.runtime.board_images import managed_boards, pinned_board_image
 from installer.runtime.cli import main, parse_args, resolve_runtime_paths
 from installer.runtime.errors import InstallerError
 from installer.runtime.manifest import load_manifest
+from installer.runtime.models import InstalledState, ManagedTreeState
 from installer.runtime.runner import block_qidi_package_updates
+from installer.runtime.state_file import write_installed_state
 from installer.runtime.safety import BOX_RECOVERY_MARKER, MAINBOARD_RECOVERY_MARKER, ensure_no_recovery_sentinel
 from installer.tests.firmware import harness
 from installer.tests.helpers import REPO_ROOT, build_env, temp_path
@@ -278,11 +280,15 @@ class BoxFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
     rescue_command = "rescue --box 1"  # what a failed write tells the operator to run
     stock_file = "QD_MAX4_BOX_02.03.01.21_20260124.bin"  # QIDI's image, as a firmware package names it
 
-    def fixture(self, apps, **kwargs):
-        manifest, stock, boot = harness.synthetic_manifest("max4-box-valve-oil-v2.json")
+    def fixture(self, apps, *, unpinned=None, **kwargs):
+        """A Max 4 on its target firmware. unpinned: a Plus 5 firmware the Box manifest pins no image for."""
+        manifest, stock, boot = harness.synthetic_manifest("max4-box-valve-oil-v4.json")
+        if unpinned is not None:
+            manifest["targets"].pop(unpinned)
         paths, reporter = harness.printer_home(
             "box-firmware-flow-",
             config={"box.cfg": "".join(f"[mcu {name}]\nserial: /dev/serial/by-id/{name}\n\n" for name in apps)},
+            firmware=harness.qidi_firmware() if unpinned is None else harness.qidi_firmware(unpinned, "QD_PLUS5_SOC_"),
             bundle={"scripts/flash_box_firmware.py": TOOL, box_firmware.MANIFEST: json.dumps(manifest)})
         (paths.printer_data_root / "logs").mkdir()
         return paths, Printer(manifest, stock, boot, apps, **kwargs), reporter
@@ -407,6 +413,50 @@ class BoxFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
         self.assertTrue((paths.printer_data_root / BOX_RECOVERY_MARKER).is_file())
         self.assertTrue(all(state == "inactive" for state in printer.states.values()))
         self.assertIn("rescue --box 1", reporter.stream.getvalue())
+
+    def test_a_box_no_manifest_pins_an_image_for_is_left_alone(self):
+        # Every action stops before any read or service change, as for the Smart 5's mainboard: also on a firmware
+        # version the release doesn't list for the printer.
+        for case in ("pinned firmware", "unlisted firmware"):
+            paths, printer, reporter = self.fixture({"mcu_box1": "stock"}, unpinned="01.01.02.02")
+            firmware_manifest = paths.printer_data_root / "firmware_manifest.json"
+            if case == "unlisted firmware":
+                firmware_manifest.write_text(json.dumps(
+                    {"SOC": {"file": "QD_PLUS5_SOC_01.01.09.99_20261016_Release_NA", "version": "01.01.09.99"}}))
+            for action in ("status", "install", "restore", "rescue"):
+                with self.subTest(case=case, action=action), self.assertRaises(box_firmware.BoxFirmwareError):
+                    self.execute(paths, printer, reporter, action, boxes=[1])
+            with self.subTest(case=case):
+                self.assertEqual((printer.transfers, printer.service_changes, printer.states), ([], 0, printer.original))
+                self.assertFalse((paths.printer_data_root / box_firmware.BACKUP_DIRECTORY).exists())
+                self.assertEqual(list((paths.printer_data_root / "logs").iterdir()), [])
+
+    def test_without_a_readable_firmware_manifest_the_recorded_firmware_tells_the_printer(self):
+        # The firmware Valve Oil recorded at install tells the printer: a Q2's Box is left alone, and a Max 4's, or one
+        # on a printer with no record, gets its Box firmware.
+        for recorded in (None, "01.01.07.02", "q2-01.01.03.04"):
+            for case in ("missing", "unreadable"):
+                paths, printer, reporter = self.fixture({"mcu_box1": "stock"})
+                firmware_manifest = paths.printer_data_root / "firmware_manifest.json"
+                if case == "missing":
+                    firmware_manifest.unlink()
+                else:
+                    firmware_manifest.write_text("{not json")
+                if recorded is not None:
+                    manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+                    write_installed_state(paths.printer_data_root / manifest.state_file, InstalledState(
+                        schema_version=1, package_id=manifest.package.id, package_version=manifest.package.version,
+                        runtime_firmware=recorded, backup_label="test", installed_at="2026-01-01T00:00:00Z",
+                        managed_tree=ManagedTreeState("config/vo-macros", ()), patch_ledger=()))
+                with self.subTest(recorded=recorded, case=case):
+                    if recorded == "q2-01.01.03.04":
+                        with self.assertRaisesRegex(box_firmware.BoxFirmwareError, "Q2"):
+                            self.execute(paths, printer, reporter, "install")
+                        self.assertEqual((printer.transfers, printer.service_changes, printer.states),
+                                         ([], 0, printer.original))
+                    else:
+                        self.assertEqual(self.execute(paths, printer, reporter, "install"), 0)
+                        self.assertEqual((printer.transfers, printer.identities()), ([("mcu_box1", False)], {"patched"}))
 
     def test_box_firmware_script_arguments(self):
         self.assertEqual(parse_args(["box-firmware", "install", "--box", "1"]).box, [1])
@@ -933,6 +983,69 @@ class BoardAdmissionTests(unittest.TestCase):
         calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
         self.assertEqual(calls, [("thr", None, smart5_thr["thr"]["patched_sha256"]), ("box", (1,), None)])
         self.assertEqual({status.state for status in delivery.admission.boards}, {board_firmware.CURRENT})
+
+    def test_q2_gets_the_max4_thr_image_and_its_mainboard_and_box_are_left_alone(self):
+        # The Q2's THR runs the Max 4's 02.02.01.08 image. No Valve Oil image is built from its mainboard or its Box
+        # firmware line, so neither is read or flashed.
+        max4_thr = BOARD_MANIFESTS["thr"]
+        paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "box1": ("unknown", "02.03.01.13")},
+                                                firmware="01.01.03.04", soc_prefix="QD_Q2_SOC_")
+        board_printer, admission = self.preflight(paths, printer, reporter)
+        self.assertEqual(board_printer.id, "q2")
+        self.assertEqual(([status.board for status in admission.boards], admission.admitted), (["thr"], True))
+        self.assertEqual(printer.snapshots, ["thr"])
+        thr_read = printer.commands["thr"]
+        self.assertEqual(thr_read[thr_read.index("--manifest") + 1], "max4-thr-valve-oil-v1.json")
+        calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
+        self.assertEqual(calls, [("thr", None, max4_thr["thr"]["patched_sha256"])])
+        self.assertEqual([result.board for result in delivery.results], ["thr"])
+        self.assertEqual(list(paths.printer_data_root.glob("logs/vo_box_firmware_*")), [])
+
+    @staticmethod
+    def unpinned_box_manifests():
+        """The board manifests with a Box manifest that pins no image for the Plus 5's firmware."""
+        unpinned = temp_path("box-unpinned-") / "box.json"
+        unpinned.write_text(json.dumps({**BOARD_MANIFESTS["box"], "targets": {
+            firmware: build for firmware, build in BOARD_MANIFESTS["box"]["targets"].items() if firmware != "01.01.02.02"}}))
+        return patch.dict(BOARD_MANIFEST_PATHS, {"box": (str(unpinned),)})
+
+    def test_a_box_no_manifest_pins_an_image_for_is_neither_read_nor_flashed(self):
+        # A Plus 5 firmware the Box manifest pins no image for: its Box, on a firmware line no Valve Oil image is
+        # built from, is not managed there, as the Smart 5's mainboard.
+        paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "mcu": ("admitted", "stock"),
+                                                 "box1": ("unknown", "02.03.01.13")},
+                                                firmware="01.01.02.02", soc_prefix="QD_PLUS5_SOC_")
+        with self.unpinned_box_manifests():
+            board_printer, admission = self.preflight(paths, printer, reporter, dry_run=True)
+            _, delivery = self.deliver(paths, printer, reporter, board_printer, admission, dry_run=True)
+            self.assertEqual(([result.board for result in delivery.results], printer.snapshots), (["thr", "mcu"], []))
+            # A new install is admitted without reading the Box, and only the THR is flashed.
+            board_printer, admission = self.preflight(paths, printer, reporter)
+            self.assertEqual(([status.board for status in admission.boards], admission.admitted), (["thr", "mcu"], True))
+            calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
+            self.assertEqual(([call[0] for call in calls], sorted(printer.snapshots)), (["thr"], ["mcu", "thr"]))
+            self.assertNotIn("box1", {result.board for result in delivery.results})
+            # Nor does an update check read, flash, or warn about it.
+            printer.boards.update(thr=("admitted", "patched"))
+            reads, stops = len(printer.snapshots), printer.stops
+            flashed, pending = self.update_check(paths, printer, reporter, enrolled=True)
+            self.assertEqual((flashed, pending, len(printer.snapshots), printer.stops), ([], {}, reads, stops))
+            self.assertNotIn("box1", {board.id for board in valve_oil_status.load_status(paths).boards})
+        self.assertEqual(list(paths.printer_data_root.glob("logs/vo_box_firmware_*")), [])
+
+    def test_a_record_from_while_the_box_was_managed_does_not_bring_it_back(self):
+        paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "mcu": ("admitted", "stock"),
+                                                 "box1": ("admitted", "stock"), "box2": ("unknown", "02.03.01.13")},
+                                                firmware="01.01.02.02", soc_prefix="QD_PLUS5_SOC_", existing=True)
+        board_printer, admission = self.preflight(paths, printer, reporter)
+        self.assertEqual({status.board for status in admission.boards if status.kind == "box"}, {"box1", "box2"})
+        reads, stops = len(printer.snapshots), printer.stops
+        with self.unpinned_box_manifests():
+            calls, delivery = self.deliver(paths, printer, reporter, board_printer, admission)
+        self.assertEqual(([call[0] for call in calls], len(printer.snapshots), printer.stops), (["thr"], reads, stops))
+        self.assertEqual([result.board for result in delivery.results], ["thr", "mcu"])
+        self.assertEqual([status.board for status in board_firmware.load_board_admission(paths).boards], ["thr", "mcu"])
+        self.assertEqual(list(paths.printer_data_root.glob("logs/vo_box_firmware_*")), [])
 
     def test_a_box_this_release_does_not_admit_does_not_stop_firmware_for_the_rest_of_the_printer(self):
         paths, printer, reporter = self.fixture({"thr": ("admitted", "stock"), "mcu": ("admitted", "patched"),

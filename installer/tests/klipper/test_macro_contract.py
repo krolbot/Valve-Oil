@@ -3,19 +3,32 @@ compared with QIDI's, and rules that span every installed file. The order of com
 macro must never issue, are path contracts (openspec/contracts/gcode-paths/, scripts/check_gcode_paths.py)."""
 from __future__ import annotations
 
+import ast
 import re
+import shlex
 import types
 import unittest
 
 from installer.tests.helpers import REPO_ROOT
+from installer.tests.klipper.test_macro_call_graph import MACRO_ALIAS_RE, stock_and_installed_files
 from installer.tests.printer_geometry import REAR_LIMITS, TRAVEL
+from scripts.build_installer_bundle import validate_printer_macro_trees
+from scripts.check_slicer_macros import iter_commands as iter_slicer_commands
+from scripts.check_slicer_macros import iter_slicer_files
 from scripts.klipper_macro_source import (
     PRINTER_MACRO_ROOT,
     extract_gcode_lines,
     installed_macro_files,
     iter_sections,
+    load_package_manifest,
     parse_macro_definitions,
+    strip_gcode_comment,
 )
+
+try:
+    import jinja2
+except ImportError:  # Klipper renders macros with Jinja2; the macro runs below need it.
+    jinja2 = None
 
 
 MAX4_MACRO_ROOT = PRINTER_MACRO_ROOT / "max4"
@@ -23,7 +36,42 @@ NEWEST_STOCK = {
     "max4": REPO_ROOT / "installer/stock/qidi-max4-defaults/firmwares/01.01.07.01",
     "plus5": REPO_ROOT / "installer/stock/qidi-plus5-defaults/firmwares/01.01.02.02",
     "smart5": REPO_ROOT / "installer/stock/qidi-smart5-defaults/firmwares/01.01.02.01",
+    "q2": REPO_ROOT / "installer/stock/qidi-q2-defaults/firmwares/01.01.03.04",
 }
+
+
+Q2_STOCK_XY_HOME = ('{% if "xy" not in printer.toolhead.homed_axes %}', "G28 X Y", "{% endif %}")
+
+
+def _commands(text):
+    return [line.split("#")[0].strip() for line in text.splitlines() if line.split("#")[0].strip()]
+
+
+def _moves(text):
+    """Moves and acceleration changes, with `range` loops unrolled and each move's feed rate written out."""
+    lines, unrolled = _commands(text), []
+    while lines:
+        loop = re.fullmatch(r"\{% for \w+ in range\((\d+)\) %\}", lines[0])
+        if loop:
+            end = lines.index("{% endfor %}")
+            unrolled += lines[1:end] * int(loop.group(1))
+            lines = lines[end + 1:]
+        else:
+            unrolled.append(lines.pop(0))
+    moves, feed = [], None
+    for line in unrolled:
+        words = line.split()
+        if re.fullmatch(r"G[0-3]", words[0]):
+            feed = next((word[1:] for word in words[1:] if word.startswith("F")), feed)
+            moves.append(" ".join([*(word for word in words if not word.startswith("F")), f"F{feed}"]))
+        elif words[0] == "M204":
+            moves.append(line)
+    return moves
+
+
+# The front-left corner QIDI's Q2 slicer profile keeps clear for the cutter; the stock config does not say it.
+Q2_CUTTER_CORNER_X = 11
+Q2_CUTTER_CORNER_Y = 16
 
 
 class MacroContractTests(unittest.TestCase):
@@ -40,6 +88,29 @@ class MacroContractTests(unittest.TestCase):
         self.assertLessEqual(
             {command.upper() for command in commands},
             {"_VO_TEST_PROBE"},
+        )
+
+    def test_chamber_heating_sets_and_waits_within_the_printer_chamber_limit(self):
+        # The limit applies to the target and to the temperature waited for, so a start cannot stall.
+        cap = 'printer["gcode_macro _vo_printer"].chamber_max_temp|default('
+        self.assert_ordered(
+            self._macro_gcode("VO_WAIT_CHAMBER"),
+            "{% set target = params.S|default(0)|float %}",
+            "{% set minimum = params.MINIMUM|default(0)|float %}",
+            "{% set chamber_max = " + cap + "none) %}",
+            "{% if chamber_max is not none %}",
+            "{% set target = [target, chamber_max|float]|min %}",
+            "{% set minimum = [minimum, chamber_max|float - 3]|min %}",
+            "{% endif %}",
+            "{% set wait_target =",
+            "SET_HEATER_TEMPERATURE_SCALED HEATER=chamber TARGET={target}",
+            'TEMPERATURE_WAIT SENSOR="heater_generic chamber" MINIMUM={wait_target}',
+        )
+        self.assert_ordered(
+            self._macro_gcode("_VO_STAGGERED_START_ACTIVE"),
+            "{% set chamber_target = [chamber_target, " + cap + "chamber_target)|float]|min %}",
+            "SET_HEATER_TEMPERATURE HEATER=chamber TARGET={chamber_target}",
+            'TEMPERATURE_WAIT SENSOR="heater_generic chamber" MINIMUM={([chamber_target - 3, 0]|max)}',
         )
 
     def test_max4_vendor_cut_and_chute_moves_follow_newest_stock(self):
@@ -101,37 +172,405 @@ class MacroContractTests(unittest.TestCase):
             for section in ("gcode_macro CUT_FILAMENT_1", "gcode_macro _VO_CUT_FILAMENT_MOTION"):
                 with self.subTest(printer=printer, section=section):
                     gcode = self._section_gcode(PRINTER_MACRO_ROOT / printer / "nozzle_motion.cfg", section)
-                    self.assertEqual(len(re.findall(r"^\s*_VO_CUTTER_STRIKE EXIT_X=\S+ EXIT_F=\S+\s*$", gcode, re.M)), 1)
+                    self.assertEqual(len(re.findall(r"^\s*_VO_CUTTER_STRIKE EXIT_X=\S+ EXIT_F=\S+\s*$", gcode, re.M)),
+                                     1)
                     self.assertNotRegex(gcode, r"(?m)^\s*G1\b.*\sE-?[\d.]")
 
+    def test_q2_cut_keeps_qidis_presses_without_moving_the_extruder(self):
+        # QIDI's Q2 cut moves no filament, and the Q2's _CG28 is a full home with a Z probe, so both copies keep its
+        # moves, speeds and holds, with the strike's presses and the move off the cutter at QIDI's 3000 mm/min.
+        stock_cut = _commands(self._q2_stock("CUT_FILAMENT_1"))
+        path = PRINTER_MACRO_ROOT / "q2/nozzle_motion.cfg"
+        # QIDI's home when X and Y aren't both homed is a lazy home here, which also homes an axis whose position
+        # a stopped home made up. The lazy home sets absolute moves only when it homes, so the copy sets them itself.
+        self.assertEqual(stock_cut[:3], list(Q2_STOCK_XY_HOME))
+        stock_cut = ["G28 O X Y", *stock_cut[3:]]
+        cut = _commands(self._expand_cutter_strike(path, self._section_gcode(path, "gcode_macro CUT_FILAMENT_1")))
+        self.assertEqual(cut, [stock_cut[0], "G90", *stock_cut[1:]])
+        motion = _commands(self._expand_cutter_strike(
+            path, self._section_gcode(path, "gcode_macro _VO_CUT_FILAMENT_MOTION")))
+        start = motion.index(stock_cut[0])
+        self.assertEqual(motion[start:start + len(stock_cut)], stock_cut)
+        for cut in (stock_cut, motion):
+            self.assertFalse([line for line in cut if re.search(r"\bE-?\d|_CG28|M8[23]\b", line)])
+
+    def test_touchscreen_unload_keeps_qidis_states_on_every_printer(self):
+        # Every printer's M603 is one macro (its commands are the filament-change path contract's), which has to show
+        # QIDI's touchscreen the states and messages QIDI's own M603 sends on each printer.
+        unload = _commands(self._section_gcode(PRINTER_MACRO_ROOT.parent / "macros/filament.cfg", "gcode_macro M603"))
+        for printer, root in NEWEST_STOCK.items():
+            with self.subTest(printer=printer):
+                name = "gcode_macro.cfg" if printer == "q2" else "filament.cfg"
+                stock = _commands(self._section_gcode(root / "config/klipper-macros-qd" / name, "gcode_macro M603"))
+                self.assertEqual([line for line in unload if line.startswith(("SET_PRINT_", "M118"))],
+                                 [line for line in stock if line.startswith(("SET_PRINT_", "M118"))])
+                self.assertFalse([path for path in (PRINTER_MACRO_ROOT / printer).glob("*.cfg")
+                                  if "[gcode_macro M603]" in path.read_text(encoding="utf-8")])
+
+    def test_q2_touchscreen_load_never_homes_z(self):
+        # QIDI's Q2 M604 starts with _CG28, a full home that probes Z at the bed's centre, onto a print still on the
+        # plate. The load is QIDI's with its home only X and Y. E_LOAD, which no Q2 module registers, is gone.
+        path = PRINTER_MACRO_ROOT / "q2/stock_compat.cfg"
+        stock_load = _commands(self._q2_stock("M604"))
+        self.assertEqual(stock_load.count("_CG28"), 1)
+        box = next(i for i, line in enumerate(stock_load) if line.startswith("{% if printer.save_variables"))
+        self.assertEqual(stock_load[box + 1:box + 4], ["M118 check box filament", "E_LOAD SLOT=16 S={hotendtemp}",
+                                                     "{% endif %}"])
+        expected = stock_load[:box] + stock_load[box + 4:]
+        expected[expected.index("_CG28")] = "G28 O X Y"
+
+        def squeeze(lines):
+            # Spacing only: QIDI writes `mode ==1`.
+            return [re.sub(r"\s+", " ", re.sub(r"\s*==\s*", " == ", line)) for line in lines]
+
+        load = _commands(self._section_gcode(path, "gcode_macro M604"))
+        # QIDI's two mode == 0 blocks, which nothing between them separates any more, are one here.
+        merged = squeeze(expected)
+        first_end = merged.index("{% endif %}")
+        self.assertEqual(merged[first_end + 1], "{% if mode == 0 %}")
+        del merged[first_end:first_end + 2]
+        self.assertEqual(squeeze(load), merged)
+
+    def test_q2_chute_wiper_and_scrape_moves_follow_qidis_q2_macros(self):
+        km = self._km_globals("q2")
+        path = PRINTER_MACRO_ROOT / "q2/nozzle_motion.cfg"
+
+        def mine(name):
+            # The chute and bed positions are QIDI's literals, read here through the compatibility file's globals.
+            text = re.sub(r"\{([^{}%]*km\.[^{}]*)\}", lambda match: f"{eval(match.group(1), {'km': km}):g}",
+                          self._section_gcode(path, f"gcode_macro {name}"))
+            text = re.sub(r"km\.\w+(\[\d\])?", lambda match: f"{eval(match.group(0), {'km': km}):g}", text)
+            return [line for line in _commands(text) if "_km_globals" not in line]
+
+        chute = _commands(self._q2_stock("MOVE_TO_TRASH"))
+        home = chute.index(Q2_STOCK_XY_HOME[0])
+        self.assertEqual(tuple(chute[home:home + 3]), Q2_STOCK_XY_HOME)
+        chute[home:home + 3] = ["G28 O X Y", "G90"]
+        self.assertEqual(mine("MOVE_TO_TRASH"), chute)
+        # The cancel's approach is QIDI's path without its home.
+        approach = chute[chute.index("M204 S5000"):]
+        self.assertFalse([line for line in approach if "G28" in line])
+        self.assertEqual(mine("_VO_CHUTE_APPROACH"), [
+            "{% set saved_accel = printer.toolhead.max_accel|float %}",
+            "SAVE_GCODE_STATE NAME=vo_chute_approach_state",
+            "G90",
+            *approach,
+            "SET_VELOCITY_LIMIT ACCEL={saved_accel}",
+            "RESTORE_GCODE_STATE NAME=vo_chute_approach_state",
+        ])
+
+        # QIDI's nozzle clean: wiper strokes, then the rear-bed scrape up to its lift.
+        clean = _commands(self._q2_stock("CLEAR_NOZZLE"))
+        wipe_start, scrape_start = clean.index("M204 S5000"), clean.index("G1 X125 F15000")
+        lift = clean.index("G1 Z30 F900") + 1
+        self.assertEqual(_moves("\n".join(mine("_VO_START_PRE_SCRAPE_WIPE"))),
+                         _moves("\n".join(clean[wipe_start:scrape_start])))
+        scrape = _moves("\n".join(mine("_VO_REAR_BED_SCRAPE")))
+        start = scrape.index("G1 X125 F15000")
+        self.assertEqual(scrape[:start], ["M204 S5000"])
+        stock_scrape = _moves("\n".join(clean[scrape_start:lift + 1]))
+        self.assertEqual(scrape[start:start + len(stock_scrape) - 1], stock_scrape[:-1])
+        # Both then leave straight forward at QIDI's speed; this stops in front of the bed's rear edge.
+        leave = scrape[start + len(stock_scrape) - 1]
+        self.assertEqual(stock_scrape[-1], "G1 Y10 F18000")
+        self.assertRegex(leave, r"^G1 Y[\d.]+ F18000$")
+        self.assertLessEqual(float(leave.split()[1][1:]), km.print_max[1])
+
+        # QIDI's pause and resume wipe, from the chute to the wiper's far end.
+        pause = _commands(self._q2_stock("PAUSE"))
+        first = pause.index("MOVE_TO_TRASH")
+        second = pause.index("MOVE_TO_TRASH", first + 1)
+        wipe = _moves("\n".join(pause[first + 1:second]))
+        self.assertEqual(_moves("\n".join(mine("_VO_WIPE_NOZZLE"))), wipe)
+        # The chute drop leaves the chute and goes back in as that wipe does with QIDI's second MOVE_TO_TRASH.
+        drop = mine("_VO_CHUTE_DROP")
+        self.assertEqual(_moves("\n".join(drop)), [wipe[0], wipe[-1]])
+        self.assertEqual(drop[drop.index(pause[second - 1]) + 1], f"OPTIMIZED_{pause[second]}")
+
+    def test_q2_pause_is_qidis_without_the_box_feeder_step(self):
+        # QIDI's last step names the feeder "box_stepper slotN", which Klipper's SET_STEPPER_ENABLE does not know.
+        stock = _commands(self._q2_stock("PAUSE"))
+        feeder = next(index for index, line in enumerate(stock) if "set slot_sync" in line)
+        self.assertEqual(len(stock) - feeder, 5)
+        self.assertIn("SET_STEPPER_ENABLE STEPPER='box_stepper '{slot_sync} enable=0", stock[feeder:])
+        compat = PRINTER_MACRO_ROOT / "q2/stock_compat.cfg"
+        mine = _commands(self._section_gcode(compat, "gcode_macro PAUSE"))
+        # Neither the lift nor the park to QIDI's clear position starts from a position a stopped home made up, and
+        # the chute moves after them are absolute whether or not the park ran.
+        guard = ' and not printer["gcode_macro _vo_printer"].homing_positions_unknown %}'
+        guarded = [index for index, line in enumerate(mine) if line.endswith(guard)]
+        self.assertEqual([mine[index].split()[2] for index in guarded], ['"z"', '"xy"'])
+        for index in guarded:
+            mine[index] = mine[index].replace(guard, " %}")
+        self.assertEqual(mine.pop(guarded[1] - 1), "G90")
+        self.assertEqual(mine, stock[:feeder] + stock[-1:])
+        # QIDI's timelapse.cfg pauses through the name the PAUSE section renames Klipper's to.
+        section = compat.read_text(encoding="utf-8").split("[gcode_macro PAUSE]\n")[1]
+        self.assertTrue(section.startswith("rename_existing: BASE_PAUSE\n"))
+
+    def test_q2_motion_macros_restore_what_they_change(self):
+        for name in ("nozzle_motion.cfg", "homing.cfg"):
+            lines = (PRINTER_MACRO_ROOT / "q2" / name).read_text(encoding="utf-8").splitlines()
+            for section, header, end in iter_sections(lines):
+                body = _commands("\n".join(line for _, line in extract_gcode_lines(lines, header + 1, end)))
+                with self.subTest(section=section):
+                    saved = [line for line in body if line.startswith("SAVE_GCODE_STATE")]
+                    for line in saved:
+                        self.assertEqual(body[-1], line.replace("SAVE_", "RESTORE_"))
+                    accel = [line for line in body if line.startswith(("M204", "SET_VELOCITY_LIMIT"))]
+                    # QIDI's own cut and chute leave their acceleration and modes for QIDI's callers, as stock does.
+                    if accel and section.startswith("gcode_macro _VO"):
+                        self.assertIn("{% set saved_accel = printer.toolhead.max_accel|float %}", body)
+                        self.assertEqual(accel[-1], "SET_VELOCITY_LIMIT ACCEL={saved_accel}")
+                    modes = [line for line in body if line in ("G90", "G91")]
+                    if "G91" in modes and not saved:
+                        self.assertEqual(modes[-1], "G90")
+
+    def test_q2_homing_follows_qidis_q2_sequence(self):
+        path = PRINTER_MACRO_ROOT / "q2/homing.cfg"
+        for axis in ("X", "Y"):
+            with self.subTest(axis=axis):
+                stock = _commands(self._q2_stock(f"_HOME_{axis}"))
+                home = _commands(self._section_gcode(path, f"gcode_macro _VO_HOME_{axis}_AND_BACKOFF"))
+                backoff = [line for line in stock[stock.index(f"G28.6245197 {axis}"):] if line.startswith("G")]
+                self.assertEqual([line for line in home[home.index(f"G28.6245197 {axis}"):] if line.startswith("G")],
+                                 backoff)
+        profile = (PRINTER_MACRO_ROOT / "q2/printer_profile.cfg").read_text(encoding="utf-8")
+        current = float(re.search(r"^variable_xy_homing_current: *([\d.]+)$", profile, re.M).group(1))
+        for name in ("_HOME_X", "_HOME_Y"):
+            with self.subTest(macro=name):
+                self.assertEqual(current, float(re.search(r"\{% set HOME_CUR = ([\d.]+) %\}", self._q2_stock(name)).group(1)))
+        stock_override = _commands(self._section_gcode(
+            NEWEST_STOCK["q2"] / "config/klipper-macros-qd/gcode_macro.cfg", "homing_override"))
+        # The full home waits as QIDI's does before homing X and Y.
+        prep = _commands(self._section_gcode(path, "gcode_macro _VO_PREP_XY_HOME"))
+        self.assertEqual([line for line in prep if line.startswith("G4")],
+                         [line for line in stock_override[:stock_override.index("_HOME_XY")] if line.startswith("G4")])
+        z_home = stock_override.index("G28.6245197 Z")
+        self.assertEqual(next(line for line in reversed(stock_override[:z_home]) if line in ("G90", "G91")), "G91")
+        z_raw = _commands(self._section_gcode(path, "gcode_macro _VO_HOME_Z_FROM_SAFE_POINT_RAW"))
+        self.assertEqual([line for line in z_raw[z_raw.index("G28.6245197 Z") + 1:] if line.startswith("G")],
+                         ["G91", stock_override[z_home + 1], "G90"])
+        # The move to the Z-home point runs at QIDI's speed for it.
+        to_point = next(line for line in reversed(stock_override[:z_home]) if line.startswith("G1 X"))
+        self.assertEqual(float(re.search(r"^variable_move_to_z_travel_speed_xy: *([\d.]+)$", profile, re.M).group(1)),
+                         float(re.search(r"\sF([\d.]+)$", to_point).group(1)))
+
+        # Both of QIDI's X/Y homes run _HOME_XY, which homes Y, X and Y again.
+        self.assertEqual(stock_override.count("_HOME_XY"), 2)
+        order = [line.replace("_HOME_", "_VO_HOME_") + "_AND_BACKOFF" for line in _commands(self._q2_stock("_HOME_XY"))]
+        override = self._section_gcode(path, "homing_override")
+        for branch, after in (("{% if full_home or z_needs_full %}", "{% if xy_home %}"),
+                              ("{% if xy_home %}", "{% if y_only %}")):
+            with self.subTest(branch=branch):
+                block = override[override.index(branch):override.index(after)]
+                self.assertEqual([line for line in _commands(block) if re.fullmatch(r"_VO_HOME_[XY]_AND_BACKOFF", line)],
+                                 order)
+
+    def test_q2_globals_and_pause_state_follow_stock(self):
+        km = self._km_globals("q2")
+        chute = _commands(self._q2_stock("MOVE_TO_TRASH"))
+        self.assertEqual({float(x) for x in re.findall(r"^G1 X([\d.]+) F20000$", "\n".join(chute), re.M)}, {km.park_x})
+        self.assertEqual({float(y) for y in re.findall(r"^G1 Y([\d.]+) F1500$", "\n".join(chute), re.M)}, {km.park_y})
+        stock = (NEWEST_STOCK["q2"] / "config/klipper-macros-qd/gcode_macro.cfg").read_text(encoding="utf-8")
+        limits = [float(re.search(rf"^variable_max_{axis}_position: *([\d.]+)", stock, re.M).group(1)) for axis in "xy"]
+        self.assertEqual(km.print_max, tuple(limits))
+        profile = (PRINTER_MACRO_ROOT / "q2/printer_profile.cfg").read_text(encoding="utf-8")
+        centre = [float(re.search(rf"^variable_bed_center_{axis}: *([\d.]+)$", profile, re.M).group(1)) for axis in "xy"]
+        self.assertEqual(centre, [limit / 2 for limit in limits])
+        # The default shapers are the ones QIDI's Q2 saves in printer.cfg.
+        saved_config = (NEWEST_STOCK["q2"] / "config/printer.cfg").read_text(encoding="utf-8")
+        self.assertEqual(dict(re.findall(r'^variable_default_(shaper_\w+): "?([^"\n]+)"?$', profile, re.M)),
+                         dict(re.findall(r"^#\*# (shaper_\w+) = (\S+)$", saved_config, re.M)))
+        self.assertIn(f"position.y) > {km.print_max[1]:g}", "\n".join(chute))
+        for axis, value in (("X", km.park_x), ("Y", km.park_y), ("X", km.print_max[0]), ("Y", km.print_max[1])):
+            low, high = TRAVEL["q2"][axis]
+            self.assertTrue(low <= value <= high, f"{axis}{value:g}")
+
+        # The state the error cancel restores is the one QIDI's PAUSE saves for the print.
+        saved = re.findall(r"^SAVE_GCODE_STATE NAME=(\w+)$", "\n".join(_commands(self._q2_stock("PAUSE"))), re.M)
+        self.assertEqual(re.search(r'^variable_pause_state: "(\w+)"$', profile, re.M).group(1), saved[0])
+
+    def test_q2_packs_leave_the_chute_as_qidis_q2_profile_does(self):
+        # After the wipe at the chute the packs come straight forward to the bed's rear edge, as QIDI's own OrcaSlicer
+        # Q2 profile does after TOOL_CHANGE_END.
+        km = _MacroRun("q2", _q2_status()).macro_variables("_km_globals")
+        self.assertEqual(km["print_max"][1], 270)
+        for pack in ("orcaslicer_gcode", "qidistudio_gcode"):
+            with self.subTest(pack=pack):
+                lines = (REPO_ROOT / pack / "q2/change_filament.gcode").read_text(encoding="utf-8").splitlines()
+                wiped = max(index for index, line in enumerate(lines) if line == "G1 Y287.5 F1500")
+                exits = [line for line in lines[wiped + 1:] if re.fullmatch(r"G1 Y[\d.]+( F\d+)?", line)]
+                self.assertEqual(exits, [f"G1 Y{km['print_max'][1]:g} F8000"] * 2)
+
+    def test_q2_compatibility_file_takes_qidis_heater_wait_and_mesh_clear(self):
+        # The slicer packs call these; QIDI's Q2 stock config lacks them, so they are the Plus 5's.
+        plus5 = NEWEST_STOCK["plus5"] / "config/klipper-macros-qd"
+        for name, stock in (("M109.1", plus5 / "heaters.cfg"), ("G29.0", plus5 / "qd_macro.cfg")):
+            with self.subTest(name=name):
+                bodies = [
+                    re.sub(r"\s+", "", "".join(_commands(self._section_gcode(path, f"gcode_macro {name}"))))
+                    for path in (PRINTER_MACRO_ROOT / "q2/stock_compat.cfg", stock)
+                ]
+                self.assertEqual(bodies[0], bodies[1])
+
+    def test_q2_slicer_moves_keep_off_the_cutter_and_enter_the_chute_at_qidis_speed(self):
+        km = self._km_globals("q2")
+        approach = max(float(feed) for feed in re.findall(
+            rf"^G1 Y{km.park_y:g} F(\d+)$", "\n".join(_commands(self._q2_stock("MOVE_TO_TRASH"))), re.M))
+        for path in iter_slicer_files(REPO_ROOT, "q2"):
+            # The packs move in absolute coordinates; a placeholder makes that axis unknown.
+            position, feed = {"X": None, "Y": None}, None
+            for line_number, command, segment, _ in iter_slicer_commands(path):
+                if command not in ("G0", "G1"):
+                    continue
+                where = f"{path.relative_to(REPO_ROOT)}:{line_number}: {segment}"
+                words = dict(re.findall(r"\b([XYF])(\S+)", segment))
+                literal = {axis: float(value) for axis, value in words.items() if re.fullmatch(r"-?[\d.]+", value)}
+                position.update({axis: literal.get(axis) for axis in words if axis in "XY"})
+                if "F" in words:
+                    feed = literal.get("F")
+                self.assertFalse(position["X"] is not None and position["X"] < Q2_CUTTER_CORNER_X
+                                 and position["Y"] is not None and position["Y"] < Q2_CUTTER_CORNER_Y, where)
+                if literal.get("Y") == km.park_y:
+                    self.assertTrue(feed is not None and feed <= approach, where)
+
+    @unittest.skipIf(jinja2 is None, "Jinja2 is not installed")
+    def test_q2_xy_moves_run_no_faster_than_qidis_q2_travel(self):
+        # The Q2 keeps QIDI's max_velocity, so its feed rates are the only limit on how fast these moves run.
+        xy_feed = re.compile(r"^G[0-3]\b(?=.*\s[XYIJ]\S).*\sF(\{[^{}]*\}|\S+)", re.I)
+        stock = [
+            float(match.group(1))
+            for path in sorted((NEWEST_STOCK["q2"] / "config/klipper-macros-qd").glob("*.cfg"))
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if (match := xy_feed.match(strip_gcode_comment(line).strip())) and re.fullmatch(r"[\d.]+", match.group(1))
+        ]
+        fastest = max(stock)
+        run = _MacroRun("q2", {})
+        moves = []
+
+        def follow(sequence, resolve):
+            # A move without F runs at the last one set; a move a macro inherits from its caller is checked there.
+            feed = "caller"
+            for where, line in sequence:
+                if not re.match(r"G[0-3](\s|$)", line, re.I):
+                    continue
+                word = re.search(r"\sF(\{[^{}]*\}|\S+)", line)
+                feed = resolve(word.group(1)) if word else feed
+                axes = set(re.findall(r"(?<=\s)([A-Za-z])(?=[-+\d.{\[])", line.upper())) - {"F", "P"}
+                # Only an extruder or Z move may keep its own speed; an F-only line sets the next X/Y move's.
+                if axes & set("XYIJ") or not axes & set("EZ"):
+                    if feed != "caller":
+                        moves.append((where, feed))
+
+        def literal(text):
+            # A feed capped at the filament's max volumetric speed runs no faster than the value it is capped from.
+            capped = re.fullmatch(r"\{min\(([\d.]+),.*\)\}", text)
+            return float(capped.group(1)) if capped else float(text) if re.fullmatch(r"[\d.]+", text) else None
+
+        for path in installed_macro_files("q2"):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            for _, header, end in iter_sections(lines):
+                gcode = extract_gcode_lines(lines, header + 1, end)
+                text = "\n".join(line for _, line in gcode)
+                aliases = {match.group("alias"): run.macro_variables(match.group("macro"))
+                           for match in MACRO_ALIAS_RE.finditer(text)}
+
+                def render(word, aliases=aliases):
+                    try:
+                        return float(run.env.from_string(word).render(printer=run.printer, **aliases))
+                    except (jinja2.TemplateError, ValueError):
+                        return None
+
+                follow([(f"{path.relative_to(REPO_ROOT)}:{number}: {line.strip()}", strip_gcode_comment(line).strip())
+                        for number, line in gcode], render)
+        for path in iter_slicer_files(REPO_ROOT, "q2"):
+            follow([(f"{path.relative_to(REPO_ROOT)}:{number}: {segment}", segment)
+                    for number, _, segment, _ in iter_slicer_commands(path)], literal)
+        self.assertTrue(moves)
+        for where, feed in moves:
+            with self.subTest(move=where):
+                self.assertIsNotNone(feed)
+                self.assertLessEqual(feed, fastest)
+
+    def _q2_stock(self, name):
+        return self._section_gcode(NEWEST_STOCK["q2"] / "config/klipper-macros-qd/gcode_macro.cfg", f"gcode_macro {name}")
+
+    def _km_globals(self, printer):
+        # A printer whose stock config has no _km_globals gets it from its compatibility file.
+        compat = PRINTER_MACRO_ROOT / printer / "stock_compat.cfg"
+        globals_path = compat if compat.exists() else NEWEST_STOCK[printer] / "config/klipper-macros-qd/globals.cfg"
+        globals_cfg = globals_path.read_text(encoding="utf-8")
+        km = types.SimpleNamespace(**{
+            name: float(re.search(rf"^variable_{name}: *([\d.]+)", globals_cfg, re.M).group(1))
+            for name in ("park_x", "park_y")
+        })
+        km.print_max = tuple(map(float, re.search(r"^variable_print_max: *\((\d+), *(\d+)\)", globals_cfg, re.M | re.I).groups()))
+        return km
+
     def test_printer_folders_define_the_same_sections(self):
-        # Driver sections only add options to the printer's own stock driver sections, which differ by printer.
-        # Bed screw positions are set up only for printers whose screws have been measured, and the mainboard
-        # temperature sensor only on the GD32F425 mainboards (not the Smart 5's). The hotend fan pin and mainboard fan
-        # speed settings are the Max 4's only.
+        # The bundle builder refuses printer folders whose sections differ, except those printer_macro_sections leaves
+        # out. Driver sections only add options to the printer's own stock driver sections, the mainboard
+        # temperature sensor is only on the GD32F425 mainboards whose firmware has been checked, and only the Q2 has
+        # a compatibility file, for the stock macros its firmware lacks.
+        validate_printer_macro_trees(load_package_manifest())
         mainboard_sensor = {"adc_temperature gd32f425", "temperature_sensor mainboard_mcu"}
         max4_only = {"vo_max4_fans"}
-        sections = {}
         for printer, stock_root in NEWEST_STOCK.items():
             stock = {
                 name.lower()
                 for name, _, _ in iter_sections((stock_root / "config/printer.cfg").read_text(encoding="utf-8").splitlines())
             }
-            names = [
+            names = {
                 name.lower()
                 for path in (PRINTER_MACRO_ROOT / printer).glob("*.cfg")
                 for name, _, _ in iter_sections(path.read_text(encoding="utf-8").splitlines())
-            ]
-            drivers = {name for name in names if name.startswith("tmc")}
+            }
             with self.subTest(printer=printer):
-                self.assertLessEqual(drivers, stock)
-            sections[printer] = sorted(name for name in names if name not in drivers and name != "screws_tilt_adjust"
-                                       and name not in mainboard_sensor and name not in max4_only)
+                self.assertEqual((PRINTER_MACRO_ROOT / printer / "stock_compat.cfg").exists(), printer == "q2")
+                self.assertLessEqual({name for name in names if name.startswith("tmc")}, stock)
+                self.assertEqual(mainboard_sensor <= names, printer not in ("smart5", "q2"))
+                self.assertEqual(max4_only <= names, printer == "max4")
+
+    def test_open_loop_printers_home_sensorless_without_closed_loop_commands(self):
+        for printer in ("plus5", "q2"):
             with self.subTest(printer=printer):
-                self.assertEqual(mainboard_sensor <= set(names), printer != "smart5")
-                self.assertEqual(max4_only <= set(names), printer == "max4")
-        self.assertEqual(sections["plus5"], sections["max4"])
-        self.assertEqual(sections["smart5"], sections["max4"])
+                self._assert_homes_sensorless(printer)
+
+    def _assert_homes_sensorless(self, printer):
+        text = "\n".join(path.read_text(encoding="utf-8") for path in (PRINTER_MACRO_ROOT / printer).glob("*.cfg"))
+        for command in ("ENFORCE_MODE", "SET_HOMING_MODE", "SET_HOMING_STATE", "cl_interface", "closed_loop"):
+            self.assertNotIn(command, text)
+
+        macros, duplicates = parse_macro_definitions(installed_macro_files(printer))
+        self.assertFalse(duplicates)
+        for axis in ("X", "Y"):
+            home = "\n".join(line for _, line in macros[f"_VO_HOME_{axis}_AND_BACKOFF"].gcode_lines)
+            self.assert_ordered(
+                home,
+                "SET_TMC_CURRENT STEPPER=stepper_x CURRENT={homing_current}",
+                "SET_TMC_CURRENT STEPPER=stepper_y CURRENT={homing_current}",
+                f"G28.6245197 {axis}",
+                'CURRENT={drivers["tmc2240 stepper_x"].run_current}',
+                'CURRENT={drivers["tmc2240 stepper_y"].run_current}',
+            )
+        homing_override = self._section_gcode(PRINTER_MACRO_ROOT / printer / "homing.cfg", "homing_override")
+        full_home = homing_override[:homing_override.index("{% if xy_home %}")]
+        self.assert_ordered(
+            full_home,
+            "_VO_PREP_XY_HOME SET_Z=1 MOVE_Z=5",
+            "_VO_HOME_Y_AND_BACKOFF",
+            "_VO_HOME_X_AND_BACKOFF",
+            "_VO_RESTORE_XY_HOMING_STATE",
+            "_VO_HOME_Z_FROM_SAFE_POINT_RAW",
+        )
+        # As on the Max 4, X and Y don't move before they home. Y homes once, or before and after X as QIDI's Q2 does.
+        self.assertEqual(full_home.count("_VO_HOME_Y_AND_BACKOFF"), 2 if printer == "q2" else 1)
+        prep = "\n".join(line for _, line in macros["_VO_PREP_XY_HOME"].gcode_lines)
+        self.assertNotRegex(prep, r"G[01] [^\n]*[XY]")
+        self.assertGreater(
+            homing_override.index("_VO_RESTORE_DEFAULT_ACCEL WARN=1"), homing_override.rindex("action_raise_error")
+        )
 
     def test_nozzle_moves_stay_inside_the_printers_travel(self):
         for printer, limits in TRAVEL.items():
@@ -155,6 +594,14 @@ class MacroContractTests(unittest.TestCase):
         for axis, value in re.findall(r"^variable_\w+_([xy]): (-?[\d.]+)$", profile, re.M):
             low, high = limits[axis.upper()]
             self.assertTrue(low <= float(value) <= high, f"{axis} {value}")
+        for path in iter_slicer_files(REPO_ROOT, printer):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                command = line.split(";")[0].strip()
+                if not command.startswith(("G0 ", "G1 ")):
+                    continue
+                for axis, value in re.findall(r"\b([XY])(-?\d+(?:\.\d+)?)\b", command):
+                    low, high = limits[axis]
+                    self.assertTrue(low <= float(value) <= high, f"{path.relative_to(REPO_ROOT)}: {line}")
 
     def test_phase_correction_area_stays_in_front_of_the_rear_limits(self):
         # Phase correction's strokes and the travel between them stay inside its calibration area. Its first travel
@@ -162,7 +609,7 @@ class MacroContractTests(unittest.TestCase):
         # rear window the toolhead is in, then to the calibration centre inside the area. On the Plus 5 the area ends
         # in front of the rear window behind Y320, on the Max 4 in front of those behind Y384 and Y399. The Smart 5's
         # X/Y drivers have no angle phase correction can read, so it is unavailable there and the Smart 5 sets no
-        # area.
+        # area. Neither does the Q2, which runs QIDI's Klipper.
         for printer, limits in REAR_LIMITS.items():
             with self.subTest(printer=printer):
                 options = {}
@@ -176,7 +623,7 @@ class MacroContractTests(unittest.TestCase):
                             option = re.match(r"^(\w+)\s*[:=]\s*(.*?)\s*$", line.split("#")[0])
                             if option:
                                 options[option.group(1)] = option.group(2)
-                if printer == "smart5":
+                if printer in ("smart5", "q2"):
                     self.assertNotIn("calibration_area", options)
                     continue
                 x0, y0, x1, y1 = map(float, options["calibration_area"].split(","))
@@ -194,12 +641,9 @@ class MacroContractTests(unittest.TestCase):
                 self._assert_rear_moves_inside(printer, limits)
 
     def _assert_rear_moves_inside(self, printer, limits):
-        globals_cfg = (NEWEST_STOCK[printer] / "config/klipper-macros-qd/globals.cfg").read_text(encoding="utf-8")
-        km = types.SimpleNamespace(**{
-            name: float(re.search(rf"^variable_{name}: *([\d.]+)", globals_cfg, re.M).group(1))
-            for name in ("park_x", "park_y")
-        })
-        km.print_max = tuple(map(float, re.search(r"^variable_print_max: *\((\d+), *(\d+)\)", globals_cfg, re.M | re.I).groups()))
+        # Walks the printer's nozzle_motion.cfg and slicer packs with G0/G1 moves only. Not covered: homing.cfg,
+        # targets the common macros compute (Z homing point, staging moves, Z tilt probing), and G2/G3 arcs.
+        km = self._km_globals(printer)
         motion = PRINTER_MACRO_ROOT / printer / "nozzle_motion.cfg"
         bodies = {
             match.group(1): match.group(2)
@@ -210,7 +654,7 @@ class MacroContractTests(unittest.TestCase):
             )
         }
         # The strike runs only inside the cuts, where it is inlined above.
-        del bodies["_VO_CUTTER_STRIKE_MOTION"]
+        bodies.pop("_VO_CUTTER_STRIKE_MOTION", None)
         # Pure-motion entry points the common macros and slicer packs call.
         calls = {
             "VO_WIPE_NOZZLE_DROP": ["_VO_WIPE_NOZZLE", "_VO_CHUTE_DROP"],
@@ -283,18 +727,59 @@ class MacroContractTests(unittest.TestCase):
                     position = target
             return position
 
-        # Unknown, mid-bed, parked in the chute, and at the wipe's far end.
+        # Unknown, mid-bed, parked in the chute, at the wipe's far end, and where QIDI's Q2 rear scrape ends.
         center = km.print_max[0] / 2
-        wipe_end = {"max4": (180.0, km.park_y), "plus5": (140.0, km.park_y), "smart5": (66.0, km.park_y)}[printer]
-        starts = (None, (center, center), (km.park_x, km.park_y), wipe_end)
+        left_behind = {
+            "max4": [(180.0, km.park_y)],
+            "plus5": [(140.0, km.park_y)],
+            "smart5": [(66.0, km.park_y)],
+            "q2": [(140.0, km.park_y), (164.0, 283.0), (180.0, 283.0)],
+        }[printer]
+        starts = (None, (center, center), (km.park_x, km.park_y), *left_behind)
         for name in bodies:
             for start in starts:
                 with self.subTest(macro=name, start=start):
                     run(name, bodies[name], start)
         for pack in (f"orcaslicer_gcode/{printer}", f"qidistudio_gcode/{printer}"):
             for path in sorted((REPO_ROOT / pack).glob("*.gcode")):
-                with self.subTest(file=f"{pack}/{path.name}"):
-                    run(path.name, path.read_text(encoding="utf-8"), None)
+                # A move that sets only X or only Y needs a known start, so each pack starts where the macros leave
+                # the toolhead.
+                for start in starts[1:]:
+                    with self.subTest(file=f"{pack}/{path.name}", start=start):
+                        run(path.name, path.read_text(encoding="utf-8"), start)
+
+    def test_q2_slicer_packs_take_the_plus5_files_and_placeholders(self):
+        # A slicer profile written for the Plus 5 packs fills the Q2's. QIDI's Q2 has no nozzle-temperature Z
+        # compensation, and Klipper's CLEAR_PAUSE leaves RESUME_PRINT's etemp from the last pause.
+        placeholder = re.compile(r"\{[^}]*\}|\[[^\]]*\]")
+        for printer in ("plus5", "q2"):
+            # Each slicer writes its conditions in its own syntax, but both packs make the same moves.
+            for path in sorted((REPO_ROOT / "orcaslicer_gcode" / printer).glob("*.gcode")):
+                moves = [
+                    [segment for _, command, segment, _ in iter_slicer_commands(pack_path) if command in ("G0", "G1")]
+                    for pack_path in (path, REPO_ROOT / "qidistudio_gcode" / printer / path.name)
+                    if pack_path.exists()
+                ]
+                with self.subTest(printer=printer, file=path.name):
+                    self.assertEqual(moves[-1], moves[0])
+        for pack in ("orcaslicer_gcode", "qidistudio_gcode"):
+            plus5, q2 = REPO_ROOT / pack / "plus5", REPO_ROOT / pack / "q2"
+            self.assertEqual(sorted(path.name for path in q2.glob("*")), sorted(path.name for path in plus5.glob("*")))
+            for path in sorted(plus5.glob("*.gcode")):
+                with self.subTest(file=f"{pack}/q2/{path.name}"):
+                    texts = (path.read_text(encoding="utf-8"), (q2 / path.name).read_text(encoding="utf-8"))
+                    names = [
+                        {name for match in placeholder.findall(text) for name in re.findall(r"[A-Za-z_]\w*", match)}
+                        for text in texts
+                    ]
+                    self.assertEqual(names[1], names[0])
+                    self.assertNotIn("M1006", texts[1])
+            self.assert_ordered(
+                (q2 / "start.gcode").read_text(encoding="utf-8"),
+                "CLEAR_PAUSE\n",
+                "SET_GCODE_VARIABLE MACRO=RESUME_PRINT VARIABLE=etemp VALUE=0\n",
+                "M109 S[nozzle_temperature_initial_layer]",
+            )
 
     def test_macros_do_not_copy_large_status_objects(self):
         # Klipper deep-copies an object's whole status on a macro's first read of it, on its main
@@ -336,12 +821,21 @@ class MacroContractTests(unittest.TestCase):
                     with self.subTest(printer=printer, file=path.name, forbidden=forbidden):
                         self.assertNotIn(forbidden, text)
 
+    def assert_ordered(self, text: str, *needles: str):
+        position = -1
+        for needle in needles:
+            next_position = text.index(needle, position + 1)
+            self.assertGreater(next_position, position, needle)
+            position = next_position
+
     def _macro_gcode(self, name: str) -> str:
         macro = self.macros[name]
         return "\n".join(line for _, line in macro.gcode_lines)
 
     def _expand_cutter_strike(self, path, text: str) -> str:
         """Inlines _VO_CUTTER_STRIKE as what it runs: the printer's strike macro, then the move off the cutter."""
+        if "_VO_CUTTER_STRIKE " not in text:
+            return text
         strike = [line.strip() for line in self._section_gcode(path, "gcode_macro _VO_CUTTER_STRIKE_MOTION").splitlines()]
 
         def inline(match):
@@ -356,3 +850,251 @@ class MacroContractTests(unittest.TestCase):
             if section_name.lower() == name.lower():
                 return "\n".join(line for _, line in extract_gcode_lines(lines, header_index + 1, end_index))
         self.fail(f"Missing section [{name}] in {path}")
+
+
+class _MacroRun:
+    """Runs G-code through a printer's installed macros as Klipper does: a macro renders when it runs, against the
+    state left by the commands before it. Commands written here and macros named in `expand` run; every other
+    command is recorded, and the few that change the state these checks read are applied."""
+
+    def __init__(self, printer, status, expand=()):
+        firmware = next(item for item in load_package_manifest().printers if item.id == printer).firmware[0]
+        files, deleted, texts = stock_and_installed_files(printer, firmware)
+        self.macros, _ = parse_macro_definitions(files, excluded_sections=deleted, texts=texts)
+        self.status = status
+        self.expand = {name.upper() for name in expand}
+        self.variables = {}
+        self.output = []
+        self.env = jinja2.Environment("{%", "%}", "{", "}", extensions=["jinja2.ext.do"])
+        run = self
+
+        class Printer(dict):
+            def __getitem__(self, name):
+                if name.lower().startswith("gcode_macro "):
+                    return run.macro_variables(name.split(None, 1)[1])
+                return run.status[name]
+
+        self.printer = Printer()
+
+    def macro_variables(self, name):
+        key = name.upper()
+        if key not in self.variables:
+            self.variables[key] = {
+                option[len("variable_"):]: self._literal(value)
+                for option, value in self.macros[key].options
+                if option.startswith("variable_")
+            }
+        return self.variables[key]
+
+    @staticmethod
+    def _literal(value):
+        try:
+            return ast.literal_eval(value)
+        except (SyntaxError, ValueError):
+            return value
+
+    @staticmethod
+    def _params(command, raw):
+        if re.fullmatch(r"[A-Z]\d+(\.\d+)?", command):
+            return {word[0].upper(): word[1:] for word in raw.split()}
+        return {key.upper(): value for key, _, value in (word.partition("=") for word in shlex.split(raw))}
+
+    def run(self, script, top=True):
+        for line in script.splitlines():
+            line = strip_gcode_comment(line).strip()
+            if not line:
+                continue
+            command, _, raw = line.partition(" ")
+            key, params = command.upper(), self._params(command.upper(), raw)
+            if key in self.macros and (top or key in self.expand):
+                self._run_macro(key, params, raw)
+            else:
+                self.output.append(line)
+                self._apply(key, params)
+        return self
+
+    def _run_macro(self, key, params, raw):
+        body = "\n".join(strip_gcode_comment(line).strip() for _, line in self.macros[key].gcode_lines)
+        context = dict(self.macro_variables(key))
+        context.update(
+            printer=self.printer,
+            params=params,
+            rawparams=raw,
+            action_respond_info=lambda message: self.output.append(f"// {message}") or "",
+            action_raise_error=lambda message: (_ for _ in ()).throw(AssertionError(message)),
+        )
+        self.run(self.env.from_string(body).render(context), top=False)
+
+    def _apply(self, key, params):
+        if key == "SET_GCODE_VARIABLE":
+            variables = self.macro_variables(params["MACRO"])
+            # Klipper refuses a variable the macro does not declare.
+            if params["VARIABLE"].lower() not in variables:
+                raise AssertionError(f"{params['MACRO']} has no variable {params['VARIABLE']}")
+            variables[params["VARIABLE"].lower()] = ast.literal_eval(params["VALUE"])
+        elif key == "SET_GCODE_OFFSET":
+            origin = self.status["gcode_move"]["homing_origin"]
+            if "Z" in params:
+                origin["z"] = float(params["Z"])
+            origin["z"] += float(params.get("Z_ADJUST", 0))
+        elif key in ("SAVE_VARIABLE", "_VO_SAVE_VARIABLE_BASE"):
+            self.status["save_variables"]["variables"][params["VARIABLE"]] = ast.literal_eval(params["VALUE"])
+        elif key == "SET_HEATER_TEMPERATURE":
+            heater = params["HEATER"] if params["HEATER"] in ("extruder", "heater_bed") else f"heater_generic {params['HEATER']}"
+            self.status[heater]["target"] = float(params["TARGET"])
+
+    def commands(self, name):
+        return [self._params(name, line.partition(" ")[2]) for line in self.output if line.split(" ")[0] == name]
+
+
+def _q2_status(z_offset=-0.05, **heaters):
+    status = {
+        "toolhead": {"extruder": "extruder", "homed_axes": "xyz", "estimated_print_time": 0.0,
+                     "axis_maximum": {"x": 275.0, "y": 295.0, "z": 265.0},
+                     "position": {"x": 135.0, "y": 135.0, "z": 10.0, "e": 0.0}},
+        "gcode_move": {"homing_origin": {"z": 0.0}, "position": {"x": 135.0, "y": 135.0, "z": 10.0}},
+        "save_variables": {"variables": {"z_offset": z_offset, "box_count": 0, "enable_box": 0}},
+        "configfile": {"settings": {"idle_timeout": {"timeout": 43200}}},
+        "pause_resume": {"is_paused": False},
+        "print_stats": {"state": "printing", "filename": "test.gcode"},
+        "heaters": {"available_heaters": ["heater_bed", "extruder", "heater_generic chamber"]},
+        "fan_generic chamber_circulation_fan": {"speed": 0.0},
+        "vo_print_offset": {"file_z_adjust": 0.0},
+    }
+    for heater in ("extruder", "heater_bed", "heater_generic chamber"):
+        target, temperature = heaters.get(heater.split()[-1], (0.0, 25.0))
+        status[heater] = {"target": target, "temperature": temperature}
+    return status
+
+
+@unittest.skipIf(jinja2 is None, "Jinja2 is not installed")
+class RetainedFilamentReuseTest(unittest.TestCase):
+    """A print start reuses the loaded filament only when the slot still holds the filament the last print left."""
+
+    def start(self, slot_filament, retained):
+        status = _q2_status()
+        status["vo_macro_status"] = {"box_available": True}
+        status["box_extras"] = {}
+        status["filament_switch_sensor filament_switch_sensor"] = {"filament_detected": True}
+        status.setdefault("save_variables", {}).setdefault("variables", {}).update(
+            vo_keep_loaded_between_prints=1, enable_box=1, box_count=1, retained_tool_ready=1, retained_slot="slot0",
+            retained_filament_id=retained, retained_vendor_id=0, filament_slot0=slot_filament, vendor_slot0=0,
+            slot_sync="slot0", value_t0="slot0")
+        run = _MacroRun("q2", status)
+        return run.run("OPTIMIZED_START_PRINT_FILAMENT_PREP EXTRUDER=0 FIRSTLAYERTEMP=250 PURGETEMP=270 BEDTEMP=80").output
+
+    def test_same_filament_is_reused_whether_its_id_is_a_name_or_a_number(self):
+        for slot_filament, retained in (("QFG90", "QFG90"), (18, "18")):
+            with self.subTest(slot_filament=slot_filament, retained=retained):
+                output = self.start(slot_filament, retained)
+                self.assertFalse([line for line in output if line.startswith("BOX_PRINT_START")])
+                self.assertIn(f"SAVE_VARIABLE VARIABLE=retained_filament_id VALUE='\"{slot_filament}\"'", output)
+
+    def test_a_different_filament_in_the_slot_is_loaded_fresh(self):
+        # A retained id saved as a number, as releases before 26.11.22.3 saved it, is loaded fresh once.
+        for slot_filament, retained in (("QFG90", "QFA90"), ("QFG90", 0), (18, 19), (18, 18)):
+            with self.subTest(slot_filament=slot_filament, retained=retained):
+                self.assertTrue([line for line in self.start(slot_filament, retained) if line.startswith("BOX_PRINT_START")])
+
+
+def _leaves_absolute(gcode):
+    """Where gcode leaves the chute through the shared exit in absolute mode: a home may run in relative mode."""
+    commands = _commands(gcode)
+    start = commands.index("_VO_LEAVE_CHUTE")
+    assert commands[start - 1] == "G90", commands[start - 1:start + 1]
+    return start
+
+
+@unittest.skipIf(jinja2 is None, "Jinja2 is not installed")
+class ChuteExitTest(unittest.TestCase):
+    """The Q2's chute is a pocket behind the bed that the toolhead leaves only straight forward."""
+
+    def leave(self, printer, x, y, homed="xyz"):
+        status = _q2_status()
+        status["toolhead"]["homed_axes"] = homed
+        status["gcode_move"]["position"].update(x=x, y=y)
+        return _MacroRun(printer, status).run("_VO_LEAVE_CHUTE").output
+
+    def test_nothing_moves_in_front_of_the_chute(self):
+        self.assertEqual(self.leave("q2", 85.0, 270.0), [])
+
+    def test_every_printer_comes_forward_to_the_beds_rear_edge(self):
+        for printer in ("max4", "plus5", "smart5", "q2"):
+            with self.subTest(printer=printer):
+                km = _MacroRun(printer, _q2_status()).macro_variables("_km_globals")
+                self.assertEqual(self.leave(printer, 85.0, 400.0),
+                                 [f"G1 Y{km['print_max'][1]:g} F{km['travel_speed_xy']:g}"])
+
+    def test_z_home_travel_leaves_the_chute_first(self):
+        homing = (REPO_ROOT / "installer/klipper/printers/q2/homing.cfg").read_text(encoding="utf-8")
+        z_raw = homing.split("[gcode_macro _VO_HOME_Z_FROM_SAFE_POINT_RAW]")[1].split("\n[")[0]
+        self.assertLess(_leaves_absolute(z_raw), _commands(z_raw).index("_VO_MOVE_TO_Z_HOME_POINT"))
+
+    def test_a_lone_x_home_leaves_the_chute_first(self):
+        homing = (REPO_ROOT / "installer/klipper/printers/q2/homing.cfg").read_text(encoding="utf-8")
+        x_only = homing.split("{% if x_only %}")[1].split("{% endif %}")[0]
+        self.assertLess(_leaves_absolute(x_only), _commands(x_only).index("_VO_HOME_X_AND_BACKOFF"))
+
+
+@unittest.skipIf(jinja2 is None, "Jinja2 is not installed")
+class Q2StockCompatibilityRunTest(unittest.TestCase):
+    """The Q2's stock config lacks the macro library the common macros and QIDI's own Q2 macros meet in, so its
+    compatibility file stands in for it. These run both through it."""
+
+    WAIT = ("_GCODE_WAIT_WRAPPER", "_GCODE_WAIT_WRAPPER_INNER", "SET_HEATER_TEMPERATURE_SCALED")
+    OFFSET = ("SET_ZOFFSET", "SAVE_ZOFFSET", "_KM_APPLY_PRINT_OFFSET", "M1002", "SAVE_VARIABLE", "PRINT_END",
+              "CANCEL_PRINT")
+    # A Valve Oil print captures the saved offset, applies it, is baby-stepped, and ends in QIDI's PRINT_END.
+    VALVE_OIL_PRINT = "M1002 R1\nM1002 A1\nSET_GCODE_OFFSET Z_ADJUST=-0.02\nPRINT_END"
+    # QIDI's PRINT_START zeroes the offset well before it applies the saved one.
+    QIDI_PRINT_CANCELLED_EARLY = "SET_GCODE_OFFSET Z=0 MOVE=0\nCANCEL_PRINT"
+
+    def test_heating_waits_for_a_target_set_in_the_same_command(self):
+        run = _MacroRun("q2", _q2_status(), self.WAIT).run('VO_WAIT_HOTEND S=220')
+        self.assertEqual(run.status["extruder"]["target"], 220.0)
+        waits = run.commands("TEMPERATURE_WAIT")
+        self.assertEqual(len(waits), 1, run.output)
+        self.assertEqual((waits[0]["SENSOR"], float(waits[0]["MINIMUM"])), ("extruder", 219.0))
+
+    def test_lowering_a_target_does_not_wait(self):
+        run = _MacroRun("q2", _q2_status(extruder=(250.0, 250.0)), self.WAIT).run("VO_WAIT_HOTEND S=220")
+        self.assertEqual(run.status["extruder"]["target"], 220.0)
+        self.assertEqual(run.commands("TEMPERATURE_WAIT"), [])
+
+    def test_chamber_request_above_qidis_limit_heats_and_waits_within_it(self):
+        run = _MacroRun("q2", _q2_status(), self.WAIT).run("VO_WAIT_CHAMBER S=70")
+        self.assertEqual(run.status["heater_generic chamber"]["target"], 65.0)
+        waits = run.commands("TEMPERATURE_WAIT")
+        self.assertEqual(len(waits), 1, run.output)
+        self.assertLessEqual(float(waits[0]["MINIMUM"]), 63.0)
+
+    def test_valve_oil_print_offset_is_applied_by_the_next_qidi_print(self):
+        run = _MacroRun("q2", _q2_status(z_offset=-0.05), self.OFFSET).run(self.VALVE_OIL_PRINT)
+        self.assertAlmostEqual(run.status["save_variables"]["variables"]["z_offset"], -0.07)
+        run.run("PRINT_START BED=60 HOTEND=220")
+        self.assertAlmostEqual(run.status["gcode_move"]["homing_origin"]["z"], -0.07)
+        self.assertEqual(run.macro_variables("_km_apply_print_offset")["print_offset_applied"], 1)
+
+    def test_touchscreen_rezero_is_applied_by_the_next_qidi_print(self):
+        run = _MacroRun("q2", _q2_status(z_offset=-0.05), self.OFFSET).run(self.VALVE_OIL_PRINT)
+        run.run("M4029")
+        self.assertEqual(run.status["save_variables"]["variables"]["z_offset"], 0)
+        run.run("PRINT_START BED=60 HOTEND=220")
+        self.assertEqual(run.status["gcode_move"]["homing_origin"]["z"], 0.0)
+        self.assertEqual(run.macro_variables("_km_apply_print_offset")["print_offset_applied"], 1)
+
+    def test_qidi_print_cancelled_before_its_offset_is_applied_keeps_the_saved_offset(self):
+        for end in ("PRINT_END", "CANCEL_PRINT", "VO_CANCEL_PRINT_ON_ERROR"):
+            with self.subTest(end=end):
+                run = _MacroRun("q2", _q2_status(z_offset=-0.05), self.OFFSET)
+                run.run("PRINT_START BED=60 HOTEND=220\nSET_GCODE_OFFSET Z_ADJUST=-0.02")
+                ended = len(run.output)
+                run.run(end)
+                saved = run.status["save_variables"]["variables"]["z_offset"]
+                # An error cancel saves nothing and only drops the bed, as on the other printers.
+                self.assertAlmostEqual(saved, -0.05 if end == "VO_CANCEL_PRINT_ON_ERROR" else -0.07)
+                if end == "VO_CANCEL_PRINT_ON_ERROR":
+                    self.assertEqual([line for line in run.output[ended:] if line.split()[0] in ("G0", "G1")],
+                                     ["G1 Z50.0 F600"])
+                run.run(self.QIDI_PRINT_CANCELLED_EARLY)
+                self.assertAlmostEqual(run.status["save_variables"]["variables"]["z_offset"], saved)

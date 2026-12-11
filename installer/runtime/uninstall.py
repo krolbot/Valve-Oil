@@ -186,6 +186,8 @@ def run_uninstall(
             # An earlier release's uninstall removed only the state's YAML copy.
             remove_stale_record(state_path)
             _remove_update_check(paths=paths, reporter=reporter, input_stream=input_stream, environ=env, run=run)
+            # A boot partition an earlier uninstall left partly written, or a record of QIDI's it kept, is seen to.
+            boot_logo.uninstall(paths, reporter=reporter, environ=env, input_stream=input_stream, run=run)
         reporter.emit_nothing_to_uninstall()
         reporter.debug(event="uninstall.complete", action="nothing-to-uninstall")
         return UninstallResult(

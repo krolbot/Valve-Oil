@@ -40,7 +40,7 @@ Each Valve Oil release pins the version of every add-on it offers. When you inst
 
 `relink` is for Obico. See [Changing the server or unlinking](#changing-the-server-or-unlinking).
 
-Installing add-ons from Fluidd or Valve Oil UI doesn't need the [`qidi` password](install.md#the-qidi-password). Over SSH, `addons.sh` asks for it when it isn't QIDI's default.
+Installing add-ons from Fluidd or Valve Oil UI doesn't need the [`qidi` password](install.md#the-qidi-password). Over SSH, `addons.sh` asks for it when it isn't QIDI's default. On the Q2 it asks for the [`mks` password](install.md#the-qidi-password) instead.
 
 ## OctoEverywhere
 
@@ -142,7 +142,7 @@ You need a ZeroTier account. ZeroTier's licence lets you use the build Valve Oil
 
 Installing ZeroTier needs the printer to be online. Valve Oil downloads ZeroTier from `download.zerotier.com` and checks it's exactly the file this release names. It takes under a minute.
 
-ZeroTier needs Linux's `tun` driver, which QIDI's kernel doesn't include, so Valve Oil brings its own build for the kernels of the QIDI firmware it supports. On any other kernel, the install is refused, or ZeroTier doesn't start until a Valve Oil release supports it.
+ZeroTier needs Linux's `tun` driver, which QIDI's kernel doesn't include, so Valve Oil brings its own build for the kernels of the Max 4, Plus 5, Smart 5, and Q2 firmware it supports. On the Q2, each boot that loads the driver is a trial: if the printer restarts before ZeroTier comes online on a network, or no network is joined within an hour, ZeroTier isn't started on later boots until you delete the file its service log names, as root [through `mks`](install.md#the-qidi-password), since `qidi` can't use `sudo` on the Q2. On any other kernel, the install is refused, or ZeroTier doesn't start until a Valve Oil release supports it.
 
 ### Joining a network
 

@@ -101,7 +101,7 @@ Outside a print, run `VO_STEP_LOSS_CORRECT` to correct the position after a slip
 
 ## Input shaper calibration
 
-Input shaper calibration, from `SHAPER_CALIBRATE` in the console or the printer's screen, runs the newer resonance test from upstream Klipper. It adds a slow back-and-forth on top of QIDI's shaking, which gives steadier results on a printer with some friction in its rails or belts. On a printer in good shape both tests give about the same answer. Valve Oil UI runs input shaper calibration from [Shake&Tune](#shaketune)'s input shaper on Tune → Motion, which draws each shaper's effect and applies the one you choose.
+Input shaper calibration, from `SHAPER_CALIBRATE` in the console or the printer's screen, runs the newer resonance test from upstream Klipper. It adds a slow back-and-forth on top of QIDI's shaking, which gives steadier results on a printer with some friction in its rails or belts. On a printer in good shape both tests give about the same answer. Valve Oil UI runs input shaper calibration from [Shake&Tune](#shaketune)'s input shaper on Tune → Motion, which uses and saves the low vibrations shaper for each axis and draws each shaper's effect.
 
 **What's different:**
 
@@ -109,6 +109,7 @@ Input shaper calibration, from `SHAPER_CALIBRATE` in the console or the printer'
 - The console says which test ran.
 - With [Valve Oil's Klipper](klipper.md), the console names the fans running when the test starts, for example `Fans running: cooling_fan, hotend_fan.` Their vibration can show up in the result. Turn them off, or let the nozzle cool for the hotend fan, and run the test again. Fans that run whenever the motors are on, such as the mainboard fan, aren't named.
 - On the Plus 5 and Smart 5 the newer test shakes a little less hard, to stay within what the printer's motors can do. The console says `ACCEL_PER_HZ lowered from 150 to 147` on the Plus 5 or `ACCEL_PER_HZ lowered from 150 to 94` on the Smart 5.
+- On the Q2, `SHAPER_CALIBRATE` keeps QIDI's 20 to 150 Hz range and shakes at 130 mm/s² per Hz instead of QIDI's 150, with either test, so the newer test stays within the Q2's `max_accel` of 20000: at 150 it would need 22900 mm/s². A `FREQ_END=` or `ACCEL_PER_HZ=` you add applies instead, and a newer test it takes above `max_accel` stops before the toolhead moves, as on the other printers. `TEST_RESONANCES` lowers it to 147, as on the Plus 5.
 
 To run QIDI's test instead, for example to compare the two:
 
@@ -124,7 +125,7 @@ For a single run, add these to `SHAPER_CALIBRATE` or `TEST_RESONANCES`:
 |---|---|---|
 | `SWEEPING_PERIOD=` | `1.2`, or `0` while `vo_resonance_sweep` is `0` | Seconds for each slow back-and-forth. `0` runs QIDI's test. |
 | `SWEEPING_ACCEL=` | `400` | Acceleration of the slow back-and-forth, in mm/s². |
-| `ACCEL_PER_HZ=` | `accel_per_hz` in `printer.cfg`, `150` on the Max 4 and Plus 5, lowered for the newer test on the Plus 5 and Smart 5 | How hard the toolhead shakes, in mm/s² per Hz tested. Applies to both tests. |
+| `ACCEL_PER_HZ=` | `accel_per_hz` in `printer.cfg`, `150` on the Max 4, Plus 5, and Q2, lowered for the newer test on the Plus 5, Smart 5, and Q2; the Q2's `SHAPER_CALIBRATE` uses `130` with either test | How hard the toolhead shakes, in mm/s² per Hz tested. Applies to both tests. |
 
 If you set `ACCEL_PER_HZ`, `SWEEPING_ACCEL`, or `FREQ_END` so high that the test would go over the printer's `max_accel`, it stops before the toolhead moves and says so. Lower one of them.
 
@@ -135,19 +136,21 @@ Valve Oil includes [Shake&Tune](https://github.com/Frix-x/klippain-shaketune)'s 
 | Command | What it measures | Takes about |
 |---|---|---|
 | `COMPARE_BELTS_RESPONSES` | Shakes the toolhead along each belt's direction and compares the two belts' resonances. Similar curves mean similar tension. | 5 minutes |
-| `AXES_SHAPER_CALIBRATION [AXIS=x\|y\|all]` | Input shaper calibration per axis, with the spectrum, each shaper's effect, and a damping ratio. | 2 minutes per axis |
+| `AXES_SHAPER_CALIBRATION [AXIS=x\|y\|all] [APPLY=1]` | Input shaper calibration per axis, with the spectrum, each shaper's effect, and a damping ratio. Then each measured axis uses its low vibrations shaper, and the shapers are saved to `printer.cfg` without restarting Klipper. `APPLY=0` leaves the shapers as they were. | 2 minutes per axis |
 | `CREATE_VIBRATIONS_PROFILE [MAX_SPEED=200] [SPEED_INCREMENT=2] [ACCEL=3000] [SIZE=100]` | Moves at a range of speeds and angles and shows where the printer vibrates most, to choose print speeds. Needs input shaping set up. | 15 to 30 minutes |
 | `AXES_MAP_CALIBRATION` | Moves X, Y, then Z up and works out how the accelerometer is mounted, as an `axes_map`. | 1 minute |
 | `EXCITATE_AXIS_AT_FREQ FREQUENCY= [AXIS=x\|y\|a\|b] [DURATION=30]` | Shakes at one frequency, to find what rattles. | as long as `DURATION` |
 | `VO_SHAKETUNE_HOLD AXIS=x\|y FREQUENCY= [DURATION=120]` | Shakes X or Y at one frequency from 5 Hz up to the resonance test's highest, at its acceleration per Hz. Valve Oil UI's Motion tab starts it as **Shake** and changes the frequency while it runs. It refuses during a print, and stops at `DURATION`, 2 minutes at most. | as long as `DURATION` |
 
-They take Shake&Tune's other parameters too, such as `FREQ_START`, `FREQ_END`, `HZ_PER_SEC`, `ACCEL_PER_HZ`, `Z_HEIGHT`, `TRAVEL_SPEED`, `MAX_SMOOTHING`, `SCV`, `MIN_SPEED` for the vibrations profile, and `X_POS` and `Y_POS` for `EXCITATE_AXIS_AT_FREQ`. The belt comparison and input shaper tests shake with [the same resonance test as input shaper calibration](#input-shaper-calibration), and lower `ACCEL_PER_HZ` the same way on the Plus 5 and Smart 5.
+They take Shake&Tune's other parameters too, such as `FREQ_START`, `FREQ_END`, `HZ_PER_SEC`, `ACCEL_PER_HZ`, `Z_HEIGHT`, `TRAVEL_SPEED`, `MAX_SMOOTHING`, `SCV`, `MIN_SPEED` for the vibrations profile, and `X_POS` and `Y_POS` for `EXCITATE_AXIS_AT_FREQ`. The belt comparison and input shaper tests shake with [the same resonance test as input shaper calibration](#input-shaper-calibration), and lower `ACCEL_PER_HZ` the same way on the Plus 5, Smart 5, and Q2, to 147 on the Q2 as on the Plus 5.
 
-**Results** are saved in `config/vo_shaketune/`, in a folder per tool, as data Valve Oil UI draws rather than images. The newest 10 of each tool are kept. A result opens under Motion's panel, with any warning the analysis gave. An input shaper result has an **Apply** button that sets the recommended shaper for its axis. The pending-changes notice then saves it to `printer.cfg`, as after `SHAPER_CALIBRATE`.
+**Results** are saved in `config/vo_shaketune/`, in a folder per tool, as data Valve Oil UI draws rather than images. The newest 10 of each tool are kept. Picking a tool on Motion shows its newest result where the live view was, with any warning the analysis gave, and its past runs to open. One input shaper calibration of both axes is one run.
+
+**Input shaper** shows at the top which shaper each axis uses and whether it's saved, then each axis's two recommendations. **For low vibrations** gives the cleanest walls, and a calibration uses it. **For performance** allows higher accelerations with a little more ringing. **Use** switches an axis to the other one and saves it to `printer.cfg` at once, without restarting Klipper. Saving writes any other calibration waiting for `SAVE_CONFIG` too.
 
 ### The live view
 
-While Motion is open on an idle printer, it shows the toolhead's accelerometer live: the spectrum of each axis, a waterfall of the last few seconds, each axis's signal and level, and the strongest resonances with their damping ratios. While a test runs, Motion draws the response as the sweep passes each frequency, or shows which speed, angle, or move is being measured. The test's own result replaces it when the analysis ends.
+While Motion's **Live** is open on an idle printer, it shows the toolhead's accelerometer live: the spectrum of X and Y, with **Sum** and Z a tap away, a waterfall of the last few seconds, each axis's signal and level, and the strongest resonances marked on the spectrum. The live view also shows while a test runs. Then Motion draws the response as the sweep passes each frequency, or shows which speed, angle, or move is being measured. The test's own result replaces it when the analysis ends.
 
 - **Tap test** needs no motion. Start it and knock the toolhead once, and Motion lists the resonances it rang at. It gives up after 15 seconds without a knock.
 - **Shake** holds X or Y at one frequency, and follows the slider while it runs, to find what rattles at a given frequency. It needs the printer homed, moves to the test point first, and stops when you press **Stop**, after 2 minutes, or when you close the page.
@@ -172,11 +175,11 @@ If you installed Shake&Tune yourself, the installer removes it and says so. That
 
 A stepper motor doesn't turn perfectly evenly. Within every 4 full steps (0.78 mm of belt on these printers) it runs a little ahead and a little behind, the same way each time. The toolhead picks that up as vibration at the motor's own frequencies, one cause of fine vertical lines on walls. Phase correction measures each X and Y motor's ripple with the toolhead accelerometer, then lands each step a few microseconds earlier or later to cancel it. Nothing is flashed, and the motors' current and drivers stay as they are.
 
-It runs on [Valve Oil's Klipper](klipper.md) on the Plus 5 and the Max 4. The Smart 5's motors have no driver it can use, so there the card and the commands say phase correction isn't available, and why. On the Plus 5, with the correction on, motor vibration measured 89% lower on X and 83% lower on Y, and all toolhead vibration above 20 Hz 59% and 46% lower. In a test tower, walls printed at 40 mm/s came out clearly smoother with it on. At 80 mm/s and faster the difference was small.
+It runs on [Valve Oil's Klipper](klipper.md) on the Plus 5 and the Max 4. The Smart 5's motors have no driver it can use, so its Tune → Motion has no Phase correction, and the commands say why they can't run. On the Plus 5, with the correction on, motor vibration measured 89% lower on X and 83% lower on Y, and all toolhead vibration above 20 Hz 59% and 46% lower. In a test tower, walls printed at 40 mm/s came out clearly smoother with it on. At 80 mm/s and faster the difference was small.
 
 **On the Max 4** phase correction removes the motors' second and fourth harmonics, at 2 and 4 times their electrical frequency. Their first harmonic changes each time the closed-loop drivers power on and as the printer warms, so a saved correction can't follow it, and it stays as it is. On the test Max 4 the second and fourth harmonics measured 90% lower on X and 82% lower on Y. How much motor vibration is left overall depends on each power-on's first harmonic. The Max 4 is corrected from the first home after Klipper starts, and again after each time the motors turn on.
 
-Run it from the **Phase correction** card on Valve Oil UI's Tune → Motion screen, or from the console:
+Run it from **Phase correction** in the list on Valve Oil UI's Tune → Motion screen, or from the console:
 
 | Command | What it does | Takes about |
 |---|---|---|
@@ -184,7 +187,7 @@ Run it from the **Phase correction** card on Valve Oil UI's Tune → Motion scre
 | `VO_PHASE_CORRECTION_VERIFY [STEPPER=] [SPEEDS=] [REPEATS=3]` | Measures with the correction off and on in random pairs and reports how much vibration it removes. It changes nothing. | 8 minutes |
 | `VO_PHASE_CORRECTION_ENABLE`, `VO_PHASE_CORRECTION_DISABLE` | Switches the correction on or off. The choice holds through restarts. They also work in a print's G-code, for a test print that compares the two. Each one stops the toolhead for a moment, so put it at a layer change. | |
 | `VO_PHASE_CORRECTION_RESTORE` | Goes back to the calibration before the last one. | |
-| `VO_PHASE_CORRECTION_STOP` | Stops a calibration or verification after the current stroke. The card's **Stop** does the same. | |
+| `VO_PHASE_CORRECTION_STOP` | Stops a calibration or verification after the current stroke. **Stop** in Tune → Motion does the same. | |
 | `VO_PHASE_CORRECTION_STATUS` | Says whether each motor is corrected, and why not. | |
 
 Home the printer first, from the console. The card homes it for you. Calibration and verification move the toolhead fast along each motor's diagonal through the bed centre, so clear the whole bed. They're loud at the top speeds. Both are refused during a print. On the Plus 5 the strokes stay in front of Y310, clear of the waste chute, and on the Max 4 in front of Y370.
@@ -245,7 +248,7 @@ VO_BED_SOAK BED=100 CHAMBER=60
 | Parameter | Default | What it does |
 |---|---|---|
 | `BED=` | required | Bed temperature. |
-| `CHAMBER=` | off | Chamber temperature, on a printer with a chamber heater. |
+| `CHAMBER=` | off | Chamber temperature, on a printer with a chamber heater. On the Q2, a value above 65 °C heats to 65 °C, QIDI's Q2 chamber limit. |
 | `PROBE_COUNT=` | `5` | Mesh size, 3 to 11 points a side. A 5×5 mesh takes about 2 minutes on the Max 4, a 9×9 about 6½. |
 | `TIME_LIMIT=` | `90` | Minutes after the heaters turn on before the test ends, at most 240. |
 | `STOP_WHEN_SETTLED=` | `1` | `1` ends the test once the bed has stopped moving and the chamber is at temperature or stopped warming. `0` runs to the time limit. |

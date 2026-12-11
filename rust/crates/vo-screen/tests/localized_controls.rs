@@ -69,6 +69,10 @@ fn tag_homing_and_repeat_buttons_keep_full_labels() {
     for language in [Language::English, Language::Russian] {
         for (name, labels) in [
             ("home", vec!["Print again"]),
+            ("home-power-loss", vec!["Resume print", "Discard"]),
+            ("home-power-loss-no-filament", vec!["Discard"]),
+            ("power-loss-resume", vec!["Back", "Resume print"]),
+            ("power-loss-discard", vec!["Back", "Discard"]),
             ("finished", vec!["Print again"]),
             ("box-slot-at-box", vec!["Read tag"]),
             ("box-slot-edit", vec!["Read tag"]),
@@ -225,5 +229,36 @@ fn all_fixtures_build_in_both_languages() {
             }));
             assert!(result.is_ok(), "{} {language:?} failed to lay out", file.display());
         }
+    }
+}
+
+#[test]
+fn resume_confirm_shows_the_whole_safety_check_inside_its_card() {
+    let renderer = Renderer::new();
+    for language in [Language::English, Language::Russian] {
+        let (mut state, view) = fixture::load(&path("power-loss-resume")).expect("fixture");
+        state.system.prefs.language = language;
+        let look = Look::new(&state.identity);
+        let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
+        let check = i18n::text(language, screens::RESUME_CHECK);
+        let words: Vec<&str> = check.split(' ').collect();
+        let lines: Vec<&Item> = frame
+            .items
+            .iter()
+            .filter(|item| matches!(&item.step, Step::Text { text, .. } if !text.is_empty() && check.contains(text.as_str()) && text.split(' ').all(|w| words.contains(&w))))
+            .collect();
+        let shown: Vec<&str> = lines
+            .iter()
+            .filter_map(|item| match &item.step {
+                Step::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown.join(" "), check, "the whole check, in order");
+        let back = button(&frame, i18n::text(language, "Back"), &renderer);
+        // The card is 440 wide in the middle of the 800 px layout, with 20 px inside it.
+        let inner = Rect::new(200.0, 0.0, 400.0, back.y);
+        check_content(&lines.into_iter().cloned().collect::<Vec<_>>(), inner, &renderer, 0.0);
+        button(&frame, i18n::text(language, "Resume print"), &renderer);
     }
 }

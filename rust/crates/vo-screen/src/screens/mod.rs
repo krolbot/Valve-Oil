@@ -50,6 +50,10 @@ pub enum Dialog {
     Estop,
     /// Cancel the print.
     Cancel,
+    /// Resume the print a power cut or a Klipper stop interrupted.
+    ResumePrint,
+    /// Discard that print, so it isn't offered again.
+    DiscardPrint,
 }
 
 /// What the operator is looking at.
@@ -121,6 +125,8 @@ pub enum Action {
     Settings(settings::Act),
     /// On the probe Z offset notice, over every screen.
     ProbeNotice(probe_notice::Act),
+    /// Home's resume of an interrupted print.
+    PowerLoss(home::PowerLossAct),
 }
 
 /// The theme and the rail's logo for the printer's identity. Rebuilt when the identity changes.
@@ -261,6 +267,10 @@ fn printing_line(s: &State, job: &Job, pct: f64) -> String {
     }
 }
 
+/// The power-loss resume's safety check under its question, VO UI's `home.power_loss.resume_body` without its first
+/// sentence.
+pub const RESUME_CHECK: &str = "Check that the part is still on the bed and nothing is in the way of the toolhead.";
+
 /// The frame for the state and view.
 pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option<Action>) -> Frame<Action> {
     build_in(Ui::new(fonts, &look.theme, pressed).language(s.system.prefs.language), s, look, view)
@@ -308,7 +318,12 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     if view.tab == Tab::Settings && view.settings.screen_rows_visible() {
         settings::screen::draw(&mut ui, s, look, &view.settings);
     }
-    // Scrolling rows stay below the frame; keypads, questions and settings titles stay above it.
+    // Scrolling rows stay below the frame; keypads, questions and settings titles stay above it. The Box filament
+    // page's strips scroll sideways under the rail, so it goes under the frame too, with its tag card over it.
+    let box_under = view.tab == Tab::Box && qbox::under_frame(&view.qbox) && !klipper::shown(s);
+    if box_under {
+        qbox::draw(&mut ui, s, &view.qbox);
+    }
     let title = if files_tab { frame::title_area(&ui, s) } else { frame::frame(&mut ui, s, look, view, &bar) };
     match view.tab {
         Tab::Settings => settings::draw(&mut ui, s, &view.settings, title),
@@ -323,7 +338,11 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
             Some(p) => print_setup::draw(&mut ui, s, p),
             None => files::draw(&mut ui, s, &view.files),
         },
-        Tab::Box => qbox::draw(&mut ui, s, &view.qbox),
+        Tab::Box if box_under => qbox::over(&mut ui, s, &view.qbox),
+        Tab::Box => {
+            qbox::draw(&mut ui, s, &view.qbox);
+            qbox::over(&mut ui, s, &view.qbox);
+        }
         Tab::Control => control::draw(&mut ui, s, &view.control),
     }
     if files_tab {
@@ -365,6 +384,38 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
                 (Label::new(cancel, 16.0).icon(crate::gfx::icons::Icon::X, 20.0), ButtonKind::Danger),
                 Action::Dismiss,
                 Action::CancelNow,
+            )
+        }
+        // VO UI's confirmations for the power-loss resume; Resume keeps VO UI's safety check.
+        Some(Dialog::ResumePrint) => {
+            let (question, back, resume) = (ui.tr("Resume this print?"), ui.tr("Back"), ui.tr("Resume print"));
+            let check = ui.tr(RESUME_CHECK);
+            // The icon goes when the label wouldn't keep 16 px each side in its half of the card (`width` holds 12 of
+            // them), as in Russian.
+            let iconed = Label::new(resume, 16.0).icon(crate::gfx::icons::Icon::Play, 20.0);
+            let half = (440.0 - 40.0 - 12.0) / 2.0;
+            let resume_label = if iconed.width(&ui) + 8.0 <= half { iconed } else { Label::new(resume, 16.0) };
+            widgets::confirm_body(
+                &mut ui,
+                screen,
+                question,
+                check,
+                Label::new(back, 16.0),
+                (resume_label, ButtonKind::Primary),
+                Action::Dismiss,
+                Action::PowerLoss(home::PowerLossAct::Resume),
+            )
+        }
+        Some(Dialog::DiscardPrint) => {
+            let (question, back, discard) = (ui.tr("Discard this print?"), ui.tr("Back"), ui.tr("Discard"));
+            widgets::confirm(
+                &mut ui,
+                screen,
+                question,
+                Label::new(back, 16.0),
+                (Label::new(discard, 16.0).icon(crate::gfx::icons::Icon::X, 20.0), ButtonKind::Danger),
+                Action::Dismiss,
+                Action::PowerLoss(home::PowerLossAct::Discard),
             )
         }
         None => {}

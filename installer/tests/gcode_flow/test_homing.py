@@ -11,7 +11,7 @@ class HomingTests(checks.FlowTestCase):
         """Homing X and Y on a paused print, as the step-loss monitor asks after a slip, cleared the print's mesh, and
         the resumed print ran flat over a bed that isn't (a Max 4 on 2026-11-28). The mesh is measured from Z's zero,
         so only a home that includes Z clears it."""
-        for printer_id in FIRMWARE:
+        for printer_id in (*FIRMWARE, "q2"):
             for axes, kept in (("X Y", True), ("X", True), ("Y", True), ("Z", False), ("", False)):
                 with self.subTest(printer=printer_id, axes=axes or "all"):
                     printer = FlowPrinter(printer_id, box=BoxSetup())

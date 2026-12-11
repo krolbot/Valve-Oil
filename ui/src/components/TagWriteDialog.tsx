@@ -9,6 +9,7 @@ import { useStore } from '../lib/store'
 import { boxCommands, filamentLists, type BoxState, type QidiBoxSlot } from '../state/box'
 import { runGcode, usePrinter } from '../state/printer'
 import { ColorSwatches, FilamentPicker } from './box/FilamentPicker'
+import { colorLabel, inUseColors } from './box/filament-choices'
 import { BoxScene } from './box/BoxScene'
 import { t } from '../i18n'
 import { tr } from '../i18n/rich'
@@ -196,7 +197,7 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
           <div className="flex flex-wrap items-center gap-1.5">
             {colors.map((c, i) => (
               <span key={i} className="relative">
-                <button type="button" aria-label={t('box.tag.color_n', { n: i + 1 })} onClick={() => setPicked(i)} className="h-8 w-8 rounded-full border-0" style={{ background: c, boxShadow: picked === i ? '0 0 0 2px var(--surface), 0 0 0 4px var(--accent)' : 'inset 0 0 0 1px oklch(0 0 0 / .25)' }} />
+                <button type="button" aria-label={t('box.tag.color_n', { n: i + 1 })} title={colorLabel(c)} onClick={() => setPicked(i)} className="h-8 w-8 rounded-full border-0" style={{ background: c, boxShadow: picked === i ? '0 0 0 2px var(--surface), 0 0 0 4px var(--accent)' : 'inset 0 0 0 1px oklch(0 0 0 / .25)' }} />
                 {colors.length > 1 && picked === i && (
                   <button
                     type="button"
@@ -227,7 +228,7 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
               </button>
             )}
           </div>
-          <ColorSwatches value={colors[picked] ?? null} onChange={setColor} size={26} />
+          <ColorSwatches value={colors[picked] ?? null} onChange={setColor} inUse={inUseColors(box.slots, slot.index)} size={26} />
         </div>
         <div className="tone-muted flex items-start gap-2.5 rounded-lg px-3 py-2.5">
           {turns ? <RotateCcw size={16} className="mt-0.5 flex-none" /> : <Hand size={16} className="mt-0.5 flex-none" />}
@@ -242,9 +243,9 @@ function ColorRow({ colors }: { colors: string[] }) {
   return (
     <div className="mt-1 flex items-center gap-1">
       {colors.map((c, i) => (
-        <span key={i} className="inline-block h-3.5 w-3.5 rounded-full" style={{ background: c, boxShadow: 'inset 0 0 0 1px oklch(0 0 0 / .25)' }} title={c} />
+        <span key={i} className="inline-block h-3.5 w-3.5 rounded-full" style={{ background: c, boxShadow: 'inset 0 0 0 1px oklch(0 0 0 / .25)' }} title={colorLabel(c)} />
       ))}
-      <span className="num ml-1 text-[12.5px] text-ink-3">{colors.join(' · ')}</span>
+      <span className="ml-1 text-[12.5px] text-ink-3">{colors.map((c) => colorLabel(c)).join(' · ')}</span>
     </div>
   )
 }

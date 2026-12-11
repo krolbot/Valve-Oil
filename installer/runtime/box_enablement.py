@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Callable, Mapping
 
 from . import klipper_cfg, messages, safety
+from .board_images import board_manifest_path, told_printer
 from .errors import ActivePrintError, InstallerError, PrinterStateError
 from .fs_atomic import atomic_delete, atomic_write_text
 from .firmware import detect_firmware, supported_printer
@@ -185,6 +186,8 @@ BOX_MOTION_DEFAULTS_BY_PRINTER = {
     "max4": BOX_MOTION_DEFAULTS,
     "plus5": PLUS5_BOX_MOTION_DEFAULTS,
     "smart5": {},
+    # No Q2 Box load has been traced yet, so it keeps QIDI's values.
+    "q2": {},
 }
 # Settings earlier releases saved as defaults, in groups. Update moves a group
 # the operator left at those values to the current defaults; a group with any
@@ -198,6 +201,7 @@ PREVIOUS_BOX_MOTION_DEFAULTS = {
     ),
     "plus5": (),
     "smart5": (),
+    "q2": (),
 }
 BOX_MOTION_SETTINGS = frozenset(BOX_MOTION_DEFAULTS) | {
     "vo_box_load_accel",
@@ -210,10 +214,19 @@ BOX_MOTION_SETTINGS = frozenset(BOX_MOTION_DEFAULTS) | {
 
 
 def _box_motion_printer(paths: RuntimePaths) -> str:
-    """The detected printer's id; the Max 4 when it can't be read."""
+    """The detected printer's id; the Max 4 when it can't be read. A printer whose Box no Valve Oil image is pinned for
+    is still told otherwise (told_printer), on firmware this release doesn't list or without a readable firmware
+    manifest, so its Box keeps QIDI's motion."""
     try:
         manifest = load_manifest(paths.installer_root / "package.yaml")
-        printer = supported_printer(manifest, detect_firmware(paths.firmware_manifest_path))
+        try:
+            printer = supported_printer(manifest, detect_firmware(paths.firmware_manifest_path))
+        except InstallerError:
+            printer = None
+        if printer is None:
+            told = told_printer(paths, manifest)
+            if told is not None and board_manifest_path(paths.bundle_root, told, "box") is None:
+                printer = told
     except Exception:
         return "max4"
     return printer.id if printer is not None and printer.id in BOX_MOTION_DEFAULTS_BY_PRINTER else "max4"

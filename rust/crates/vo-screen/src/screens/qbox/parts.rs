@@ -1,5 +1,5 @@
-//! Pieces the Box pages share: VO UI's spool with the slot on its hub, small pills, and rows of choices that show a
-//! few and More for the rest, as VO UI's `PillRow`.
+//! Pieces the Box pages share: VO UI's spool with the slot on its hub, small pills, and grids of choices that show
+//! every option, as VO UI's `PillRow`.
 
 use crate::data::qbox::Slot;
 use crate::gfx::color::Color;
@@ -54,100 +54,37 @@ pub fn pill_width(ui: &Ui<Action>, s: &str, size: f32) -> f32 {
     9.0 + ui.measure(s, &TextStyle::new(size, CONTROL)) + 11.0
 }
 
-/// A row of choices: the options as (value, text), the picked one, and how many VO UI shows before More.
-pub struct ChipRow<'a> {
-    pub r: Rect,
-    pub options: &'a [(String, String)],
-    pub value: Option<&'a str>,
-    pub show: usize,
-    pub size: f32,
-    pub enabled: bool,
-}
-
-/// `PillRow` on one line of equal chips: the first `show` and the picked one, then More for the rest; fewer when the
-/// names don't fit.
-pub fn chip_row(ui: &mut Ui<Action>, row: ChipRow, make: impl Fn(String) -> Action, more: Action) {
-    let ChipRow { r, options, value, show, size, enabled } = row;
-    let picked = value.and_then(|v| options.iter().position(|(o, _)| o == v));
-    let style = TextStyle::new(size, CONTROL);
-    let gap = 8.0;
-    let mut count = if options.len() <= show + 1 { options.len() } else { show };
-    let (shown, has_more) = loop {
-        let mut shown: Vec<usize> = (0..count).collect();
-        if let Some(p) = picked.filter(|p| *p >= count) {
-            if let Some(last) = shown.last_mut() {
-                *last = p;
-            } else {
-                shown.push(p);
-            }
-        }
-        let has_more = count < options.len();
-        let n = shown.len() + usize::from(has_more);
-        let w = (r.w - gap * (n as f32 - 1.0)) / n as f32;
-        let widest = shown.iter().map(|i| ui.measure(&options[*i].1, &style)).fold(0.0, f32::max);
-        if widest + 12.0 <= w || count <= 1 {
-            break (shown, has_more);
-        }
-        count -= 1;
-    };
-    let n = shown.len() + usize::from(has_more);
-    if n == 0 {
-        return;
-    }
-    let w = (r.w - gap * (n as f32 - 1.0)) / n as f32;
-    for (k, i) in shown.iter().enumerate() {
-        let (v, text) = &options[*i];
-        let cr = Rect::new(r.x + k as f32 * (w + gap), r.y, w, r.h);
-        let kind = if picked == Some(*i) { ButtonKind::On } else { ButtonKind::Plain };
-        let fitted = ui.fit(text, &style, w - 12.0);
-        widgets::button(ui, cr, kind, Label::new(&fitted, size), make(v.clone()), enabled);
-    }
-    if has_more {
-        let cr = Rect::new(r.x + shown.len() as f32 * (w + gap), r.y, w, r.h);
-        widgets::button(ui, cr, ButtonKind::Plain, Label::new(ui.tr("More"), size), more, enabled);
+/// How tall a grid of `n` chips `h` tall is, `cols` across with 8 px between them.
+pub fn grid_height(n: usize, cols: usize, h: f32) -> f32 {
+    let rows = n.div_ceil(cols.max(1));
+    if rows == 0 {
+        0.0
+    } else {
+        rows as f32 * (h + GAP) - GAP
     }
 }
 
-/// Every option of a row in a grid of 48 px chips, four across, paged when they don't fit, with Fewer to close it.
+const GAP: f32 = 8.0;
+
+/// Every option as equal chips `h` tall, `cols` across `r`'s width from its top, with the picked one chosen. Nothing
+/// is held back behind More: a grid taller than its page scrolls (`r.y` is the top as scrolled).
 pub fn chip_grid(
     ui: &mut Ui<Action>,
     r: Rect,
+    cols: usize,
+    h: f32,
+    size: f32,
     options: &[(String, String)],
     value: Option<&str>,
-    page: usize,
     make: impl Fn(String) -> Action,
-    next: Action,
-    fewer: Action,
     enabled: bool,
 ) {
-    const COLS: usize = 4;
-    let gap = 8.0;
-    let rows = (((r.h + gap) / (48.0 + gap)).floor() as usize).max(1);
-    let cells = rows * COLS;
-    // Fewer always, and More when the options run onto another page.
-    let paged = options.len() + 1 > cells;
-    let per_page = if paged { cells - 2 } else { cells - 1 };
-    let pages = options.len().div_ceil(per_page.max(1)).max(1);
-    let page = page % pages;
-    let w = (r.w - gap * (COLS as f32 - 1.0)) / COLS as f32;
-    let cell =
-        |i: usize| Rect::new(r.x + (i % COLS) as f32 * (w + gap), r.y + (i / COLS) as f32 * (48.0 + gap), w, 48.0);
-    let style = TextStyle::new(16.0, CONTROL);
-    let mut k = 0;
-    for (v, text) in options.iter().skip(page * per_page).take(per_page) {
+    let style = TextStyle::new(size, CONTROL);
+    let w = (r.w - GAP * (cols as f32 - 1.0)) / cols as f32;
+    for (i, (v, text)) in options.iter().enumerate() {
+        let cell = Rect::new(r.x + (i % cols) as f32 * (w + GAP), r.y + (i / cols) as f32 * (h + GAP), w, h);
         let kind = if value == Some(v.as_str()) { ButtonKind::On } else { ButtonKind::Plain };
         let fitted = ui.fit(text, &style, w - 12.0);
-        widgets::button(ui, cell(k), kind, Label::new(&fitted, 16.0), make(v.clone()), enabled);
-        k += 1;
+        widgets::button(ui, cell, kind, Label::new(&fitted, size), make(v.clone()), enabled);
     }
-    if paged {
-        widgets::button(ui, cell(k), ButtonKind::Plain, Label::new(ui.tr("More"), 16.0), next, true);
-        k += 1;
-    }
-    let ink_3 = ui.theme.ink_3;
-    let fr = cell(k);
-    widgets::button(ui, fr, ButtonKind::Plain, Label::new(ui.tr(""), 16.0), fewer, true);
-    let lh16 = lh(16.0);
-    let tw = ui.measure(ui.tr("Fewer"), &style);
-    widgets::text(ui, fr.center_x() - tw / 2.0, fr.center_y() - lh16 / 2.0, lh16, ui.tr("Fewer"), style, ink_3);
 }

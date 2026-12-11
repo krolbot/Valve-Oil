@@ -94,7 +94,7 @@ pub fn info<'a>(s: &'a State, setup: &Setup) -> Info<'a> {
     let use_box = qbox::box_enabled(&s.printer);
     let external = has_box && use_box && external_chosen(setup);
     let tools = meta.map(file_tools);
-    let defaults = choice_defaults(&s.printer, meta.and_then(|m| m.slicer.as_deref()));
+    let defaults = choice_defaults(&s.printer);
     let chosen = PrintChoice {
         mesh: setup.mesh.clone().unwrap_or_else(|| defaults.mesh.clone()),
         polar_cooler: defaults.polar_cooler.map(|d| setup.polar_cooler.unwrap_or(d)),
@@ -664,8 +664,8 @@ mod tests {
         assert!(!i.can_start, "no slots chosen yet");
         assert_eq!(
             i.defaults,
-            PrintChoice { mesh: "default".into(), polar_cooler: Some(true) },
-            "on for an OrcaSlicer file"
+            PrintChoice { mesh: "default".into(), polar_cooler: Some(false) },
+            "off as the polar cooler setting is, even for an OrcaSlicer file"
         );
         let (tools, _) = i.tools.clone().unwrap();
         setup.mapping = crate::data::files::match_slots(&tools, &i.qbox.slots);
@@ -679,9 +679,9 @@ mod tests {
         );
         assert_eq!(choice, None, "nothing changed");
         setup.mesh = Some(String::new());
-        setup.polar_cooler = Some(false);
+        setup.polar_cooler = Some(true);
         let (_, choice) = start_scripts(&s, &setup);
-        assert_eq!(choice.as_deref(), Some("VO_PRINT_CHOICE FILE=\"a.gcode\" MESH_PROFILE=\"\" POLAR_COOLER=0"));
+        assert_eq!(choice.as_deref(), Some("VO_PRINT_CHOICE FILE=\"a.gcode\" MESH_PROFILE=\"\" POLAR_COOLER=1"));
     }
 
     #[test]

@@ -85,10 +85,11 @@ The console button at the top of every screen, or Ctrl+\`, opens a shell on the 
 
 ## Resuming after a power cut
 
-When the power goes off during a print that got past its first layer, Home offers to resume it once the printer is back up, as the touchscreen's **Power loss detected. Resume printing?** prompt does. The print card says **Print interrupted**, with the file and the layer it stopped at.
+When the power goes off during a print that got past its first layer, or Klipper stops while such a print is paused, Home offers to resume it once the printer is back up, as the touchscreen does. The print card says **Print interrupted**, with the file and the layer it stopped at.
 
 - **Resume print** asks first, then heats up and carries on from a little before where the power went off. Before you confirm, check that the part is still on the bed and nothing is in the toolhead's way. It's refused while Valve Oil's installer or a QIDI firmware update runs, or while a Box dries.
 - **Discard** marks the print cancelled, so neither Valve Oil UI nor the touchscreen offers it again.
+- **Load filament first** means the toolhead's filament sensor sees no filament, as after a runout pause. Load the slot or the external spool, and **Resume print** comes back once the filament reaches the toolhead.
 
 The touchscreen can still show its own prompt after you've answered in Valve Oil UI. After resuming, **Cancel** there does no harm, and **Confirm** is refused because the print is already running. After discarding, tap **Cancel** to clear it.
 

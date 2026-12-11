@@ -405,6 +405,7 @@ pub fn spool<A: Clone + PartialEq>(
         ink_3: t.ink_3,
         line_strong: t.line_strong,
         accent: t.accent,
+        scale: 1.0,
     }));
 }
 
@@ -578,15 +579,54 @@ pub fn confirm<A: Clone + PartialEq>(
     on_keep: A,
     on_act: A,
 ) {
+    confirm_with(ui, screen, question, None, keep, act, on_keep, on_act)
+}
+
+/// [`confirm`] with a line under the question, in 15 px wrapped to at most three lines, for a confirmation VO UI
+/// words with a safety check (the power-loss resume's).
+#[allow(clippy::too_many_arguments)]
+pub fn confirm_body<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    screen: Rect,
+    question: &str,
+    body: &str,
+    keep: Label,
+    act: (Label, ButtonKind),
+    on_keep: A,
+    on_act: A,
+) {
+    confirm_with(ui, screen, question, Some(body), keep, act, on_keep, on_act)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn confirm_with<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    screen: Rect,
+    question: &str,
+    body: Option<&str>,
+    keep: Label,
+    act: (Label, ButtonKind),
+    on_keep: A,
+    on_act: A,
+) {
+    const W: f32 = 440.0;
+    let body_style = TextStyle::new(15.0, 400);
+    let lines = body.map_or(Vec::new(), |b| wrap(ui, b, &body_style, W - 40.0, 3));
+    let body_h = if lines.is_empty() { 0.0 } else { 8.0 + lines.len() as f32 * lh(15.0) };
     dim(ui, screen);
     ui.hit(screen, on_keep.clone());
-    let h = 20.0 + lh(20.0) + 12.0 + 8.0 + 56.0 + 20.0;
-    let r = screen.center(440.0, h);
+    let h = 20.0 + lh(20.0) + body_h + 12.0 + 8.0 + 56.0 + 20.0;
+    let r = screen.center(W, h);
     card(ui, r);
     ui.hit(r, on_keep.clone());
     let inner = r.inset(20.0);
-    let ink = ui.theme.ink;
+    let (ink, ink_2) = (ui.theme.ink, ui.theme.ink_2);
     text_fit(ui, inner.x, inner.y, lh(20.0), question, TextStyle::new(20.0, BOLD), ink, inner.w);
+    let mut y = inner.y + lh(20.0) + 8.0;
+    for line in &lines {
+        text(ui, inner.x, y, lh(15.0), line, body_style, ink_2);
+        y += lh(15.0);
+    }
     let row = Rect::new(inner.x, inner.bottom() - 56.0, inner.w, 56.0);
     let half = (row.w - 12.0) / 2.0;
     button(ui, Rect::new(row.x, row.y, half, row.h), ButtonKind::Plain, keep, on_keep, true);

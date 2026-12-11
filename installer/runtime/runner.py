@@ -66,7 +66,7 @@ from .manifest import active_patch_entries
 from .mirror import (
     collect_source_hashes,
     detect_install_managed_tree_drift,
-    managed_tree_source_roots,
+    managed_tree_source_files,
     mirror_tree,
 )
 from .models import (
@@ -393,7 +393,7 @@ def run_install(
             block_qidi_updates=block_qidi_updates,
             run=run,
         )
-        reporter.line(boot_logo.dry_run_line())
+        reporter.line(boot_logo.dry_run_line(env))
         reporter.debug(event="install.complete", dry_run=True, backup_label=plan.backup_label)
         return result
 
@@ -664,10 +664,9 @@ def _execute_install(
             install_counters["extra_modules"][0] += 1
 
         mirror_tree(
-            source_roots=managed_tree_source_roots(paths, manifest, detected_firmware),
+            source_files=managed_tree_source_files(paths.installer_root, manifest, detected_firmware),
             destination_root=paths.printer_data_root / manifest.managed_tree.destination,
             journal=journal,
-            required_files=manifest.managed_tree.required_files,
         )
         install_counters["managed_trees"][0] = 1
         # The same modules under the names releases before 26.11.22.3 gave them, which no config section loads now
@@ -1122,10 +1121,9 @@ def _collect_install_include_line_intents(
 
 def _source_hashes(paths: RuntimePaths, manifest: Manifest, detected_firmware: str) -> dict[str, str]:
     return collect_source_hashes(
-        managed_tree_source_roots(paths, manifest, detected_firmware),
+        managed_tree_source_files(paths.installer_root, manifest, detected_firmware),
         destination_root=paths.printer_data_root / manifest.managed_tree.destination,
         relative_to=paths.printer_data_root,
-        required_files=manifest.managed_tree.required_files,
     )
 
 

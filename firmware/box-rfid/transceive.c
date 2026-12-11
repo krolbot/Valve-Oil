@@ -43,29 +43,36 @@ void fm17550_transceive_cb(uint32_t *args)
 
 // QIDI's reader exchange (fm_execute) waits for the reader's interrupt bits
 // with no limit of its own, so a reader that stops answering mid-exchange held
-// the Box in that loop until its watchdog reset it. The generator points two
-// of fm_execute's instructions at these helpers, which run on its stack frame
-// (sp unchanged by the bl) and use only registers it leaves dead there.
+// the Box in that loop until its watchdog reset it. A limit per exchange is
+// not enough: QIDI's tag read runs its authentication or block read and then
+// its halt back to back, its card poll runs a select for each reader, and the
+// USB task runs every command in its buffer, all without going back to the
+// task loop, where the only watchdog reload is. So every wait in a pass shares
+// one deadline, counted from that reload.
 //
-// fm_wait_start replaces "mov.w fp, #0" before the wait: it does that and
-// records DWT->CYCCNT in the frame's unused word at sp+8.
-__attribute__((naked, used)) void fm_wait_start(void)
+// fm_kick_stamp replaces "ldr.w r2, [sl, #4]", the task loop's read of
+// DWT->CYCCNT right after it reloads the watchdog: it does that and records
+// the value at 0x200003ac, padding before the u64 at 0x200003b0 that nothing
+// else touches. r3 is dead there, and lr is unused by the task loop.
+__attribute__((naked, used)) void fm_kick_stamp(void)
 {
     __asm volatile(
-        "mov.w fp, #0\n"
-        "movw r3, #0x1004\n"
-        "movt r3, #0xe000\n"
-        "ldr r3, [r3]\n"
-        "str r3, [sp, #8]\n"
+        "ldr.w r2, [sl, #4]\n"
+        "movw r3, #0x03ac\n"
+        "movt r3, #0x2000\n"
+        "str r2, [r3]\n"
         "bx lr\n");
 }
 
 // fm_wait_check replaces "ldrb.w r4, [sp, #0xc]", the wait's load of the
-// reader's ComIrqReg. Once 200 ms (16,800,000 cycles at 84 MHz) have passed
-// since fm_wait_start, longer than any reader timer the host asks for and
-// shorter than the watchdog's period, it leaves the wait through QIDI's own
-// timeout ending at 0x0800ab32 with error 0x20 and nothing received, as when
-// the reader's timer runs out.
+// reader's ComIrqReg, and runs on fm_execute's stack frame (sp unchanged by
+// the bl) with r2 and r3, which are dead there. Once 200 ms (16,800,000 cycles
+// at 84 MHz) have passed since the watchdog was last reloaded, it leaves the
+// wait through QIDI's own timeout ending at 0x0800ab32 with error 0x20 and
+// nothing received, as when the reader's timer runs out. Every later wait in
+// the same pass ends at its first check. The watchdog takes at least about
+// 350 ms; a pass starts at most about 100 ms after the reload (Klipper's
+// periodic wake), which leaves a reader that answers about 100 ms.
 __attribute__((naked, used)) void fm_wait_check(void)
 {
     __asm volatile(
@@ -73,7 +80,9 @@ __attribute__((naked, used)) void fm_wait_check(void)
         "movw r2, #0x1004\n"
         "movt r2, #0xe000\n"
         "ldr r2, [r2]\n"
-        "ldr r3, [sp, #8]\n"
+        "movw r3, #0x03ac\n"
+        "movt r3, #0x2000\n"
+        "ldr r3, [r3]\n"
         "subs r2, r2, r3\n"
         "movw r3, #0x5900\n"
         "movt r3, #0x0100\n"

@@ -4,7 +4,7 @@ from . import klipper_cfg
 from .ensure_lines import has_active_line
 from .errors import PreflightTargetsError
 from .manifest import source_patch_variants_for_firmware
-from .mirror import collect_source_hashes, managed_tree_source_roots, sha256_file
+from .mirror import collect_source_hashes, managed_tree_source_files, sha256_file
 from .models import (
     EnsureLineSpec,
     InstalledState,
@@ -27,10 +27,9 @@ def verify_install_postflight(
     detected_firmware: str,
 ) -> None:
     expected_files = collect_source_hashes(
-        managed_tree_source_roots(paths, manifest, detected_firmware),
+        managed_tree_source_files(paths.installer_root, manifest, detected_firmware),
         destination_root=paths.printer_data_root / manifest.managed_tree.destination,
         relative_to=paths.printer_data_root,
-        required_files=manifest.managed_tree.required_files,
     )
     missing_files = []
     for rel_path, expected_sha256 in expected_files.items():

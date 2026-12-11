@@ -4,7 +4,7 @@ VO UI and the VO screen ask the status service (POST api/screen), which runs thi
 `bootstrap.py screen --use valve_oil|qidi`, as it runs Update now. It refuses while a print is running, paused, or
 starting, while another installer run holds the lock, while a QIDI firmware update is pending, and while an unfinished
 installer or board operation needs recovery (which keeps the touchscreen stopped on purpose), and refuses the VO screen
-while it isn't installed.
+while it isn't installed or doesn't go in on this printer (system_optimizations.vo_screen_left_to_qidi).
 
 It stops the touchscreen app that runs, writes the choice, and starts the chosen app (touchscreen.py). The choice is
 replaced whole, so a power cut at any point leaves the old choice or the new one, and the next boot starts the one
@@ -16,18 +16,21 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from . import messages, printer_disruption, touchscreen
+from . import messages, printer_disruption, touchscreen, update_screen, vo_screen_service
 from .errors import ActivePrintError, InstallerError, LockAcquisitionError, PrinterStateError
 from .install_screen import recovery_records
 from .locking import acquire
 from .safety import FIRMWARE_UPDATE_MARKER
 from .sudo import SudoError, authenticate_sudo, run_sudo
+from .system_optimizations import vo_screen_left_to_qidi
 
 
 class ScreenSwitchRefused(InstallerError):
-    def __init__(self, codes: list[str]):
+    def __init__(self, codes: list[str], *, unavailable: str | None = None):
+        # unavailable: why the VO screen doesn't go in on this printer, said in place of its code's text.
         super().__init__(messages.VO_SCREEN_SWITCH_REFUSED.format(
-            reasons="; ".join(messages.VO_SCREEN_SWITCH_BLOCKERS[code] for code in codes)))
+            reasons="; ".join(unavailable if code == "vo_screen_unavailable" and unavailable
+                              else messages.VO_SCREEN_SWITCH_BLOCKERS[code] for code in codes)))
         self.codes = codes
 
 
@@ -46,6 +49,11 @@ def blockers(paths, use: str, *, root: Path) -> list[str]:
         codes.append("recovery_required")
     if use == touchscreen.VALVE_OIL and not touchscreen.installed(root):
         codes.append("vo_screen_unavailable")
+    # A unit kept on a touchscreen it can't draw on exits at once; without its fallback unit nothing starts QIDI's
+    # app again until a restart.
+    elif use == touchscreen.VALVE_OIL and vo_screen_service.unsupported_reason(
+            str(root / update_screen.FRAMEBUFFER.lstrip("/"))):
+        codes.append("vo_screen_unsupported_panel")
     return codes
 
 
@@ -57,7 +65,8 @@ def switch(paths, *, use: str, source: str, reporter, environ, input_stream=None
         with acquire(paths.lock_path):
             codes = blockers(paths, use, root=root)
             if codes:
-                raise ScreenSwitchRefused(codes)
+                raise ScreenSwitchRefused(codes, unavailable="vo_screen_unavailable" in codes
+                                          and vo_screen_left_to_qidi(root) or None)
             fallback = touchscreen.read_fallback(root)
             if (touchscreen.read_choice(paths.printer_data_root) == use and fallback is None
                     and touchscreen.running(run, root) == (touchscreen.chosen_unit(paths, root),)):

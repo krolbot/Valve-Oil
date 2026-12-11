@@ -16,6 +16,11 @@ The VO screen, Valve Oil's own touchscreen app, may be the app chosen instead of
 touchscreen.py). It draws a whole screen when it starts, so the player ends as soon as the VO screen's process runs,
 with the first frame back in place, and leaves the screen to it.
 
+On the Q2's 480x272 framebuffer the animation is shown as the installer's screens are there (installer/runtime/
+update_screen.py): shrunk by 9/16 to 450x270, 15 px from the left and 1 px from the top, with the margins in the first
+frame's top-left colour. Before playing, each changed rectangle is widened to whole 16x16 blocks of its frame and
+shrunk, so each frame shows what shrinking it whole would.
+
 Rockchip's kernel keeps showing the bootloader's logo until a program sets the display's mode, so what is written to the
 framebuffer stays unseen until then: after drawing the first frame, the player sets the framebuffer's mode as it is,
 which puts the framebuffer on the screen, as QIDI's app does when it starts. What it did and why it ended goes to LOG,
@@ -54,6 +59,9 @@ FBIOPUT_VSCREENINFO = 0x4601
 FBIOGET_FSCREENINFO = 0x4602
 FB_ACTIVATE_FORCE = 128
 FIX_SCREENINFO = struct.Struct("@16sLIIIIHHHI")
+# The Q2's framebuffer, which shows the 800x480 animation shrunk with its top-left pixel at SCALED_ORIGIN.
+SCALED_SIZE = (480, 272)
+SCALED_ORIGIN = (15, 1)
 
 
 def decode(data):
@@ -264,6 +272,69 @@ def crop(rgb, width, x, y, w, h):
     return b"".join(rgb[((y + row) * width + x) * 3:((y + row) * width + x + w) * 3] for row in range(h))
 
 
+# update_screen.shrink, which the player can't import: how many ninths of each of 16 source pixels fall in each of the 9
+# pixels they shrink to.
+_WEIGHTS = tuple(tuple(max(0, min(16 * k + 16, 9 * p + 9) - max(16 * k, 9 * p)) for p in range(16)) for k in range(9))
+
+
+def _lanes(data):
+    wide = bytearray(2 * len(data))
+    wide[0::2] = data
+    return int.from_bytes(wide, "little")
+
+
+def shrink(rgb, width, height):
+    """RGB `rgb`, width x height, both multiples of 16, shrunk by 9/16 with a box filter, as update_screen.shrink: the
+    bytes of many pixels are summed at once in the 16-bit lanes of one int."""
+    stride = width * 3
+    rows = [_lanes(rgb[y * stride:(y + 1) * stride]) for y in range(height)]
+    tall = bytearray()
+    for top in range(0, height, 16):
+        for weights in _WEIGHTS:
+            total = sum(weight * rows[top + p] for p, weight in enumerate(weights) if weight)
+            tall += total.to_bytes(2 * stride, "little")
+    count = len(tall) // 96
+    rounding = int.from_bytes(b"\x80\x00" * count, "little")
+    out = bytearray(len(tall) // 2 * 9 // 16)
+    for channel in range(3):
+        phases = []
+        for p in range(16):
+            lane = 2 * (3 * p + channel)
+            wide = bytearray(2 * count)
+            wide[0::2], wide[1::2] = tall[lane::96], tall[lane + 1::96]
+            phases.append(int.from_bytes(wide, "little"))
+        for k, weights in enumerate(_WEIGHTS):
+            total = rounding + sum(weight * phases[p] for p, weight in enumerate(weights) if weight)
+            out[3 * k + channel::27] = total.to_bytes(2 * count, "little")[1::2]
+    return bytes(out)
+
+
+def scaled(animation):
+    """The animation as the 480x272 screen shows it: the first frame shrunk whole within its margins, and each later
+    rectangle widened to whole 16x16 blocks of its frame and shrunk to its place."""
+    fps, width, height, frames = animation
+    canvas = bytearray(frames[0][0][4])
+    small, small_width = shrink(bytes(canvas), width, height), width * 9 // 16
+    left, top = SCALED_ORIGIN
+    first = bytearray(canvas[0:3] * (SCALED_SIZE[0] * SCALED_SIZE[1]))
+    for row in range(height * 9 // 16):
+        at = ((top + row) * SCALED_SIZE[0] + left) * 3
+        first[at:at + small_width * 3] = small[row * small_width * 3:(row + 1) * small_width * 3]
+    out = [[(0, 0, SCALED_SIZE[0], SCALED_SIZE[1], bytes(first))]]
+    for frame in frames[1:]:
+        for x, y, w, h, rgb in frame:
+            for row in range(h):
+                at = ((y + row) * width + x) * 3
+                canvas[at:at + w * 3] = rgb[row * w * 3:(row + 1) * w * 3]
+        rectangles = []
+        for x, y, w, h, _ in frame:
+            x0, y0, x1, y1 = x // 16 * 16, y // 16 * 16, -(-(x + w) // 16) * 16, -(-(y + h) // 16) * 16
+            rectangles.append((left + x0 * 9 // 16, top + y0 * 9 // 16, (x1 - x0) * 9 // 16, (y1 - y0) * 9 // 16,
+                               shrink(crop(canvas, width, x0, y0, x1 - x0, y1 - y0), x1 - x0, y1 - y0)))
+        out.append(rectangles)
+    return fps, SCALED_SIZE[0], SCALED_SIZE[1], out
+
+
 def play(animation, screen, *, stop, clock=time.monotonic, sleep=time.sleep):
     """Play until stop() or until something else draws on the screen; whether something else did."""
     fps, width, height, frames = animation
@@ -358,6 +429,8 @@ def main():
     started = time.monotonic()
     screen = open_screen()
     log(f"playing on a {screen.width}x{screen.height} framebuffer")
+    if (screen.width, screen.height) == SCALED_SIZE:
+        animation = scaled(animation)
     why, app = [], []
 
     def stop():

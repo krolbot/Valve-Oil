@@ -38,6 +38,7 @@ SUBSCRIBED = {
     "fan_generic chamber_circulation_fan": ["speed"],
     "fan_generic auxiliary_cooling_fan": ["speed"],
     "exclude_object": ["excluded_objects", "objects"],
+    "toolhead": ["position"],
     "webhooks": ["state", "state_message"],
     "save_variables": ["variables"],
     "print_stats_manager": ["sub_status"],
@@ -74,6 +75,8 @@ class AgentCase:
                              "webhooks": {"state": "ready", "state_message": "Printer is ready"},
                              "save_variables": {"variables": {"box_count": 0}}}
         self.config: dict = {}
+        # Moonraker's job history, newest first.
+        self.jobs: list[dict] = []
         self.timelapse: dict | None = None
         self.moonraker: FakeMoonraker | None = None
 
@@ -92,6 +95,9 @@ class AgentCase:
         key = f"{params['section']}.{params['key']}"
         return {"status": "success", "result": {key: self.config.get(key, params.get("default"))}}
 
+    def history_list(self, params) -> dict:
+        return {"count": len(self.jobs), "jobs": self.jobs[:params.get("limit", 50)]}
+
     def timelapse_settings(self, params) -> dict:
         if self.timelapse is None:
             raise RpcFailure(-32601, "Method not found: machine.timelapse.get_settings")
@@ -108,6 +114,8 @@ class AgentCase:
             "printer.gcode.script": "ok",
             "printer.connection.send_event_to_all": "ok",
             "printer.print.power_off_print": "ok",
+            "server.history.list": self.history_list,
+            "server.history.update.one_job_id": {"status": "success"},
             "machine.timelapse.get_settings": self.timelapse_settings,
         }
 

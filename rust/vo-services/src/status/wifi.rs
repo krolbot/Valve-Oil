@@ -6,9 +6,9 @@
 //! network through the same socket, keeping the printer on its network until the new one works; it reads the request,
 //! password included, from its input. The last scan and join are kept in memory until this service restarts.
 //!
-//! The password change checks the current password with `sudo -v`, as sudo asks the qidi user for its own, and sets the
-//! new one with chpasswd as root. Both read it from their input, so it is on no command line and in no environment,
-//! and neither password is logged or kept.
+//! The password change checks the current password with `sudo -v`, as sudo asks the qidi user for its own, or with `su`
+//! where sudo refuses that user, and sets the new one with chpasswd as root. All read it from their input, so it is on
+//! no command line and in no environment, and neither password is logged or kept.
 
 use std::fs;
 use std::net::Ipv4Addr;
@@ -640,17 +640,25 @@ pub fn change_password(current: &str, new: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Whether sudo takes `password` as this user's; -k ignores a sudo ticket this service may hold.
-fn current_password_accepted(password: &str) -> bool {
+/// What sudo says, without reading a password, to a user sudoers grants nothing.
+// Matched in the system's locale, C.UTF-8 on the Q2; in another, the password is refused as before.
+const SUDO_REFUSES_USER: &str = "may not run sudo";
+
+/// Whether `password` is this user's: sudo takes it, where -k ignores a sudo ticket this service may hold, or su does
+/// on a printer whose sudoers grants this user nothing (the Q2).
+pub(crate) fn current_password_accepted(password: &str) -> bool {
     let input = format!("{password}\n");
-    command::run_in(
-        Path::new("sudo"),
-        &["-k", "-S", "-p", "", "-v"],
-        None,
-        Some(input.as_bytes()),
-        PASSWORD_TIMEOUT,
-    )
-    .is_ok_and(|done| done.success())
+    let check = |program: &str, args: &[&str]| {
+        command::run_in(Path::new(program), args, None, Some(input.as_bytes()), PASSWORD_TIMEOUT)
+    };
+    match check("sudo", &["-k", "-S", "-p", "", "-v"]) {
+        Ok(done) if done.success() => true,
+        // Without a terminal, su reads the password from its input.
+        Ok(done) if done.stderr.contains(SUDO_REFUSES_USER) => {
+            check("su", &[&user_name(), "-c", "true"]).is_ok_and(|done| done.success())
+        }
+        _ => false,
+    }
 }
 
 /// This process's user's name, as `pwd.getpwuid(os.getuid()).pw_name`.

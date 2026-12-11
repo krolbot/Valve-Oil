@@ -24,6 +24,7 @@ from .auto_update import (
     selected_update_channel,
     prefetch_latest_release,
     newer_release,
+    record_installer_failure,
     run_auto_update_check,
 )
 from .box_enablement import maybe_reconcile_tool_slots_after_box_count_change
@@ -31,7 +32,7 @@ from .backup import BackupArchiveError
 from .compatibility import CompatibilityValidationError, load_supported_upgrade_sources, validate_manifest_compatibility
 from .demo import resolve_demo_tui_delay_seconds, run_demo
 from .errors import (ActivePrintError, InstallerError, KlipperNotReadyError, LockAcquisitionError, OperationCancelled,
-                     PrinterStateError, RecoveryRequiredError)
+                     PrinterStateError, RecoveryRequiredError, UnsupportedFirmwareError)
 from .host_reboot import (
     HostRebootError,
     maybe_schedule_recommended_reboot,
@@ -681,6 +682,9 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             message=getattr(exc, "message", str(exc)),
         )
         reporter.emit_error(exc)
+        if isinstance(exc, UnsupportedFirmwareError):
+            # An automatic update or Update now that ran this install shows the owner what to do.
+            record_installer_failure(paths, env, exc.message)
         _name_log(reporter)
         if args.debug:
             traceback.print_exc(file=reporter.stream)
@@ -775,7 +779,7 @@ def _install_held(args, hold, *, paths, manifest, reporter, env, input_stream, i
         answers = install_flow.load_pending_answers(paths)
     else:
         overview = install_flow.plan_install(paths, manifest, environ=env, admission=admission,
-                                             screen_flag=_screen_flag(args))
+                                             screen_flag=_screen_flag(args), reporter=reporter)
         reporter.debug(event="install.overview", printer=overview.printer_id, firmware=overview.firmware,
                        installed=overview.installed_version, firmware_update=overview.firmware_update,
                        questions=",".join(question.id for question in overview.questions))
@@ -1006,7 +1010,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--flash-thr-fifo", action="store_true", help=argparse.SUPPRESS)
     # Every install now turns QIDI's AI detection off; the old opt-in is accepted and does nothing.
     parser.add_argument("--disable-ai-detection", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--use-vo-screen", action="store_true", help="Install: use the VO screen, Valve Oil's touchscreen app (the default for a new install).")
+    parser.add_argument("--use-vo-screen", action="store_true", help="Install: use the VO screen, Valve Oil's touchscreen app (the default for a new install, except on a Q2).")
     parser.add_argument("--keep-stock-screen", action="store_true", help="Install: keep QIDI's touchscreen app instead of the VO screen.")
     # screen: the touchscreen switch the status service runs for VO UI and the VO screen (screen_switch.py).
     parser.add_argument("--use", choices=["valve_oil", "qidi"], help=argparse.SUPPRESS)

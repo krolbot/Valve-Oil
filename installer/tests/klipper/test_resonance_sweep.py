@@ -270,6 +270,25 @@ class ResonanceSweepTest(unittest.TestCase):
                 with self.assertRaisesRegex(CommandError, "above max_accel %.0f" % max_accel_cap):
                     tester.test.prepare_test(GCmd(**params))
 
+    def test_made_up_positions_are_refused_before_preparing(self) -> None:
+        # Klipper moves to the test point only after preparing the test.
+        for unknown in ("z", ""):
+            for native in (False, True):
+                with self.subTest(unknown=unknown, native=native):
+                    printer = Printer()
+                    printer.objects["gcode_macro _vo_printer"] = types.SimpleNamespace(
+                        variables={"homing_positions_unknown": unknown})
+                    if native:
+                        printer.tester.generator = NativeGenerator()
+                    tester = printer.connect()
+                    prepare = (lambda gcmd: tester.generator.prepare_test(gcmd, False)) \
+                        if native else tester.test.prepare_test
+                    if unknown:
+                        with self.assertRaisesRegex(CommandError, "Home X, Y and Z first"):
+                            prepare(GCmd())
+                    else:
+                        prepare(GCmd())
+
 
 if __name__ == "__main__":
     unittest.main()

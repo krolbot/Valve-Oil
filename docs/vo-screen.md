@@ -14,9 +14,11 @@ QIDI's touchscreen app stays on the printer, so you can go back to it at any tim
 
 A new install puts the VO screen on the touchscreen. To keep QIDI's app instead, answer **Keep QIDI's app** when the installer asks **Use the VO screen?**, or install with `--keep-stock-screen`. A printer that had Valve Oil before the VO screen gets it too, at its next update of any kind, without being asked. To keep QIDI's app there, update with `~/valve-oil/install.sh --keep-stock-screen`, or switch back afterwards. The USB installer's **Change settings** asks again, and `--use-vo-screen` or `--keep-stock-screen` answers without asking. After that, updates, automatic updates, and QIDI firmware updates keep the app you chose.
 
+The VO screen draws on 800x480 and 480x272 touchscreens.
+
 Only the app you chose runs. Starting the other one does nothing, including **Start** or **Restart** on `qidi-client` in Fluidd's or Valve Oil UI's services list while the VO screen is chosen.
 
-While an install, a [QIDI firmware update](install.md#qidi-firmware-updates), or a board flash has the touchscreen, it shows Valve Oil's install screen, and the app you chose comes back when it ends.
+While an install, a [QIDI firmware update](install.md#qidi-firmware-updates), or a board flash has the touchscreen, it shows Valve Oil's install screen, and the app you chose comes back when it ends. On a Q2 the install screen is drawn scaled down to fit its touchscreen.
 
 ## Switching
 
@@ -57,6 +59,18 @@ The VO screen's clock is in the printer's [time zone](settings.md#time-zone). **
 ## Printer settings
 
 The VO screen's **Settings → Printer** has **Motors off when idle**, the [load alert](qidi-box.md#load-alert)'s tune with **Play** and its RGB light, and **Timelapse**. **Timelapse** opens the [timelapse](https://github.com/mainsail-crew/moonraker-timelapse) settings that Valve Oil UI's Settings → Timelapse and Fluidd's timelapse settings have, in three tabs: **Capture**, **Parking**, and **Render**. Drag a tab's list to see the rest of it. A setting your `moonraker.conf` sets is shown but can't be changed. A change on any of them shows on the others.
+
+## A Box slot's filament
+
+A slot's **Filament** button on the VO screen's **Box** tab opens a page with the slot's **Material**, **Brand**, **Filament**, and **Color**. Tap one to change it, and the page comes back as soon as you pick. Materials are grouped, so PLA-CF, PLA Aero, and PLA support are under PLA. **Filament** shows only when the brand makes more than one of that material. Drag the **Brand** and **Filament** lists up and down to see the rest.
+
+**Same as** along the top copies another slot's filament and color in one tap, for a spool that will run out into the next slot. **Color** shows **In use**, the colors the slots already hold, above the palette. Drag either row sideways when it runs past the edge. Nothing is saved until you tap **Save**.
+
+On firmware before 01.01.07.01, which has no filament database, the page offers QIDI's numbered filaments, brands, and colors, with **Same as** and **In use**.
+
+## Resuming after a power cut
+
+After a power cut, or a Klipper stop while a print is paused, Home offers to resume the print as Valve Oil UI does. See [Resuming after a power cut](valve-oil-ui.md#resuming-after-a-power-cut).
 
 ## If the VO screen keeps stopping
 

@@ -3,9 +3,9 @@
 Valve Oil's patch of the reviewed touchscreen app builds (qidiclient_firmware_popup.py) stops the app from writing
 box.cfg and restarting Klipper whenever the Boxes it finds change. installer/system/vo_box_monitor.py takes that over:
 a udev rule starts vo-box-monitor.service when a USB Box connects or disconnects, and the monitor writes box.cfg in
-QIDI's layout, numbering each Box from a record so it keeps its slots on another port, and restarts Klipper only while
-the printer is idle. A QIDI firmware update resets box.cfg; the update writes it again before its board step, so the
-Boxes are flashed in the same run.
+the layout the printer's own app writes, the Q2's or the other printers', numbering each Box from a record so it keeps
+its slots on another port, and restarts Klipper only while the printer is idle. A QIDI firmware update resets
+box.cfg; the update writes it again before its board step, so the Boxes are flashed in the same run.
 """
 from __future__ import annotations
 
@@ -104,15 +104,16 @@ def seed_record(paths) -> None:
 
 
 def write_for_connected(paths, *, by_id: str | None = None) -> int | None:
-    """Write box.cfg for the USB Boxes connected, numbered from the record, and return how many it lists, or None when
-    box.cfg is in another layout and was left alone. Klipper is not restarted."""
+    """Write box.cfg for the USB Boxes connected, numbered from the record, in the printer's layout, and return how
+    many it lists, or None when box.cfg is in another layout and was left alone. Klipper is not restarted."""
     module = monitor()
     boxes = module.connected(by_id or module.SERIAL_BY_ID)
     root = str(paths.printer_data_root)
-    _, _, wanted = module.plan(root, boxes)
+    extras = module.extras_template(root, str(paths.firmware_manifest_path))
+    _, _, wanted = module.plan(root, boxes, extras)
     if wanted is None:
         return None
-    module.write_config(root, boxes)
+    module.write_config(root, boxes, extras)
     return min(len(boxes), module.MAX_BOXES)
 
 

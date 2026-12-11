@@ -95,3 +95,21 @@ export function useResult(path: string | null | undefined) {
   }, [path])
   return path && state?.path === path ? state : null
 }
+
+/** A run's results read from their paths, in order; null while they load. */
+export function useRunResults(paths: string[]) {
+  const key = paths.join('\n')
+  const [state, setState] = useState<{ key: string; results: (ShakeTuneResult | null)[]; error: string | null } | null>(null)
+  useEffect(() => {
+    if (!key) return
+    let live = true
+    Promise.all(key.split('\n').map(readResult)).then(
+      (results) => live && setState({ key, results, error: null }),
+      (e: Error) => live && setState({ key, results: [], error: e.message }),
+    )
+    return () => {
+      live = false
+    }
+  }, [key])
+  return state?.key === key ? state : null
+}

@@ -73,6 +73,11 @@ STATE_POINTER_READER_ENV = "VO_STATE_POINTER_READER"
 # Who asked for an install's QIDI firmware update, as its status-file run kind: "automatic", "update_now", or by default
 # "install" (firmware_update.py).
 KIND_ENV = "VO_FIRMWARE_UPDATE_KIND"
+# Where in its staging directory the installer an update runs writes why it stopped, when that says what the owner must
+# do first, such as updating QIDI's firmware (record_installer_failure). The update reports it in place of
+# AUTO_UPDATE_INSTALLER_FAILED.
+FAILURE_FILE_ENV = "VO_INSTALLER_FAILURE_FILE"
+FAILURE_FILE = "installer-failure.txt"
 STATE_FILE = "config/vo_auto_update_state.json"
 ENROLLMENT_FILE = ".vo_auto_update_enrolled"
 SERVICE_NAME = "vo-auto-update.service"
@@ -728,10 +733,11 @@ def run_latest_installer(
             run=run,
             cwd=str(paths.bundle_root),
             text=True,
-            env={**os.environ, **environ, LOCK_HELD_ENV: "1", STATE_POINTER_READER_ENV: "1"},
+            env={**os.environ, **environ, LOCK_HELD_ENV: "1", STATE_POINTER_READER_ENV: "1",
+                 FAILURE_FILE_ENV: str(stage / FAILURE_FILE)},
         )
         if result.returncode != 0:
-            raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
+            raise AutoUpdateError(_installer_failure(stage / FAILURE_FILE) or messages.AUTO_UPDATE_INSTALLER_FAILED)
     except BaseException:
         # Only an installer that failed before it changed the installed state gets the previous bundle back; one that
         # failed after leaves the installed release's own bundle in place for the next check.
@@ -740,6 +746,34 @@ def run_latest_installer(
         raise
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+
+
+def record_installer_failure(paths: RuntimePaths, environ, message: str) -> None:
+    """In an installer run an update started, leave why it stopped for that update to report (FAILURE_FILE_ENV). Only
+    into a staging directory of this printer's update cache, and never over a file or through a link."""
+    target = environ.get(FAILURE_FILE_ENV)
+    if not target:
+        return
+    path = Path(target)
+    if (path.name != FAILURE_FILE or path.parent.parent != staging_root(paths)
+            or not path.parent.name.startswith(STAGING_PREFIX)):
+        return
+    try:
+        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(message)
+    except OSError:
+        pass
+
+
+def _installer_failure(path: Path) -> str | None:
+    """What the installer run left at `path` (record_installer_failure), or None."""
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(handle, encoding="utf-8", errors="replace") as stream:
+            return stream.read(2000).strip() or None
+    except OSError:
+        return None
 
 
 def _installed_state_bytes(paths: RuntimePaths) -> bytes | None:

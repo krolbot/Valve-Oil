@@ -75,7 +75,7 @@ class PrintStartTests(checks.FlowTestCase):
         the prime line, and hands over to the print with the nozzle at the first layer's temperature."""
         boxes = (("no Box", BoxSetup()),
                  ("Box off", BoxSetup(boxes=1, enable_box=0, tools={0: "slot0"}, loaded_slot="slot0")))
-        for printer_id in FIRMWARE:
+        for printer_id in (*FIRMWARE, "q2"):
             for slicer_name in slicer.PACKS:
                 for name, box in boxes:
                     with self.subTest(printer=printer_id, slicer=slicer_name, box=name):
@@ -439,10 +439,12 @@ class PrintStartTests(checks.FlowTestCase):
                 self.assertTrue(any("T0 is set to the external spool" in line for line in printer.responses.lines))
                 self.assertEqual(printer.variables()["enable_box"], 1)
 
-    def chosen_start(self, printer_id, slicer_name, choice):
-        """A print started as Valve Oil UI's print dialog starts it: the choice for the file, then the file."""
+    def chosen_start(self, printer_id, slicer_name, choice, *, polar_setting=1):
+        """A print started as Valve Oil UI's print dialog starts it: the choice for the file, then the file. The
+        touchscreen's polar cooler setting is polar_setting."""
         printer = FlowPrinter(printer_id, box=BoxSetup(), saved_meshes=(SAVED_MESH,))
         printer.set_filament_detected(True)
+        printer.command(f"SAVE_VARIABLE VARIABLE=enable_polar_cooler VALUE={polar_setting}")
         job = slicer.print_from_start(slicer_name, printer_id, filaments=[slicer.Filament()], tool=0)
         if choice:
             printer.command("VO_PRINT_CHOICE " + choice)
@@ -458,18 +460,18 @@ class PrintStartTests(checks.FlowTestCase):
 
     def assert_uses_the_settings(self, printer):
         """The print start calibrates an adaptive mesh (vo_start_bed_mesh_profile unset) and, on a printer with a
-        polar cooler, OrcaSlicer's start G-code turns it on."""
+        polar cooler, the start G-code turns it on as the touchscreen's setting says."""
         names = [c.name for c in printer.trace]
         self.assertIn("BED_MESH_CALIBRATE", names)
         self.assertNotIn("BED_MESH_PROFILE", names)
         if printer.lookup_object("output_pin polar_cooler", None) is not None:
-            self.assertTrue(self.polar_cooler_turned_on(printer))
+            self.assertEqual(self.polar_cooler_turned_on(printer), bool(printer.variables()["enable_polar_cooler"]))
 
     def test_a_mesh_and_polar_cooler_chosen_for_one_print_apply_to_that_print_only(self):
         """Valve Oil UI's print dialog chooses the bed mesh and the polar cooler for the print it starts. That print
-        loads the chosen mesh, by a name that needs quoting, and keeps the polar cooler off although OrcaSlicer's
-        start G-code turns it on; the printer's settings don't change, and the file's next print, as from a slicer,
-        uses them."""
+        loads the chosen mesh, by a name that needs quoting, and keeps the polar cooler off although the touchscreen's
+        setting turns it on; the printer's settings don't change, and the file's next print, as from a slicer, uses
+        them."""
         for printer_id in FIRMWARE:
             for slicer_name in slicer.PACKS:
                 with self.subTest(printer=printer_id, slicer=slicer_name):
@@ -481,31 +483,47 @@ class PrintStartTests(checks.FlowTestCase):
                     self.assertNotIn("BED_MESH_CALIBRATE", names)
                     self.assertEqual(printer.status("bed_mesh")["profile_name"], SAVED_MESH)
                     self.assertFalse(self.polar_cooler_turned_on(printer))
-                    if polar and slicer_name == "orca":
-                        self.assertTrue(any("Polar cooler left off, as chosen for this print" in line
-                                            for line in printer.responses.lines))
                     self.assertNotIn("vo_start_bed_mesh_profile", printer.variables())
-                    self.assertEqual(printer.variables().get("enable_polar_cooler"),
-                                     probe.variables().get("enable_polar_cooler"))
+                    self.assertEqual(printer.variables().get("enable_polar_cooler"), 1)
                     self.assert_primes_only_on_the_prime_line(printer, job)
 
                     printer.print_file(job.text)
                     checks.assert_no_errors(self, printer)
                     self.assertEqual(printer.status("print_stats")["state"], "complete")
-                    if slicer_name == "orca":
-                        self.assert_uses_the_settings(printer)
-                    else:
-                        self.assertIn("BED_MESH_CALIBRATE", [c.name for c in printer.trace])
+                    self.assert_uses_the_settings(printer)
 
-    def test_a_polar_cooler_chosen_on_runs_for_a_file_that_leaves_it_off(self):
-        """Valve Oil's QIDI Studio start G-code has no M106 P4, so without a Box flush the polar cooler stays off;
-        turned on in the print dialog, it runs for that print."""
+    def test_the_start_g_code_runs_the_polar_cooler_as_the_setting_says(self):
+        """With no choice, both slicers' start G-code turn the polar cooler on only when the touchscreen's setting is
+        on; turned on in the print dialog, it runs for that print with the setting off."""
         for printer_id in FIRMWARE:
             if printer_id == "smart5":
                 continue
+            for slicer_name in slicer.PACKS:
+                for setting in (0, 1):
+                    with self.subTest(printer=printer_id, slicer=slicer_name, setting=setting):
+                        printer, _ = self.chosen_start(printer_id, slicer_name, "", polar_setting=setting)
+                        self.assertEqual(self.polar_cooler_turned_on(printer), bool(setting))
+                with self.subTest(printer=printer_id, slicer=slicer_name, chosen_on=True):
+                    printer, _ = self.chosen_start(printer_id, slicer_name, "FILE=job.gcode POLAR_COOLER=1",
+                                                   polar_setting=0)
+                    self.assertTrue(self.polar_cooler_turned_on(printer))
+
+    def test_a_polar_cooler_chosen_off_stays_off_in_a_file_that_turns_it_on(self):
+        """A file sliced with the earlier OrcaSlicer start G-code, which sent M106 P4 S255, keeps the polar cooler off
+        when the print dialog chose it off."""
+        for printer_id in ("max4", "plus5"):
             with self.subTest(printer=printer_id):
-                printer, _ = self.chosen_start(printer_id, "qidistudio", "FILE=job.gcode POLAR_COOLER=1")
-                self.assertTrue(self.polar_cooler_turned_on(printer))
+                printer = FlowPrinter(printer_id, box=BoxSetup())
+                printer.set_filament_detected(True)
+                printer.command("SAVE_VARIABLE VARIABLE=enable_polar_cooler VALUE=0")
+                job = slicer.print_from_start("orca", printer_id, filaments=[slicer.Filament()], tool=0)
+                self.assertIn("VO_M1004\n", job.text)
+                printer.command("VO_PRINT_CHOICE FILE=job.gcode POLAR_COOLER=0")
+                printer.print_file(job.text.replace("VO_M1004\n", "M106 P4 S255\n"))
+                checks.assert_no_errors(self, printer)
+                self.assertFalse(self.polar_cooler_turned_on(printer))
+                self.assertTrue(any("Polar cooler left off, as chosen for this print" in line
+                                    for line in printer.responses.lines))
 
     def test_a_choice_for_another_file_is_not_used(self):
         """A print of another file that starts after the dialog's choice, as from a slicer between the choice and

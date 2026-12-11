@@ -1,35 +1,45 @@
-// Tune → Motion (mockup C): a dark instrument panel with the accelerometer live, the tool rail and the inspector, and
-// a Shake&Tune result opened under it. Tune's Motion tab renders it.
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+// Tune → Motion (mockup C): a dark instrument panel with the tool rail and the inspector. Its main area is the live
+// accelerometer on Live and while a tool runs, and otherwise the picked tool's opened run. Tune's Motion tab renders it.
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Download, Trash2, X } from 'lucide-react'
-import { confirm, Spinner } from '../../ui'
+import { confirm, Loading, Spinner } from '../../ui'
 import { attempt } from '../../toast'
 import { send } from '../../control/common'
 import { useObject, usePrinter } from '../../../state/printer'
 import { fmtDateTime } from '../bed-soak-format'
 import { Banner, usePrinterFlags } from '../common'
 import { ShakeTuneResultView } from '../ShakeTuneResults'
-import { holdCommand, parseResultFilename, resultTool, shakeTuneStatus, type ShakeTuneTool } from '../shaketune'
+import { holdCommand, parseResultFilename, resultRuns, resultTool, shakeTuneStatus, type ShakeTuneTool } from '../shaketune'
+import { phaseStatus } from '../phase-correction'
 import { useLiveAccel } from './useLiveAccel'
 import { FrameLoop } from './frame-loop'
 import { Scope, type HudSource } from './Scope'
 import { TOOL_ICONS, ToolRail, toolName } from './ToolRail'
 import { defaultOptions, LiveInspector, ToolInspector, type HoldControl, type ToolOptions } from './Inspector'
-import { holdBlock, holdRange, isMotionTool, sweeps, type MotionTool } from './motion-tools'
+import { holdBlock, holdRange, isMotionTool, sweeps, type MotionPick } from './motion-tools'
 import { measurementText, useRunProgress, type RunPlan } from './run-progress'
-import { deleteResult, resultUrl, useResult } from './results'
+import { deleteResult, resultUrl, useResult, useResults } from './results'
+import { ResultScreen } from './ResultScreen'
 import { TuneCamera } from '../TuneCamera'
 import './motion.css'
+
+// Phase correction's code loads only when it's picked.
+const PhaseTool = lazy(() => import('./PhaseTool'))
 import { t, type MessageKey } from '../../../i18n'
 
-export function MotionPanel() {
+/** `phase`: the printer's X/Y drivers can use phase correction, so the rail lists it. */
+export function MotionPanel({ phase = false }: { phase?: boolean }) {
   const status = shakeTuneStatus(useObject('vo_shaketune'))
   const flags = usePrinterFlags()
   // Only the state: the rest of the job (its progress, its time) changes all print long.
   const jobState = usePrinter((s) => s.status.print_stats?.state as string | undefined)
   const [starting, setStarting] = useState(false)
   const holding = !!status.hold || starting
-  const live = useLiveAccel({ printing: flags.printing, holding })
+  const [tool, setTool] = useState<MotionPick>('live')
+  const running = status.active && status.tool ? status.tool : null
+  // The live view shows on Live and while a tool runs or a frequency is held; otherwise its stream stays closed.
+  const showScope = tool === 'live' || !!running || holding
+  const live = useLiveAccel({ printing: flags.printing, holding, shown: showScope })
   const loop = useMemo(() => new FrameLoop(), [])
   useEffect(() => {
     loop.start()
@@ -39,12 +49,24 @@ export function MotionPanel() {
   const settings = usePrinter((s) => s.settings)
   const rt = settings.resonance_tester as Record<string, unknown> | undefined
   const chip = typeof rt?.accel_chip === 'string' ? rt.accel_chip : null
-  const [tool, setTool] = useState<MotionTool>('live')
   const [opened, setOpened] = useState<string | null>(null)
-  const [options, setOptions] = useState<ToolOptions>(() => defaultOptions(rt))
+  const defaults = useMemo(() => defaultOptions(rt), [rt])
+  const [options, setOptions] = useState<ToolOptions>(defaults)
+  // Klipper's settings can arrive after the panel opens. Sweep fields still at a default then follow the printer's.
+  const shownDefaults = useRef(defaults)
+  useEffect(() => {
+    const was = shownDefaults.current
+    shownDefaults.current = defaults
+    if (was === defaults) return
+    setOptions((o) => ({
+      ...o,
+      freqStart: o.freqStart === was.freqStart ? defaults.freqStart : o.freqStart,
+      freqEnd: o.freqEnd === was.freqEnd ? defaults.freqEnd : o.freqEnd,
+      accelPerHz: o.accelPerHz === was.accelPerHz ? defaults.accelPerHz : o.accelPerHz,
+    }))
+  }, [defaults])
   const [plan, setPlan] = useState<RunPlan | null>(null)
   const progress = useRunProgress(status, live.data, plan)
-  const running = status.active && status.tool ? status.tool : null
 
   // ---- hold ----
   const range = holdRange(rt?.max_freq)
@@ -121,13 +143,17 @@ export function MotionPanel() {
   useEffect(() => {
     if (running && isMotionTool(running)) setTool(running)
   }, [running])
+  // So does a phase correction measurement.
+  const phaseActive = phaseStatus(useObject('vo_phase_correction')).active
+  useEffect(() => {
+    if (phase && phaseActive) setTool('phase')
+  }, [phase, phaseActive])
   // A run started while the live view was paused streams it again, as vo-status does for a viewer still connected.
   const resumeLive = live.resume
   useEffect(() => {
     if (running && live.state === 'idle') resumeLive()
   }, [running, live.state, resumeLive])
   const seen = useRef<string | null | undefined>(undefined)
-  const scrollTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => {
     const last = status.lastResult
     if (seen.current === undefined) {
@@ -138,26 +164,20 @@ export function MotionPanel() {
       const tl = resultTool(last)
       if (tl && isMotionTool(tl)) setTool(tl)
       setOpened(last)
-      clearTimeout(scrollTimer.current)
-      scrollTimer.current = setTimeout(() => document.getElementById('motion-result')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300)
     }
     seen.current = last
   }, [status.lastResult, status.active])
-  useEffect(() => () => clearTimeout(scrollTimer.current), [])
 
-  // A tool shows its newest result the first time it's picked.
-  const autoOpened = useRef(new Set<string>())
-  const openNewest = useCallback((id: MotionTool, path: string) => {
-    if (autoOpened.current.has(id)) return
-    autoOpened.current.add(id)
-    setOpened((o) => o ?? path)
-  }, [])
+  // A tool's screen shows the run opened from its list, or its newest.
+  const { entries } = useResults(tool === 'live' || tool === 'phase' ? 'static_freq' : tool)
+  const runs = useMemo(() => (tool === 'live' || tool === 'phase' ? [] : resultRuns(entries)), [tool, entries])
+  const shownRun = (opened && runs.find((r) => r.entries.some((e) => e.path === opened))) || runs[0] || null
 
   const closeResult = useCallback(() => setOpened(null), [])
 
-  const select = (id: MotionTool) => {
+  const select = (id: MotionPick) => {
     setTool(id)
-    setOpened((o) => (id === 'live' ? null : o && resultTool(o) === id ? o : null))
+    setOpened((o) => (o && resultTool(o) === id ? o : null))
   }
 
   // ---- labels ----
@@ -180,7 +200,7 @@ export function MotionPanel() {
   else if (holding) hud = { label: t('motion.scope.holding', { axis: (status.hold?.axis ?? holdAxis).toUpperCase() }), freq: status.hold?.freq ?? holdFreq }
 
   const strongest = live.peaks.reduce<(typeof live.peaks)[number] | null>((b, p) => (!b || p.power > b.power ? p : b), null)
-  const liveValue = !streaming ? tag : holding ? t('motion.scope.holding_at', { axis: holdAxis.toUpperCase(), freq: (status.hold?.freq ?? holdFreq).toFixed(1) }) : strongest ? t('motion.rail.strongest', { freq: strongest.freq.toFixed(1), axis: strongest.axis.toUpperCase() }) : '—'
+  const liveValue = !showScope ? '' : !streaming ? tag : holding ? t('motion.scope.holding_at', { axis: holdAxis.toUpperCase(), freq: (status.hold?.freq ?? holdFreq).toFixed(1) }) : strongest ? t('motion.rail.strongest', { freq: strongest.freq.toFixed(1), axis: strongest.axis.toUpperCase() }) : '—'
   const railRunning = running && isMotionTool(running) && progress ? { tool: running, text: [progress.what, progress.detail].filter(Boolean).join(' · ') } : null
 
   const veil = streaming || state === 'hidden' ? null : <Veil state={state} reason={live.reason} onResume={live.resume} />
@@ -189,30 +209,43 @@ export function MotionPanel() {
   return (
     <div className="grid min-w-0 gap-3.5">
       <div className="motion dark">
-        <ToolRail tool={tool} onSelect={select} live={liveValue} running={railRunning} />
-        <Scope live={live} loop={loop} tag={tag} tagMuted={tagMuted} chip={chip} hud={hud} fmax={200} showResponse={tracking} veil={veil} />
-        <div className="motion-insp">
-          <TuneCamera />
-          {tool === 'live' ? (
-            <LiveInspector live={live} loop={loop} hold={hold} tapBlock={!streaming ? t('motion.block.offline') : holding || running ? t('motion.block.running') : null} opened={opened} onOpen={setOpened} />
-          ) : (
-            <ToolInspector
-              tool={tool}
-              status={status}
-              progress={progress}
-              options={options}
-              setOptions={setOptions}
-              block={runBlock}
-              homed={flags.homed}
-              opened={opened}
-              onOpen={setOpened}
-              onNewest={openNewest}
-              onRun={setPlan}
-            />
-          )}
-        </div>
+        <ToolRail tool={tool} onSelect={select} live={liveValue} running={railRunning} phase={phase} />
+        {tool === 'phase' ? (
+          <Suspense fallback={<Loading className="motion-screen py-16" />}>
+            <PhaseTool />
+          </Suspense>
+        ) : (
+          <>
+            {showScope ? (
+              <Scope live={live} loop={loop} tag={tag} tagMuted={tagMuted} chip={chip} hud={hud} fmax={200} showResponse={tracking} veil={veil} />
+            ) : (
+              <ResultScreen tool={tool} run={shownRun} busy={flags.busy || status.active} shapers={status.shapers} onDeleted={closeResult} />
+            )}
+            <div className="motion-insp">
+              <TuneCamera />
+              {tool === 'live' ? (
+                <LiveInspector live={live} loop={loop} hold={hold} tapBlock={!streaming ? t('motion.block.offline') : holding || running ? t('motion.block.running') : null} opened={opened} onOpen={setOpened} />
+              ) : (
+                <ToolInspector
+                  tool={tool}
+                  status={status}
+                  progress={progress}
+                  options={options}
+                  defaults={defaults}
+                  setOptions={setOptions}
+                  block={runBlock}
+                  homed={flags.homed}
+                  runs={runs}
+                  shown={shownRun?.key ?? null}
+                  onOpen={setOpened}
+                  onRun={setPlan}
+                />
+              )}
+            </div>
+          </>
+        )}
       </div>
-      {opened && <OpenedResult path={opened} busy={flags.busy || status.active} onClose={closeResult} />}
+      {tool === 'live' && opened && <OpenedResult path={opened} onClose={closeResult} />}
     </div>
   )
 }
@@ -249,8 +282,9 @@ function Veil({ state, reason, onResume }: { state: string; reason: string | nul
   )
 }
 
-/** The opened result, which renders again only when its own props change, not with every live update above it. */
-const OpenedResult = memo(function OpenedResult({ path, busy, onClose }: { path: string; busy: boolean; onClose: () => void }) {
+/** A result opened from Live (Shake's saved excitations), under the panel. It renders again only when its own props
+ * change, not with every live update above it. */
+const OpenedResult = memo(function OpenedResult({ path, onClose }: { path: string; onClose: () => void }) {
   const state = useResult(path)
   const tool = (state?.result?.tool ?? resultTool(path)) as ShakeTuneTool | null
   const filename = path.split('/').pop() ?? path
@@ -280,7 +314,7 @@ const OpenedResult = memo(function OpenedResult({ path, busy, onClose }: { path:
           </button>
         </span>
       </div>
-      {!state ? <Spinner /> : state.error ? <Banner>{state.error}</Banner> : state.result ? <ShakeTuneResultView result={state.result} busy={busy} /> : null}
+      {!state ? <Spinner /> : state.error ? <Banner>{state.error}</Banner> : state.result ? <ShakeTuneResultView result={state.result} /> : null}
     </section>
   )
 })

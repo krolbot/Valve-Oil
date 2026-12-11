@@ -100,7 +100,8 @@
   },
   "power_loss": {
     "title": "Impresión interrumpida",
-    "stopped": "Se detuvo en la capa {{layer}} cuando la impresora se quedó sin corriente.",
+    "stopped": "Se detuvo en la capa {{layer}}.",
+    "load_first": "Carga el filamento primero",
     "resume": "Reanudar impresión",
     "resume_title": "¿Reanudar esta impresión?",
     "resume_body": "La impresora se calienta y continúa desde la capa {{layer}}. Comprueba que la pieza sigue en la cama y que nada se interpone en el camino del cabezal.",

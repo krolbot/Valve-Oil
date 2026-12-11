@@ -108,11 +108,59 @@ allowed_patch_targets:
 - file: config/klipper-macros-qd/fans.cfg
   section: gcode_macro M106
   option: __section__
+- file: config/klipper-macros-qd/gcode_macro.cfg
+  section: gcode_macro RESUME
+  option: __section__
+- file: config/klipper-macros-qd/gcode_macro.cfg
+  section: gcode_macro CUT_FILAMENT_1
+  option: __section__
+- file: config/klipper-macros-qd/gcode_macro.cfg
+  section: gcode_macro MOVE_TO_TRASH
+  option: __section__
+- file: config/klipper-macros-qd/gcode_macro.cfg
+  section: gcode_macro M106
+  option: __section__
+- file: config/klipper-macros-qd/gcode_macro.cfg
+  section: homing_override
+  option: __section__
+- file: config/klipper-macros-qd/gcode_macro.cfg
+  section: gcode_macro save_zoffset
+  option: __section__
+- file: config/klipper-macros-qd/gcode_macro.cfg
+  section: gcode_macro set_zoffset
+  option: __section__
+- file: config/klipper-macros-qd/gcode_macro.cfg
+  section: gcode_macro PAUSE
+  option: __section__
 - file: config/klipper-macros-qd/pause_resume_cancel.cfg
   section: gcode_macro CANCEL_PRINT
   option: __section__
 - file: config/klipper-macros-qd/fans.cfg
   section: gcode_macro M107
+  option: __section__
+- file: config/klipper-macros-qd/filament.cfg
+  section: gcode_macro M603
+  option: __section__
+- file: config/klipper-macros-qd/gcode_macro.cfg
+  section: gcode_macro CANCEL_PRINT
+  option: __section__
+- file: config/klipper-macros-qd/gcode_macro.cfg
+  section: gcode_macro M107
+  option: __section__
+- file: config/klipper-macros-qd/gcode_macro.cfg
+  section: gcode_macro M84
+  option: __section__
+- file: config/klipper-macros-qd/gcode_macro.cfg
+  section: gcode_macro _lazy_home_inner
+  option: __section__
+- file: config/klipper-macros-qd/gcode_macro.cfg
+  section: gcode_macro SHAPER_CALIBRATE
+  option: __section__
+- file: config/klipper-macros-qd/gcode_macro.cfg
+  section: gcode_macro M603
+  option: __section__
+- file: config/klipper-macros-qd/gcode_macro.cfg
+  section: gcode_macro M604
   option: __section__
 - file: config/klipper-macros-qd/kinematics.cfg
   section: gcode_macro M84
@@ -266,3 +314,8 @@ source_patches:
   firmware: 01.01.02.02
   original_sha256: 0310d9ed0a838b2a7ecff8cd2ec15488b1ae3d8f165a458addd16d8366a60761
   desired_sha256: e3e8cc72da51717024d83c1c33570b18dca52eb38500653f831ef1761ae33380
+- id: qidi_homing
+  destination: klippy/extras/homing.py
+  firmware: q2-01.01.03.04
+  original_sha256: ff0439f8b9e702537f66c16508f7b0a137b27cff51eb653aa951172d3e5184a0
+  desired_sha256: b6e823c7ae1071487c5fe24046ba5b07a40d9acb7886d49fc5a1b3a8a9e6d2b7

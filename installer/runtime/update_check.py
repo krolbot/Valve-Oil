@@ -275,8 +275,8 @@ def pending_items(found: Findings) -> tuple[PendingItem, ...]:
         items.append(replace(found.release_item, blocked_by=blocked()))
     plan = found.plan
     if plan is not None and plan.needed:
-        items.append(PendingItem(kind=valve_oil_status.FIRMWARE, version=plan.target, current=plan.installed,
-                                 blocked_by=blocked(plan.blockers)))
+        items.append(PendingItem(kind=valve_oil_status.FIRMWARE, version=plan.printer.soc_version(plan.target),
+                                 current=plan.printer.soc_version(plan.installed), blocked_by=blocked(plan.blockers)))
     for board in found.boards:
         if board.need not in (FLASH, READ):
             continue

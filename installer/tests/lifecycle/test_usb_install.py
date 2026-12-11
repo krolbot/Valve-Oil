@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import contextlib
 import io
 import os
 import subprocess
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from installer.runtime import boot_path, errors, install_flow, progress, touch_ui, usb_install
 from installer.runtime.board_firmware import BoardAdmissionError
@@ -18,7 +20,12 @@ MANIFEST = load_manifest(REPO_ROOT / "installer/package.yaml")
 
 
 class Ui(touch_ui.FakeUi):
-    """The touchscreen, checking every screen's fields and taps; names() lists the screens shown."""
+    """The touchscreen, checking every screen's fields and taps; names() lists the screens shown, and timeouts the
+    timeout of each wait."""
+
+    def __init__(self, taps=()):
+        super().__init__(taps)
+        self.timeouts = []
 
     @property
     def screens(self):
@@ -26,6 +33,16 @@ class Ui(touch_ui.FakeUi):
 
     def names(self):
         return [name for name, _ in self.shown]
+
+    def wait(self, buttons=None, timeout=None):
+        self.timeouts.append(timeout)
+        return super().wait(buttons, timeout)
+
+
+def shrunk(ui: Ui) -> Ui:
+    """`ui` as the Q2's touchscreen, where the screens are shrunk and show no QR code."""
+    ui.scaled, ui.qr_shown = True, False
+    return ui
 
 
 def overview(**changes):
@@ -54,6 +71,7 @@ class UsbInstallTests(unittest.TestCase):
         self.addCleanup(log.close)
         reporter = LoggingReporter(create_reporter(stream=io.StringIO(), prefer_plain=True), log)
         self.ui = Ui(taps)
+        self.log = log.path
         self.calls = []
 
         def dispatch(argv, *, front_end=None, input_stream=None, errors_to=None):
@@ -83,7 +101,24 @@ class UsbInstallTests(unittest.TestCase):
                                       log_path=log.path, urlopen=moonraker_urlopen(state),
                                       sleep=lambda seconds: None, no_restore_set_markers=markers)
         session._restart = lambda: self.restarted.append(True)
+        self.run_arguments = dict(paths=paths, manifest=MANIFEST, env={}, reporter=reporter, drive=drive,
+                                  dispatch=dispatch, urlopen=moonraker_urlopen(state))
         return session
+
+    def run_session(self, ui) -> int:
+        """usb_install.run with `ui`, inside a hold of the touchscreen that gives it back when it ends."""
+        held = []
+
+        @contextlib.contextmanager
+        def hold(**kwargs):
+            held.append(True)
+            yield SimpleNamespace(password="pw")
+            held.append(False)
+
+        with mock.patch.object(usb_install.install_screen, "held", hold):
+            rc = usb_install.run(ui=ui, **self.run_arguments)
+        self.assertEqual(held, [True, False])
+        return rc
 
     def test_a_new_install_asks_everything_before_it_runs_and_restarts_once_the_drive_is_out(self):
         def install(front_end):
@@ -105,6 +140,14 @@ class UsbInstallTests(unittest.TestCase):
         self.assertTrue((self.drive / usb_install.DRIVE_LOG_NAME).is_file())
         self.assertEqual(self.ui.names()[-1], "done")
         self.assertEqual(self.restarted, [True])
+
+    def test_the_time_estimate_counts_boxes_only_where_their_firmware_is_managed(self):
+        def found_text(**changes):
+            self.session(["quit"], found=overview(**changes)).loop()
+            return dict(self.ui.screens[self.ui.names().index("found")][1])["text"]
+
+        self.assertNotEqual(found_text(), found_text(box_count=0))
+        self.assertEqual(found_text(box_firmware_managed=False, boards=()), found_text(box_count=0))
 
     def test_quitting_before_install_changes_nothing(self):
         for taps in (["quit"], ["start", "back"], ["start", "yes", "back", "back"]):
@@ -290,6 +333,116 @@ class UsbInstallTests(unittest.TestCase):
         self.assertEqual(session.loop(), usb_install.QUIT)
         name, fields = self.ui.screens[-1]
         self.assertEqual((name, fields["qr_url"]), ("board_not_supported", "https://example.invalid/issue"))
+
+    def test_older_firmware_on_a_known_printer_says_to_update_qidis_firmware_first(self):
+        # The installer updates QIDI's firmware only from the versions it lists, and the drive carries no QIDI files
+        # for others. A Q2 on QIDI's 01.01.03.02 is told to update to 01.01.03.04 with QIDI's own update, then run the
+        # drive again, whether QIDI's Offline Update emptied its update folder or not, and nothing runs.
+        q2 = MANIFEST.printer_for_firmware("q2-01.01.03.04")
+        for emptied in (False, True):
+            with self.subTest(emptied=emptied), \
+                    mock.patch("installer.runtime.update_folder.installed_firmware", return_value=(q2, "01.01.03.02")), \
+                    mock.patch("installer.runtime.update_folder.restore_sets", return_value=[]):
+                session = self.session(["back_to_qidi"])
+                if emptied:
+                    session.paths.firmware_manifest_path.unlink()
+                else:
+                    session.paths.firmware_manifest_path.write_text(
+                        '{"SOC": {"version": "01.01.03.02", "file": "QD_Q2_SOC_01.01.03.02_20261023.deb"}}',
+                        encoding="utf-8")
+                self.assertEqual(session.loop(), usb_install.QUIT)
+                name, fields = self.ui.screens[-1]
+                self.assertEqual((name, fields["title"]), ("unsupported", "Update QIDI's firmware first"))
+                rows = dict(fields["rows"])
+                self.assertEqual((rows["This printer"], rows[f"Valve Oil {MANIFEST.package.version}"]),
+                                 ("QIDI firmware 01.01.03.02", "Supports 01.01.03.04"))
+                self.assertIn("Update the printer to QIDI firmware 01.01.03.04 with QIDI's update on its touchscreen "
+                              "first", fields["text"])
+                self.assertEqual("Offline Update emptied" in fields["text"], emptied)
+                self.assertIn("This QIDI Q2 runs QIDI firmware 01.01.03.02.", self.log.read_text(encoding="utf-8"))
+                self.assertEqual(self.calls, [])
+
+    def test_a_first_screen_drawn_without_its_buttons_ends_the_session_before_anything_runs(self):
+        for drawn in (False, True):
+            with self.subTest(drawn=drawn):
+                self.session([])
+                ui = Ui(["quit"])
+                ui.drawn = drawn
+                self.assertEqual(self.run_session(ui), 0 if drawn else 1)
+                self.assertTrue(ui.closed)
+                self.assertEqual(ui.names()[0], "checking")
+                log = self.log.read_text(encoding="utf-8")
+                self.assertEqual(usb_install.NO_TOUCHSCREEN in log, not drawn)
+                self.assertEqual(ui.names()[1:], ["checking", "found"] if drawn else [])
+                self.assertEqual(len(self.calls), int(drawn))
+
+    def test_a_shrunk_screen_left_untouched_quits_without_choosing_anything(self):
+        def fail(front_end):
+            raise RuntimeError("Moonraker did not come back")
+
+        untouched = f"left untouched for {usb_install.IDLE_SECONDS // 60} minutes"
+        # Each screen that waits for a tap: before the run (inside the install's questions), the busy screen, after
+        # a failure, and the screen that says the printer wasn't restarted.
+        for case, taps, settings, last in (("found", [], {}, "found"),
+                                           ("question", ["start"], {}, "question"),
+                                           ("busy", [], dict(state="printing"), "busy"),
+                                           ("failed", ["start", "yes", "install"], dict(run=fail), "failed"),
+                                           ("log", ["start", "yes", "install", "view_log"], dict(run=fail), "log")):
+            with self.subTest(case):
+                ran = []
+                run = settings.pop("run", lambda front_end: ran.append(True) or 0)
+                session = self.session(taps, run=run, **settings)
+                shrunk(self.ui)
+                self.assertEqual(session.loop(), usb_install.QUIT)
+                self.assertEqual(self.ui.names()[-1], last)
+                self.assertEqual(ran, [])
+                # Inside the install's questions, the install is cancelled as after Quit, and no backup is restored.
+                self.assertEqual(session.cancelled, case in ("found", "question"))
+                self.assertFalse(session.restore_requested)
+                self.assertEqual(set(self.ui.timeouts), {usb_install.IDLE_SECONDS})
+                self.assertIn(untouched, self.log.read_text(encoding="utf-8"))
+
+        # The finish screen's own wait polls for the drive; the screen saying the printer wasn't restarted waits for
+        # a tap, and quits as Quit does, without restarting.
+        self.session([])
+        (self.drive / "QD_Update").rmdir()
+        ui = shrunk(Ui(["start", "yes", "install"]))
+        with mock.patch.object(usb_install.Session, "_restart", lambda session: session._not_restarted("/sbin")):
+            self.assertEqual(self.run_session(ui), 0)
+        self.assertEqual(ui.names()[-1], "failed")
+        self.assertTrue(ui.closed)
+        self.assertIn(untouched, self.log.read_text(encoding="utf-8"))
+
+        # Other printers' screens wait for a tap as long as it takes.
+        session = self.session(["quit"])
+        self.assertEqual(session.loop(), usb_install.QUIT)
+        self.assertEqual(self.ui.timeouts, [None])
+
+    def test_a_shrunk_screen_says_where_a_link_is_instead_of_showing_its_code(self):
+        admission = SimpleNamespace(unadmitted=(SimpleNamespace(board="thr", label="THR", detail="Unknown bootloader",
+                                                                issue_url="https://example.invalid/issue"),))
+        error = BoardAdmissionError("not supported")
+        error.admission = admission
+        for scaled in (False, True):
+            with self.subTest(scaled=scaled):
+                session = self.session(["back_to_qidi"], refuse=error)
+                if scaled:
+                    shrunk(self.ui)
+                session.loop()
+                text = dict(self.ui.screens[-1][1])["text"]
+                self.assertEqual("Scan the code" in text, not scaled)
+                self.assertEqual(usb_install.DRIVE_LOG_NAME in text, scaled)
+
+                session = self.session(["start", "yes", "install"])
+                if scaled:
+                    shrunk(self.ui)
+                self.assertEqual(session.loop(), usb_install.DONE)
+                (self.drive / "QD_Update").rmdir()
+                session.finish()
+                lines = dict(self.ui.screens[-1][1])["lines"]
+                self.assertEqual(any("scan the code" in line for line in lines), not scaled)
+                self.assertIn("Set up your slicer: " + ("" if scaled else "scan the code, or ")
+                              + "see github.com/thelegendtubaguy/valve-oil", lines)
 
     def test_a_start_from_the_vo_screen_leaves_qidis_update_folder_as_it_was(self):
         # The VO screen's start (usb_start.py) ran no Offline Update: the hand-off status says so, and QIDI's system

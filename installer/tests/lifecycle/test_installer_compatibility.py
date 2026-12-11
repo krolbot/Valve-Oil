@@ -17,7 +17,13 @@ from pathlib import Path
 
 from installer.runtime import klipper_cfg, yaml_twin
 from installer.runtime.backup import requires_external_backup_manifest
-from installer.runtime.board_images import BOARD_MANIFESTS, managed_boards, pinned_board_image, validate_board_targets
+from installer.runtime.board_images import (
+    BOARD_MANIFESTS,
+    board_manifest_path,
+    managed_boards,
+    pinned_board_image,
+    validate_board_targets,
+)
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.compatibility import (
     CompatibilityValidationError,
@@ -77,11 +83,11 @@ class InstallerCompatibilityTests(unittest.TestCase):
             json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
         self.assertEqual(self.envelope.schema_version, 2)
-        self.assertEqual(len(self.envelope.allowed_patch_targets), 40)
-        self.assertEqual(len(self.envelope.source_patches), 29)
+        self.assertEqual(len(self.envelope.allowed_patch_targets), 56)
+        self.assertEqual(len(self.envelope.source_patches), 30)
         self.assertEqual(
             digest,
-            "bb87377ead2d663d69438319a0e9962070ccf7ba90eb7d2cbb83cac5aea7e80a",
+            "e460f93ba6702d8bf129958fd7608857e47a93917cf585326e3d0fb5fd5f19cd",
         )
 
     def test_json_twins_are_read_only_for_the_yaml_they_were_made_from(self) -> None:
@@ -124,6 +130,41 @@ class InstallerCompatibilityTests(unittest.TestCase):
                 with self.assertRaises(ManifestValidationError):
                     parse_manifest({**raw, "printers": [max4, other]})
 
+    def test_zerotier_loads_tun_on_the_q2_kernel_but_zram_stays_off_there(self) -> None:
+        manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        q2_kernel = "#1 SMP PREEMPT Thu Feb 27 14:22:34 CST 2025"
+        zram = manifest.system_optimizations.zram_swap
+        (zerotier,) = (addon for addon in manifest.addons.catalog if addon.id == "zerotier")
+        self.assertNotIn(q2_kernel, zram.kernel_versions)
+        self.assertEqual(zerotier.kernel_versions, zram.kernel_versions + (q2_kernel,))
+
+    def test_extra_kernel_builds_are_checked_like_zrams(self) -> None:
+        raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text(encoding="utf-8"))
+        catalog = raw["addons"]["catalog"]
+        zerotier = next(addon for addon in catalog if addon["id"] == "zerotier")
+        zram_build = raw["system_optimizations"]["zram_swap"]["kernel_versions"][0]
+        without_modules = {key: value for key, value in zerotier.items() if key != "kernel_modules"}
+        for name, addon in (
+            ("quote", {**zerotier, "extra_kernel_versions": ["#1 SMP PREEMPT 'x"]}),
+            ("repeat", {**zerotier, "extra_kernel_versions": [zram_build]}),
+            ("no modules", without_modules),
+        ):
+            with self.subTest(name):
+                broken = copy.deepcopy(raw)
+                broken["addons"]["catalog"] = [addon if item["id"] == "zerotier" else item for item in catalog]
+                with self.assertRaises(ManifestValidationError):
+                    parse_manifest(broken)
+
+    def test_preflight_checks_only_what_every_printer_has(self) -> None:
+        # Each firmware splits its stock macros into different files; its guarded patches check those.
+        preflight = load_manifest(REPO_ROOT / "installer/package.yaml").preflight
+        self.assertEqual(
+            (preflight.required_files, [(spec.file, spec.section) for spec in preflight.required_sections],
+             [(spec.file, spec.line) for spec in preflight.required_lines]),
+            (("config/printer.cfg",), [("config/printer.cfg", "save_variables")],
+             [("config/printer.cfg", "[include klipper-macros-qd/*.cfg]")]),
+        )
+
     def test_absent_option_reads_alike_as_null_or_placeholder_and_is_never_a_desired_value(self) -> None:
         # package.yaml writes an absent option as a string because releases up to 26.12.03.2 load the new
         # package.yaml after an update and reject null; this release reads both as the same absent option.
@@ -151,6 +192,10 @@ class InstallerCompatibilityTests(unittest.TestCase):
         older = next(iter(target["update_from"]))
         invalid = {
             "other mirror": {"mirror": "someone/Qidi-Max4-Defaults"},
+            "other repository": {"repository": "someone/Qidi-Q2-Defaults"},
+            # Earlier releases' parsers would refuse the whole file.
+            "repository beside a mirror earlier releases refuse": {"mirror": "thelegendtubaguy/Qidi-Q2-Defaults",
+                                                                    "repository": "thelegendtubaguy/Qidi-Q2-Defaults"},
             "tag of another archive": {"sha256": "0" * 64},
             "another printer's archive": {"archive": target["archive"].replace("QD_MAX4_", "QD_PLUS5_")},
             "empty archive": {"size": 0},
@@ -165,6 +210,13 @@ class InstallerCompatibilityTests(unittest.TestCase):
                 printers[0]["target_firmware"].update(change)
                 with self.assertRaises(ManifestValidationError):
                     parse_manifest({**raw, "printers": printers})
+
+        # A printer whose mirror earlier releases' parsers don't know downloads from its repository, target and
+        # restore sets alike.
+        q2 = next(printer for printer in self.manifest.printers if printer.id == "q2")
+        self.assertEqual({q2.target_firmware.mirror, *(item.mirror for item in q2.restore_sets)},
+                         {"thelegendtubaguy/Qidi-Q2-Defaults"})
+        self.assertTrue(q2.target_firmware.url.startswith("https://github.com/thelegendtubaguy/Qidi-Q2-Defaults/"))
 
         # A firmware QIDI published twice with different board images may change that board.
         printers = copy.deepcopy(raw["printers"])
@@ -214,16 +266,24 @@ class InstallerCompatibilityTests(unittest.TestCase):
 
     def test_board_images_are_pinned_for_each_target_firmware(self) -> None:
         validate_board_targets(self.manifest, REPO_ROOT)
-        # THR and Box get this project's build everywhere; the mainboard build only with closed-loop drivers, and the
-        # Smart 5's i.MX RT mainboard is not managed.
+        # The THR gets this project's build everywhere, the Box wherever its manifest pins it; the mainboard build only
+        # with closed-loop drivers, and the Smart 5's i.MX RT mainboard is not managed. The Q2 shares the Max 4's THR
+        # image; no Valve Oil image is built from its mainboard or its Box firmware line.
         expected = {"max4": {"thr": True, "box": True, "mcu": True}, "plus5": {"thr": True, "box": True, "mcu": False},
-                    "smart5": {"thr": True, "box": True}}
+                    "smart5": {"thr": True, "box": True}, "q2": {"thr": True}}
         self.assertEqual({printer.id: {board: pinned_board_image(REPO_ROOT, printer, board).is_project_build
                                        for board in managed_boards(REPO_ROOT, printer)}
                           for printer in self.manifest.printers}, expected)
         smart5 = next(printer for printer in self.manifest.printers if printer.id == "smart5")
         with self.assertRaises(ValueError):
             pinned_board_image(REPO_ROOT, smart5, "mcu")
+        # Only the Q2's package carries Box firmware no Box manifest is built from, so only it may go without a Box image.
+        built_from = {json.loads((REPO_ROOT / path).read_text())["box"]["stock_version"] for path in BOARD_MANIFESTS["box"]}
+        self.assertEqual({printer.id for printer in self.manifest.printers
+                          if printer.target_firmware.board_version("box") not in built_from}, {"q2"})
+        q2 = next(printer for printer in self.manifest.printers if printer.id == "q2")
+        self.assertEqual([board_manifest_path(REPO_ROOT, q2, board) for board in ("thr", "mcu", "box")],
+                         ["firmware/max4-thr-valve-oil-v1.json", None, None])
         plus5 = next(printer for printer in self.manifest.printers if printer.target_firmware.board_version("closed_loop") is None)
         changes = {
             "mainboard build without closed-loop drivers": ("mcu", lambda m: m["targets"].update({plus5.target_firmware.version: "patched"})),
@@ -233,6 +293,8 @@ class InstallerCompatibilityTests(unittest.TestCase):
             "unknown build": ("box", lambda m: m["targets"].update({plus5.target_firmware.version: "latest"})),
             "built from another board image": ("box", lambda m: m["box"].update(stock_version="02.03.01.22")),
             "predecessor no older package carries": ("mcu", lambda m: m["mcu"]["predecessors"][0].update(version="02.01.01.10")),
+            "no Box image for a target that carries the Box image": (
+                "box", lambda m: m["targets"].pop(plus5.target_firmware.version)),
         }
         for case, (board, change) in changes.items():
             with self.subTest(case=case):

@@ -1,0 +1,206 @@
+{
+  "schema_version": 1,
+  "patch_id": "max4-box-valve-oil-v4",
+  "box": {
+    "size": 39392,
+    "load_address": "0x8008000",
+    "stock_version": "02.03.01.21",
+    "patched_version": "02.03.01.21-valve-oil.4",
+    "stock_sha256": "dcf6bb191d77fb2d70e2cdabce7b24f277d4eb143ed28fe55c9ce19f1531cd12",
+    "patched_sha256": "1b753f3a29818ee3b49ba3377d99a65250719227594f5ee55845f71117bb46eb",
+    "superseded": [
+      {
+        "patch_id": "max4-box-valve-oil-v3",
+        "version": "02.03.01.21-valve-oil.3",
+        "sha256": "5d69b4ccdde889e3febba74fa59081a90967afa91c985fb273d77691b688ac93"
+      },
+      {
+        "patch_id": "max4-box-valve-oil-v2",
+        "version": "02.03.01.21-valve-oil.2",
+        "sha256": "5bd0e8aad0e94df409eb4aced6c5b875f4276a1283dd56a1fb383d504c944b65"
+      },
+      {
+        "patch_id": "max4-box-valve-oil-v1",
+        "version": "02.03.01.21-valve-oil.1",
+        "sha256": "8168e5b71a079ff21be39ade6322685f061a744f1f3868305cd32249afc7bc52"
+      },
+      {
+        "patch_id": "max4-box-rfid-v1",
+        "version": "02.03.01.21-tltg-rfid1",
+        "sha256": "564bee0576a7f11830507994cb3e0be3c7d2a919028f9d6ca3a8d8bb6b0f4f93"
+      },
+      {
+        "patch_id": "max4-box-shutdown-fix-v1",
+        "version": "02.03.01.21-tltg-shutdownfix1",
+        "sha256": "bbd5c025ba98956cd7c5ed83d52601d55db50e1f96be4fcf597376510c863a5d"
+      }
+    ],
+    "patches": [
+      {
+        "offset": "0x814",
+        "before": "daf80420",
+        "after": "01f057f9",
+        "description": "Reader wait: ldr.w r2, [sl, #4], the task loop's read of the cycle counter right after it reloads the watchdog, which also records it -> bl fm_kick_stamp (0x08009ac6)."
+      },
+      {
+        "offset": "0x10b6",
+        "before": "0024",
+        "after": "19e0",
+        "description": "Shutdown fix: skip QIDI's MCB shutdown block that dereferences the NULL loop pointer and re-enters shutdown: movs r4, #0 -> b.n 0x080090ec."
+      },
+      {
+        "offset": "0x1528",
+        "before": "40f65343",
+        "after": "40f6d633",
+        "description": "identify: last valid offset for the new data dictionary length (movw r3, #0xc53 -> #0xbd6)."
+      },
+      {
+        "offset": "0x1534",
+        "before": "40f65443",
+        "after": "40f6d733",
+        "description": "identify: new data dictionary length (movw r3, #0xc54 -> #0xbd7)."
+      },
+      {
+        "offset": "0x153e",
+        "before": "54",
+        "after": "d7",
+        "description": "identify: low byte of the new data dictionary length (rsb.w r2, r1, #0x54 -> #0xd7)."
+      },
+      {
+        "offset": "0x1600",
+        "before": "fef7d0fe",
+        "after": "02f070fb",
+        "description": "Auto-feed: move_alloc's Move queue overflow send, so it puts the saved interrupt mask back -> bl alloc_overflow (0x0800bce4)."
+      },
+      {
+        "offset": "0x1990",
+        "before_sha256": "629f74449e2f8ddebb5bd4dc6e264e059f32a3210c5f1e6d94b5a7ec92554234",
+        "after": "2de9f043a7b040f24421c2f20001d0f800904668846848680978894549f20971c0f6000169d250f8392001f14c039a4263d100ebc9004568f01ed5f8108000271f280297adf86d708df86f7031d8207840f002000e282cd161784ff6d512c0f60002284690472178b31e02a84af67116a21c019003afc0f6000628460097b04702990646b1f1ff3f16ddca1dd0082c284ff02c0038bfd00881b11ba9043103aa034600bf12f8017b013b01f8017bf9d104e0ff2604250de000200290051db6fa86f04709404600f019f802998df86d00adf86e1040f2d82048f2a5348df86c601baec0f60100c0f6000449463a462b460096a04727b0bde8f083884770b582b0044690200df107054cf649468df80700c0f600062046012101222b46b04700208df807002046012101222b46b0479df8070002b070bddaf8042040f2ac33c2f200031a6070479df80c4041f20402cef20002126840f2ac33c2f200031b68d21a45f60013c0f200139a4200d8704720274af63333c0f600031847000000000000000000000000000000000000000000000000000000000000",
+        "description": "fm17550_transceive_cb (378 bytes from firmware/box-rfid/transceive.c, zero-filled) in place of QIDI's fm17550_init_cb and fm17550_read_regs_cb debug handlers."
+      },
+      {
+        "offset": "0x1b48",
+        "before": "5c682174",
+        "after": "00f0f2f8",
+        "description": "Auto-feed: mcb_config_stepper's load of the MCB object, so it stops a running feed first -> bl config_stepper_hook (0x08009d30)."
+      },
+      {
+        "offset": "0x1cb0",
+        "before_sha256": "af45e27ebb730f206def2c24f3151e4cd38e96157e3496e1ba3aa807bff81c04",
+        "after": "2de9f04182b0eff3108672b6044690f8270005282fd80121814011f02c0f2ad04bf69d38617cc0f600080528009103d008f5f4716846884740f24c27c2f2000778686d4601902846c047387849f6d131002818bf01200190c0f6000128468847e06d94f86410226e002908bf12048261002084f8270086f3108802b0bde8f0810bb55868fff7bcffbde80b405c682174704710b50446fff7b3ff48f2b921c0f600012046bde81040084781f31088bde8384040f2b020c0f6010048f2a533c0f6000318470000000000000000000000000000000000000000000000000000000000000000",
+        "description": "mcb_stop_feed (196 bytes from firmware/box-rfid/rearm.c, zero-filled) in place of QIDI's fm17550_read_fifo_cb debug handler."
+      },
+      {
+        "offset": "0x1e86",
+        "before": "fef717fa",
+        "after": "fff75cff",
+        "description": "Auto-feed: mcb_auto_start's sched_del_timer call, so it stops a running feed first -> bl auto_start_hook (0x08009d42)."
+      },
+      {
+        "offset": "0x24e6",
+        "before": "94f82730",
+        "after": "01f0f7fb",
+        "description": "Auto-feed: mcb_auto_abort's load of the feed state, so it stops a feed in state 3 -> bl abort_state (0x0800bcd8)."
+      },
+      {
+        "offset": "0x2a58",
+        "before": "9df80c40",
+        "after": "fff73df8",
+        "description": "Reader wait: ldrb.w r4, [sp, #0xc], the reader wait's load of ComIrqReg, which ends the wait once 200 ms have passed since the watchdog reload -> bl fm_wait_check (0x08009ad6)."
+      },
+      {
+        "offset": "0x3228",
+        "before_sha256": "499686605d0b5ec4dacbbb3bd21c32ea7ee054d3aeec7201bd0689e2953daa19",
+        "after": "2de9f04f99b040f24421c2f20001d0f8008048680978884549f20971c0f6000180f0a68050f8382001f14c039a4240f09f8000ebc800d0f804900020d9f8106014ad0021039000bf685401311429fbd14ff6fd3430461421c0f6000400f089f8c043800703d0484614210322a04704f15001484688473046142100f07af8832805d03046152100f074f840285ed14af6711a30460821c0f6000a00f06af800f0f7023046082100f083f83046122100f060f800f07f023046122100f079f83046132100f056f800f07f023046132100f06ff830460d21072200f06af8a4f50a7248460121904752208df8100003a8019004aa48460c2101230092d0474ff0000238bb0398102824d1bdf8100005f11106af1c93240af5477b0af5906aadf85000484621463a46d84770b9484621463a463346d04740b93078400709d502340136992c07f10507ebd1002202e0022200e0012240f2c82048f2a537c0f60100c0f60007414614230095b84719b0bde8f08f884770b582b00446802040ea41000df107054cf649468df80700c0f600062046012101222b46b04700208df807002046012101222b46b0479df8070002b070bd80b582b049004cf6494c8df806108df807200df10603c0f6000c00210222e04702b080bd00000000",
+        "description": "fm17550_select_cb (468 bytes from firmware/box-rfid/select.c, zero-filled) in place of QIDI's fm17550_write_card_cb, which wrote a fixed test pattern."
+      },
+      {
+        "offset": "0x3794",
+        "before": "744b627c",
+        "after": "00f06ffa",
+        "description": "Auto-feed: the MCB timer's state 3 loads before putting the slot's step clock back, so a feed ends only once its steps have run -> bl feed_end_gate (0x0800bc76)."
+      },
+      {
+        "offset": "0x3852",
+        "before": "002bc3d0",
+        "after": "00f001fa",
+        "description": "Auto-feed: the MCB timer's state 1 check of the buffer signal (cmp r3, #0; beq), so a feed starts only with the slot motor idle -> bl feed_start_gate (0x0800bc58)."
+      },
+      {
+        "offset": "0x3c58",
+        "before_sha256": "34c4550d5809d859429b79fa793297ef7d60f2ab358f705e76a8b95c90b2baa5",
+        "after": "43b101b5607c00f01df80346bde8014003b970474bf2df73c0f60003184701b5607c00f00ff80346bde801402bb940f25023c2f20003627c70474bf2df73c0f60003184706b4002140f24422c2f200021278904211d240f24822c2f20002126802ebc002106852684af2bd73c0f60003984202d15169506b0143084606bc704794f82730032b08bf0223704704b548f2a533c0f600039847bde8044082f310887047000000000000",
+        "description": "feed_start_gate (162 bytes from firmware/box-rfid/feed.c, zero-filled) in place of QIDI's sdio_set_speed and sdio_read_data_buffer handlers (the Box has no SD card)."
+      },
+      {
+        "offset": "0x5572",
+        "before": "bde83840",
+        "after": "fcf7f2bb",
+        "description": "Auto-feed: queue_pwm_out's Move queue overflow exit, so it puts the saved interrupt mask back -> b.w pwm_overflow (0x08009d5a)."
+      },
+      {
+        "offset": "0x82c8",
+        "before": "68000a02b0100108",
+        "after": "68004003b4100108",
+        "description": "Response encoder fm17550_write_card_return -> fm17550_select_return: oid=%c status=%c data=%*s, 64-byte maximum."
+      },
+      {
+        "offset": "0x82d8",
+        "before": "6a00400254100108",
+        "after": "6a004003b4100108",
+        "description": "Response encoder fm17550_read_fifo_return -> fm17550_transceive_return: oid=%c status=%c data=%*s, 64-byte maximum."
+      },
+      {
+        "offset": "0x83f8",
+        "before_sha256": "6b31808f77b5fca2c90a3a65521ef2bbe4820e2ddec4ae66431f798d136757f9",
+        "after": "78daad590777ebba0dfe2bbcee6e931c6b78a5d3f1f51de7bdeca4bbd55124dae689d615a98c37fe7b01821425d97dbbc357240601f02308225f8ee2aa1a9d8e3ecb4455f17a74347a684496464fbc96a22c2490b64972ca7efdfee29e2deb9cadf3079ea63c6577659925bb5814cc1b9f04c7fed8f74ebcf16ff4e8c463381ecffd90fdbae6198f25ff0d7b1045a34426bf8f36ff24989e78275adbd4f7c0bea4ccf3b848c132b03dcbca24563c2a452a59523685fae32f92d1e91cdd500aec8fe2e4910115a63bf4d9b4c390a696a12aa5fe47147ffc45c3aa26cba2a622818ec64f0daf5f5b9d60c02372d75caa4889e451d248d5712173a122bb2a130504d5ac3f73ea6a1ef70d68803e013f773c79c4c51a1ef1bc52b4244a07488598d691dc352a2d9f8bd1a98f812936621bc5459c95db4814c44feea0d289e3316b5b0e1a469df82c2c2b4df29a580fc666ee9853b1152acea2b2510381a7386b388e53be899b4c45ed441ebf446953c74a946467e0ece4b0cfaaac7aba92dee2e1b465dee4de6c32195b665989c846ccf75a2ee1276d20679de9fa9389ca614ff133e50f108c84478dc421eda736793e6b1515bcacc40bcf066ad258c591145f80cbbb064e828ac0ef2e5e24872951d014290d5ba5d5737e20a6c92ba080045c8841bd8bb19dd90ff2cc2997a9285b24209cc94c609a4e1d532586abe3d952e289473bb1dde9784ee65dfe169dfb3bc22c29cae5f68fbff8ad04d9a027fb2cd40e3c8e120b52e098390e1583db3f0e665ed851c7abca611c8791c15a2a6afb49fbad991d579349ded9b3d079a1f2a489ebd6c0fa25da3b3b4c994942841239a79df79c965abe16898bc1f86804306c006725a4ed851d8196adc61805d36bd928bbd429af713dc8753539ef5b86e75a283ee0a040122398c2735e6f7991bc82efb82af8680e66b42b73be970a659c570e9876ec12613f5582e96e97c85d44098dc476cb6b744296059df7895b5c27628d05b241d36157370252206038a218b2a44e08ce40a21ca1c31225710d3f0fadacd761903ce38972a48923e9cc9e7040be2177030f18dd7215e958c076d188ec804347c32c960423607b74593d1c52017bceaf31519b0a5102e3a31164b2282f53b1798d003db2051ad7278a991b822b4d25f3a6331243f787fc3a24192f28547362d4e24dab1ba66048192b5608560d182ecdb5357652b2dca8e7b8e65d71996416ef328de9f3b0a685479a089d7b619e2e809cf24281f3acdc6c6041d4e02e30107719fd700d309f7479dcad4e4480429e3c4471a3ca287e286b07053fe890a4ea1cf127ed05fe64906d74d617709804e345fc9071fcb27786003d21e9217038f533377d3835c1d05d6c64e74f5193f8100f7b79459217a90b86dfa134156c03ef152cbba6b33573088fb6c615223f3241e4a218dc646e040e6d7944a592dbda89676de8572fce82aaccb2e1faddab776e15748b8aa16510b3b1e66bf881cac72d56161d91c08a0c2e75c76ebdc30315586677e37db37aaf23c12bcb2b3008a0b7734876fac0c1bf0292096cb0ae40e0e0d94f9374a32d77d05f049688ca29c90dcd010fe170624d41491691d1f2e4fa9fb8de36392f14651a9fb835e42253dcff7f01f61c0bdae4694082c31ca5e7604cda27c44489e4db8df1f6d841d566e310e4928d83fc041de6aa8b81613d025099ef316904e822ce6ad7832e583c123a7463b0de24b107865de0216f3d45ec18237c6228f8cbde1d43c90a98425ad4e2f31bab4d42296aad44376974a3131275b84d95b057095c62bc731180c8d4891cba4772214bba3d50580afb2d21106e7ea0743126a53a09d28e0e2d45b050821de4fc60ea285b0c0d2c8a85a463983b065d9be0a1a4ea85785c69632520cf9b12b117388dbcf642a6fc0b96933470529978200fc0c6cd1d9fea969ebc2a6115cb68c66e2bf94b256adeabb21656d3d08b2e137840b7c181ecd745fee26b5bcee29b7df976159d2fff8e25cd02027e767f1b5d7dbcb8c5879907dd86abb3e9d1d5d96c34a0c49a3407d26240f235052a5ef8f106b400694b905af5a4f08823650565f0d55b1fc89a05fe8f6a567d3580194fab01bb9633f8ff644825db42306002ff0f0664631f923da47b7b0c5a7e856604481f0fe8c137aa0f481aea747267b5271f22c31a2e06f809f1c70786d5e797abcfa27737eb6b7c688ef13f80b28f171fef3e2e3fd7a220f5e66ae91dc18f0f3f6000fc4c70085af017bf5721fe6044ce57f72021551ef89b70ecbd243077f5b773da6a1f8fd6cdfa767df3d735d9757f7ba6838a762fc1a20139a95f25000a593ec0967cc01db9bd5bdedd46b7f7e7b7d7d1d9f2768d6aa738bdbeba5adf446797771fa2f5dbf730ef01e07801699d9e7bba5544a5abfe24a481bb0658546bfaba8942a0094001e4110bd7bbf539acb0bcbbbfd18b86e0d9723c3afdd7f8c89bfe07066738f0a666b4c251e09bd15b1c8573335ae3681a9ad1072de769d6afe9e6b1361244c7385b093b495004730dea28effac0471fb17e9b116442fa88f523845030456d544748558b026ab3d4b8c8f4c9dd503d45b5e932c304f4caec6b2aa557e32a2e58512a26b962989b195c137437309d50d8f34ec0372506c92a5ea4b012c8ceb5ecaf14961d4c8a2d68656a172b26248bcd5ad450a01adb304b60d579965eb534ab8b1086891096e3852d8b9d3c729a52a28a6b09245ed7650d3170849a43a124957e96adff7ef79165a2e0e45b536186e429bdbb3e1690cc44ca5a26caf776fafdd5c74b7cbfe7b17c0401cf5100ff0c9a9a45c133204c1dc1f6df5c494e6519264bc7658a211075739a0d7d8a73ae780d029df5f2f2895bb7187671a81eb4645bc3bb6614bd3af7e8b4796efda0a3a484ffabd70a557756d63d248dd270d299ad84990cfb93741bd09be33c7e41e4cd6d50a8ea39e752c65bce78919429b7bb87ec424a0e5aa0e64f9b0ca085c258cf3073096928f3278ed1f416df24b08beb14e14bdc54a25d9480394696e2b9d05920f42dc1ed2b110612a2a8a860a29241930a34c84dcf745a6c115fd5e516f632070b6374016b4d3006a2c435fc80fd962ce7e9be87ec596419dcdf0930f73a5ce07a4f92bcfc66091f25b832fb0018930a3944dee466ce82341803a7e9e0519f81a778102933f49ad2b7e664aab2649bb866821453297a079380b05706eff0cef6c32edf17ed19a4f385df405af44990ad0dc08223fa6300bc059be211961299ce5893debc7404d7fda364521619e49f2720e35b9dbc719eccf7da2da7ec12f2185c320fbc4644e1dc1b7a90c3117129cdfe8902d6d4cf84428982673a77d52c012a5282b616d46753472b8beb2d07927fb0cac24013e6b0536a121fd32f3f6c647d0da93e13092f240c47f0d71688e2e74f583b101831edbf7903757551c08938fd8504214c05e7a5d5c2e0abde64e5f3e8f4d89f813a085355823e89b2e7abb3687976797367cbbda27cd635e831445c53579717ef3ebe8fcced7cb07fe15e26b0bde0ae50afb6bd4fdd7dd036256d6f2f2fd65d1dba6ea5670ee920ee90b8d737b4204dce69f2fa7e7df38fe193a8ffa027d5f42433decc48186b8f8e016ec5051520c7bd579a8906a367167ce983adbb3ec79890dbce48af7949ec87da00c7833f173931670e7575178eb1c713dbfe8813a07e25e63cbd64e71d718c6a4c5b4ac888be50901aa938674f06ccea5bc728276bb54e6abc7c938324623edc3c223170ed6bd9641ae9c632d7feedab8646340079b848bfbb0cf28b432de09aaba62ebae16c64ef6508eb06c3d6f077920a0f758dbf932495a264a43d7956c28e0dafe77aa18e75d8a73841d671b7e3d98fdf417060eee96c361b168fb4dff88a3bd8a0804f738aba0d44dad2d6fb2649b894d4b4c58b1fccdff622311d34a4287ac3f7a83677d66b3cb9e6cd30825dfd93a1cc90996a0fb3564a0e05077a56df24d7db2fbfd763fae625350fad19eadb43963538953df65a59124bbe22e18356ac174cfb3204b5bd0622753a2909daacd5534951e429754ea514704346f67e9084020faf6d8b14a7fb30648e03bfdf8cf9368c8323baa5a19f128b508f9474294436b9f9477e325be4b98ecca05d833e98643c764cfb7f69677a6012bde7da35fbb6c6a98db86bd5f48f57dcf6830efe61ab9b7d217bd25f7918fd61b5e912037c1242e4a52ed94663ff641c9c8cbd13df3b8634f7c48f4b919d84a3afff07ddd42eaf0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "description": "Data dictionary with version 02.03.01.21-valve-oil.4, fm17550_select and fm17550_transceive in place of QIDI's four FM17550 debug commands, without sdio_set_speed and sdio_read_data_buffer, otherwise identical JSON; zopfli (100 iterations) to 3031 bytes, zero-filled to 3156."
+      },
+      {
+        "offset": "0x932c",
+        "before": "110001000100000058100108b19c0008",
+        "after": "11000300020000005410010891990008",
+        "description": "Command 17: fm17550_transceive oid=%c data=%*s (three argument words, parameters [byte, buffer], handler fm17550_transceive_cb)."
+      },
+      {
+        "offset": "0x9348",
+        "before": "4d9a0008",
+        "after": "15820008",
+        "description": "Command 18: handler -> debug_nop; its old body now holds fm17550_transceive_cb and the command is no longer in the data dictionary."
+      },
+      {
+        "offset": "0x9358",
+        "before": "91990008",
+        "after": "15820008",
+        "description": "Command 19: handler -> debug_nop; its old body now holds fm17550_transceive_cb and the command is no longer in the data dictionary."
+      },
+      {
+        "offset": "0x95e8",
+        "before": "adbc0008",
+        "after": "15820008",
+        "description": "Command 60: handler -> debug_nop; its old body now holds feed.c and the command is no longer in the data dictionary."
+      },
+      {
+        "offset": "0x9628",
+        "before": "59bc0008",
+        "after": "15820008",
+        "description": "Command 64: handler -> debug_nop; its old body now holds feed.c and the command is no longer in the data dictionary."
+      }
+    ]
+  },
+  "bootloaders": [
+    {
+      "sha256": "64962da860449bd3af7ead7cc194ec01192493b0b3e7eedc70e384f61bf7b1e4",
+      "identity_reply": "0112"
+    },
+    {
+      "sha256": "1e00811df777a8cf21098b1386319a440c90e04aa2a9ab0aeef11dc810891b1e",
+      "identity_reply": "01120103"
+    }
+  ],
+  "targets": {
+    "01.01.07.02": "patched",
+    "01.01.02.02": "patched",
+    "smart5-01.01.02.01": "patched"
+  }
+}

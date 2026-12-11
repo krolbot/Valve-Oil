@@ -265,7 +265,7 @@ class PrinterSpec:
         return self.firmware_key_prefix + soc_version
 
     def soc_version(self, firmware_key: str) -> str:
-        return firmware_key[len(self.firmware_key_prefix) :]
+        return firmware_key.removeprefix(self.firmware_key_prefix)
 
     def stock_snapshot(self, firmware_key: str) -> str:
         return f"{self.stock_snapshots}/{self.soc_version(firmware_key)}"
@@ -499,6 +499,8 @@ class AddonSpec:
     kernel_modules: tuple["SystemKernelModuleSpec", ...] = ()
     kernel_release: str = ""
     kernel_versions: tuple[str, ...] = ()
+    # The builds in kernel_versions that the add-on adds to zram swap's, where its modules are tried once per boot that stays up.
+    extra_kernel_versions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

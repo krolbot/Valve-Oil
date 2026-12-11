@@ -42,6 +42,12 @@
 # while it runs. The live view, the hold and the vibrations corrections take
 # their ideas from WobbleScope (mjonuschat/wobblescope), GPL-3.0-or-later.
 #
+# AXES_SHAPER_CALIBRATION then uses each measured axis's low vibrations
+# shaper, the best one where there's no performance choice, and saves it to
+# printer.cfg with SAVE_CONFIG RESTART=0, without restarting Klipper. APPLY=0
+# leaves the shapers as they were. Both axes of one run share a time stamp in
+# their result names. The status names the shaper each axis uses.
+#
 # Results are JSON files in the config folder's vo_shaketune/<tool> folder,
 # which Valve Oil UI reads. See docs/tools.md.
 
@@ -154,7 +160,8 @@ DESCRIPTIONS = {
     "COMPARE_BELTS_RESPONSES": (
         "Measure and compare the frequency responses of a CoreXY's belts"),
     "AXES_SHAPER_CALIBRATION": (
-        "Measure X and Y and recommend input shapers"),
+        "Measure X and Y, then use and save the low vibrations input"
+        " shapers"),
     "CREATE_VIBRATIONS_PROFILE": (
         "Measure vibrations by speed and angle to find the speeds to avoid"),
 }
@@ -536,6 +543,8 @@ class ShakeTune:
         self.live_path = os.path.join(comms, LIVE_SOCKET)
         self.live = None
         self.hold = None
+        # What the running tool applies from each result it wrote, by path.
+        self.analyzed = {}
         # Stretches of print time the live stream tags: each measurement of
         # the running tool, or each frequency a hold has held.
         self.timeline = []
@@ -548,7 +557,7 @@ class ShakeTune:
         printer.register_event_handler("klippy:connect", self._connect)
         self.gcode.register_command(
             "VO_SHAKETUNE_APPLY", self.cmd_VO_SHAKETUNE_APPLY,
-            desc="Use a recommended input shaper and offer it for saving")
+            desc="Use an input shaper, and with SAVE=1 save it to printer.cfg")
         self.gcode.register_command(
             "VO_SHAKETUNE_HOLD", self.cmd_VO_SHAKETUNE_HOLD,
             desc="Shake the toolhead at one frequency, which Valve Oil UI can"
@@ -564,7 +573,29 @@ class ShakeTune:
         status["hold"] = None if hold is None else {
             "axis": hold.axis, "freq": hold.freq,
             "remaining": self._hold_remaining(hold, eventtime)}
+        status["shapers"] = self._shapers_in_use()
         return status
+
+    def _shapers_in_use(self):
+        """The input shaper each of X and Y uses now, as Klipper's
+        [input_shaper] holds it, whether saved yet or not."""
+        shaper = self.printer.lookup_object('input_shaper', None)
+        get = getattr(shaper, 'get_shapers', None)
+        found = {}
+        try:
+            for axis_shaper in (get() if callable(get) else ()):
+                axis = getattr(axis_shaper, 'axis', None)
+                params = getattr(axis_shaper, 'params', None)
+                if axis not in ('x', 'y') or not hasattr(params, 'get_status'):
+                    continue
+                values = params.get_status()
+                found[axis] = {
+                    "type": str(values['shaper_type']).lower(),
+                    "freq": round(float(values['shaper_freq']), 2),
+                    "damping": round(float(values['damping_ratio']), 4)}
+        except (KeyError, TypeError, ValueError):
+            return {}
+        return found
 
     def _connect(self):
         # Upstream Shake&Tune, installed again by hand after Valve Oil's
@@ -617,8 +648,18 @@ class ShakeTune:
             raise gcmd.error("SHAPER must be one of %s." % ", ".join(SHAPERS))
         freq = gcmd.get_float('FREQ', above=0.)
         damping = gcmd.get_float('DAMPING', None, minval=0., maxval=1.)
+        save = gcmd.get_int('SAVE', 0, minval=0, maxval=1)
         if self.printer.lookup_object('input_shaper', None) is None:
             raise gcmd.error("There's no [input_shaper] section to set.")
+        gcmd.respond_info(self._apply_shaper(axis, shaper, freq, damping))
+        if save:
+            self._save(gcmd)
+        else:
+            gcmd.respond_info("SAVE_CONFIG saves it to printer.cfg.")
+
+    def _apply_shaper(self, axis, shaper, freq, damping):
+        """Use a shaper on one axis now and mark it for saving; returns
+        what the console says."""
         up = axis.upper()
         script = "SET_INPUT_SHAPER SHAPER_TYPE_%s=%s SHAPER_FREQ_%s=%.1f" % (
             up, shaper, up, freq)
@@ -631,11 +672,64 @@ class ShakeTune:
         if damping is not None:
             configfile.set('input_shaper', 'damping_ratio_' + axis,
                            '%.3f' % damping)
-        gcmd.respond_info(
-            "Input shaper %s: %s at %.1f Hz%s. SAVE_CONFIG saves it to"
-            " printer.cfg." % (up, shaper, freq,
-                               "" if damping is None
-                               else ", damping %.3f" % damping))
+        return "Input shaper %s: %s at %.1f Hz%s." % (
+            up, shaper.upper(), freq,
+            "" if damping is None else ", damping %.3f" % damping)
+
+    def _save(self, gcmd):
+        """Save the pending values to printer.cfg without restarting, where
+        vo_background_save_config gives SAVE_CONFIG RESTART=0. Klipper's own
+        SAVE_CONFIG ignores RESTART and would restart Klipper."""
+        if self.printer.lookup_object('vo_background_save_config',
+                                      None) is None:
+            gcmd.respond_info("SAVE_CONFIG saves it to printer.cfg.")
+            return False
+        try:
+            self.gcode.run_script_from_command("SAVE_CONFIG RESTART=0")
+        except self.printer.command_error as e:
+            gcmd.respond_info("It isn't saved yet (%s). SAVE_CONFIG saves it"
+                              " to printer.cfg." % (e,))
+            return False
+        return True
+
+    def _apply_recommended(self, gcmd, results):
+        """After a calibration, use each measured axis's low vibrations
+        shaper, or its best one where there's no performance choice, and save
+        them."""
+        if self.printer.lookup_object('input_shaper', None) is None:
+            gcmd.respond_info("There's no [input_shaper] section, so no"
+                              " shaper was set.")
+            return
+        lines = []
+        for path in results:
+            data = self.analyzed.get(path) or {}
+            axis = str(data.get('axis') or '').lower()
+            chosen = None
+            for role in ('low_vibrations', 'best'):
+                chosen = next((r for r in data.get('recommended') or ()
+                               if isinstance(r, dict)
+                               and r.get('role') == role), None)
+                if chosen is not None:
+                    break
+            try:
+                shaper = str(chosen['type']).lower()
+                freq = float(chosen['freq'])
+            except (KeyError, TypeError, ValueError):
+                shaper = freq = None
+            if axis not in ('x', 'y') or shaper not in SHAPERS \
+                    or not freq or freq <= 0.:
+                lines.append("No shaper to use for %s." % (
+                    axis.upper() or path,))
+                continue
+            damping = data.get('zeta')
+            damping = (float(damping) if isinstance(damping, (int, float))
+                       and 0. < damping <= 1. else None)
+            lines.append(self._apply_shaper(axis, shaper, freq, damping))
+        if lines:
+            gcmd.respond_info("\n".join(lines))
+        if len(lines) and any(line.startswith("Input shaper")
+                              for line in lines) and self._save(gcmd):
+            gcmd.respond_info("Saved to printer.cfg.")
 
     # ------------------------------------------------------------ the hold
     def cmd_VO_SHAKETUNE_HOLD(self, gcmd):
@@ -783,6 +877,7 @@ class ShakeTune:
         if self.hold is not None:
             raise gcmd.error("A frequency is being held. Stop it first.")
         self.timeline = []
+        self.analyzed = {}
         self.status.update(active=True, tool=tool, stage="moving", phase="",
                            step=0, steps=0, message="", last_error=None)
         try:
@@ -797,6 +892,7 @@ class ShakeTune:
             raise
         finally:
             self._close_phases()
+            self.analyzed = {}
             self.status.update(active=False, stage=None, phase="", step=0,
                                steps=0, message="")
         if results:
@@ -812,7 +908,10 @@ class ShakeTune:
 
     def _require_homed(self, gcmd):
         homed = self._toolhead_status().get('homed_axes', '')
-        if not all(axis in homed for axis in 'xyz'):
+        # A stopped home leaves made-up positions that Klipper still counts as homed.
+        macro = self.printer.lookup_object("gcode_macro _vo_printer", None)
+        unknown = getattr(macro, "variables", {}).get("homing_positions_unknown")
+        if not all(axis in homed for axis in 'xyz') or unknown:
             raise gcmd.error("Home X, Y and Z first.")
 
     def _tester(self, gcmd):
@@ -895,6 +994,10 @@ class ShakeTune:
                                      " test along Z.")
                 run_sweep(self.printer, seq, TestAxis(vib_dir, 2), gcmd)
             return run
+        if self.printer.lookup_object('vo_resonance_sweep', None) is None:
+            raise gcmd.error(
+                "This printer keeps QIDI's resonance test, so Shake&Tune's"
+                " resonance tests aren't available on it.")
         raise gcmd.error(
             "Shake&Tune can't move the toolhead on this Klipper because"
             " vo_resonance_sweep didn't recognize QIDI's resonance test code."
@@ -1007,14 +1110,20 @@ class ShakeTune:
         return folder
 
     def _stem(self, tool, label=None):
+        return self._stems(tool, [label])[0]
+
+    def _stems(self, tool, labels):
+        """One run's result names, a time stamp each label shares."""
         stamp = time.strftime("%Y%m%d-%H%M%S")
         folder = self._folder(tool)
-        stem = stamp + ("-" + label if label else "")
         n = 1
-        while os.path.exists(os.path.join(folder, stem + ".json")):
+        while True:
+            base = stamp if n == 1 else "%s-%d" % (stamp, n)
+            stems = [base + ("-" + label if label else "") for label in labels]
+            if not any(os.path.exists(os.path.join(folder, stem + ".json"))
+                       for stem in stems):
+                return [(folder, stem) for stem in stems]
             n += 1
-            stem = "%s-%d%s" % (stamp, n, "-" + label if label else "")
-        return folder, stem
 
     def _capture(self, tool, stem_info, params):
         folder, stem = stem_info
@@ -1043,8 +1152,13 @@ class ShakeTune:
         if lines:
             gcmd.respond_info("\n".join(lines))
         self._prune(folder)
-        return os.path.relpath(result_path, self.config_dir).replace(
+        path = os.path.relpath(result_path, self.config_dir).replace(
             os.sep, "/")
+        data = result.get('data')
+        if isinstance(data, dict):
+            self.analyzed[path] = {key: data.get(key)
+                                   for key in ('axis', 'recommended', 'zeta')}
+        return path
 
     def _run_analyzer(self, gcmd, capture_path, result_path):
         folder = os.path.dirname(result_path)
@@ -1243,13 +1357,15 @@ class ShakeTune:
         run = self._runner(gcmd, tester)
         point = self._test_point(gcmd, points, z_height)
         self._require_homed(gcmd)
+        apply = gcmd.get_int('APPLY', 1, minval=0, maxval=1)
+        stems = dict(zip(axes, self._stems("input_shaper", axes)))
         captures = []
         limits = self._limits(True)
         try:
             for axis in axes:
                 vib_dir, label = AXES[axis]
                 chip_name, chip = chips[axis]
-                stem_info = self._stem("input_shaper", axis)
+                stem_info = stems[axis]
                 capture = self._capture("input_shaper", stem_info, {
                     "axis": axis, "test_params": test_params, "scv": scv,
                     "max_smoothing": max_smoothing,
@@ -1271,8 +1387,11 @@ class ShakeTune:
             raise
         finally:
             limits.restore()
-        return [self._analyze(gcmd, "input_shaper", capture, stem_info)
-                for capture, stem_info in captures]
+        results = [self._analyze(gcmd, "input_shaper", capture, stem_info)
+                   for capture, stem_info in captures]
+        if apply:
+            self._apply_recommended(gcmd, results)
+        return results
 
     def _belts(self, gcmd):
         tester = self._tester(gcmd)

@@ -13,6 +13,7 @@ pub mod i18n;
 pub mod job;
 pub mod lights;
 pub mod moonraker;
+pub mod power_loss;
 pub mod printer;
 pub mod qbox;
 pub mod saver;

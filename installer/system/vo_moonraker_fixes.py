@@ -342,7 +342,7 @@ def apply_dbus(module):
 
 def _is_touchscreen_app(connection):
     # QIDI's touchscreen app identifies as an agent named after the printer
-    # model, with the URL "local": QD_MAX4 or QD_PLUS5, and S5 on the Smart 5.
+    # model, with the URL "local": QD_MAX4, QD_PLUS5 or QD_Q2, and S5 on the Smart 5.
     data = getattr(connection, "client_data", None)
     if not isinstance(data, dict):
         return False

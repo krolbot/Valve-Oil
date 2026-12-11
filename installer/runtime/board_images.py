@@ -1,9 +1,10 @@
 """The firmware each board must end on: the image its firmware manifest pins for the printer's target QIDI firmware.
 
-THR and USB Box get this project's build on every printer. The mainboard build fixes closed-loop motor replies, so it
-goes only to printers with closed-loop drivers; the Plus 5 mainboard is pinned to QIDI's stock image. A board no
-manifest pins for the printer's target firmware is not managed there: it is neither read nor flashed, as the Smart 5's
-i.MX RT mainboard, which this project's tools can't read.
+The THR gets this project's build on every printer, and so does the USB Box wherever its manifest pins it. The mainboard
+build fixes closed-loop motor replies, so it goes only to printers with closed-loop drivers; the Plus 5 mainboard is
+pinned to QIDI's stock image. A board no manifest pins for the printer's target firmware is not managed there: it is
+neither read nor flashed, as the Smart 5's i.MX RT mainboard, which this project's tools can't read, or a Box on a
+firmware line no Valve Oil image is built from.
 """
 from __future__ import annotations
 
@@ -15,10 +16,10 @@ from .manifest import ManifestValidationError
 from .models import Manifest, PrinterSpec
 
 # Board firmware manifests in the bundle, per board: one per QIDI board image, each pinning its image for the target
-# firmware of the printers that carry it. The Max 4 and Plus 5 THR run 02.02.01.08, the Smart 5's 02.02.01.09.
+# firmware of the printers that carry it. The Max 4, Plus 5 and Q2 THR run 02.02.01.08, the Smart 5's 02.02.01.09.
 BOARD_MANIFESTS = {
     "thr": ("firmware/max4-thr-valve-oil-v1.json", "firmware/smart5-thr-valve-oil-v1.json"),
-    "box": ("firmware/max4-box-valve-oil-v2.json",),
+    "box": ("firmware/max4-box-valve-oil-v4.json",),
     "mcu": ("firmware/max4-mcu-valve-oil-v1.json",),
 }
 
@@ -50,6 +51,34 @@ def board_manifest_path(bundle_root: Path, printer: PrinterSpec, board: str) -> 
 def managed_boards(bundle_root: Path, printer: PrinterSpec) -> tuple[str, ...]:
     """The boards this release reads and flashes on `printer`, in BOARD_MANIFESTS order."""
     return tuple(board for board in BOARD_MANIFESTS if board_manifest_path(bundle_root, printer, board) is not None)
+
+
+def not_managed(printer: PrinterSpec, board: str) -> str:
+    """What is said of a board Valve Oil doesn't manage on `printer`."""
+    return f"Valve Oil doesn't read or flash the {printer.display_name} {board}; it keeps QIDI's firmware."
+
+
+def told_printer(paths, manifest: Manifest) -> PrinterSpec | None:
+    """The printer QIDI's firmware manifest names by its SOC file name, whatever firmware version it lists, else the one
+    its version identifies; when neither tells, the printer of the firmware Valve Oil recorded at install. None when
+    nothing tells."""
+    from .errors import InstallerError
+    from .firmware import detect_firmware, supported_printer
+    from .state_file import load_installed_state, state_present
+
+    try:
+        detected = detect_firmware(paths.firmware_manifest_path)
+        printer = (manifest.printer_for_soc_file(detected.soc_file) if detected.soc_file
+                   else supported_printer(manifest, detected))
+    except InstallerError:
+        printer = None
+    if printer is not None:
+        return printer
+    state = paths.printer_data_root / manifest.state_file
+    try:
+        return manifest.printer_for_firmware(load_installed_state(state).runtime_firmware) if state_present(state) else None
+    except (InstallerError, ValueError, OSError):
+        return None
 
 
 def load_board_manifest(bundle_root: Path, board: str, printer: PrinterSpec) -> dict:
@@ -121,14 +150,15 @@ def runs_target_firmware(paths, board: str, target_firmware: str | None = None) 
 
 def validate_board_targets(manifest: Manifest, bundle_root: Path) -> None:
     """Each board manifest pins images only for printers' target firmware, each target firmware is pinned by at most
-    one manifest per board, and the THR and USB Box are pinned for every printer. A pinned image is built from the
-    board image the target package carries, with the mainboard build only where the package carries closed-loop
-    drivers."""
+    one manifest per board, the THR is pinned for every printer, and the USB Box for every printer whose package
+    carries the Box image a manifest is built from. A pinned image is built from the board image the target package
+    carries, with the mainboard build only where the package carries closed-loop drivers."""
     from scripts.build_box_firmware import board_spec, pinned_image
 
     targets = {printer.target_firmware.version: printer for printer in manifest.printers}
     for board, paths in BOARD_MANIFESTS.items():
         pinned_by: dict[str, str] = {}
+        built_from = set()
         for path in paths:
             board_manifest = json.loads((bundle_root / path).read_text(encoding="utf-8"))
             pinned = set(board_manifest.get("targets", {}))
@@ -136,6 +166,7 @@ def validate_board_targets(manifest: Manifest, bundle_root: Path) -> None:
                 raise ManifestValidationError(f"{path} must pin images only for target firmware: "
                                               f"{', '.join(sorted(targets))}.")
             stock_version = board_spec(board_manifest)["stock_version"]
+            built_from.add(stock_version)
             for firmware in sorted(pinned):
                 if firmware in pinned_by:
                     raise ManifestValidationError(f"{path} and {pinned_by[firmware]} both pin a {board} image for "
@@ -162,6 +193,8 @@ def validate_board_targets(manifest: Manifest, bundle_root: Path) -> None:
                 if entry["version"] == stock_version or entry["version"] not in older:
                     raise ManifestValidationError(f"{path}: predecessor {entry['version']} is not {board} firmware "
                                                   "that a package of a firmware this release updates from carries.")
-        if board in ("thr", "box") and set(pinned_by) != set(targets):
+        required = {firmware for firmware, printer in targets.items() if board == "thr"
+                    or board == "box" and printer.target_firmware.board_version(board) in built_from}
+        if required - set(pinned_by):
             raise ManifestValidationError(f"No {board} image is pinned for "
-                                          f"{', '.join(sorted(set(targets) - set(pinned_by)))}.")
+                                          f"{', '.join(sorted(required - set(pinned_by)))}.")

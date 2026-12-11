@@ -10,7 +10,7 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 
-PATCH_MANIFEST = Path(__file__).resolve().parents[1] / "firmware/max4-box-valve-oil-v2.json"
+PATCH_MANIFEST = Path(__file__).resolve().parents[1] / "firmware/max4-box-valve-oil-v4.json"
 
 
 @contextmanager

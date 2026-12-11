@@ -176,7 +176,7 @@ class FailedFilamentChangeTests(checks.FlowTestCase):
 
 
 # Where a part after the change sits so that a diagonal from each printer's chute would leave its rear limits.
-BEYOND_A_DIAGONAL = {"max4": (330., 390.), "plus5": (20., 300.), "smart5": (165., 120.)}
+BEYOND_A_DIAGONAL = {"max4": (330., 390.), "plus5": (20., 300.), "smart5": (165., 120.), "q2": (60., 150.)}
 SAME_SLOT = dict(boxes=1, enable_box=1, tools={0: "slot0", 1: "slot0"}, loaded_slot="slot0", current_tool=0)
 
 
@@ -185,11 +185,11 @@ class SameSlotChangeExitTests(checks.FlowTestCase):
     TOOL_CHANGE_END, the pack's straight exit from the chute among them; Valve Oil leaves the chute straight forward
     at the print's next travel instead, without upsetting Klipper's cancelled parts."""
 
-    def job(self, printer_id, *, pause=False, cancel_next=False):
+    def job(self, printer_id, *, pause=False, cancel_next=False, slicer_name="orca"):
         filaments = [slicer.Filament(temperature=220), slicer.Filament(temperature=230, range_high=250)]
         # With cancel_next, the change's own part is cancelled too, so Klipper has learned the extruder's position
         # by then and drops all of part_2.
-        lines = slicer.print_with_change("orca", printer_id, filaments=filaments, current=0, following=1,
+        lines = slicer.print_with_change(slicer_name, printer_id, filaments=filaments, current=0, following=1,
                                          cancelled=cancel_next).text.splitlines()
         x, y = BEYOND_A_DIAGONAL[printer_id]
         if cancel_next:
@@ -219,6 +219,23 @@ class SameSlotChangeExitTests(checks.FlowTestCase):
                     if cancel_next:
                         # part_2 prints at X155 Y150.
                         self.assertNotIn((155., 150.), [m.end[:2] for m in printer.toolhead.moves if m.extrude > 0])
+
+    def test_the_q2_leaves_its_chute_pocket_straight_to_a_part_left_of_it(self):
+        """On the Q2 the chute sits in a pocket behind the bed from X85; a diagonal from it to a part left of X85
+        strikes the pocket's wall."""
+        for slicer_name in slicer.PACKS:
+            with self.subTest(slicer=slicer_name):
+                printer = FlowPrinter("q2", box=BoxSetup(**SAME_SLOT))
+                text, part_3 = self.job("q2", slicer_name=slicer_name)
+                # The slicer's next travel, to a part left of the pocket.
+                lines = text.splitlines()
+                lines.insert(lines.index("TOOL_CHANGE_END") + 1 + lines[lines.index("TOOL_CHANGE_END") + 1:].index(
+                    "ENABLE_ALL_SENSOR") + 1, "G1 X60 Y150 F12000")
+                printer.start_print("\n".join(lines))
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                checks.assert_rear_moves_around_the_chute(self, printer)
+                self.assertEqual(printer.toolhead.moves[-1].end[:2], part_3)
 
     def test_a_part_cancelled_while_paused_after_the_change_stays_cancelled(self):
         """A one-shot transform put on top at TOOL_CHANGE_END took Klipper's cancelled-part transform out of the chain

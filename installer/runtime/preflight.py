@@ -9,7 +9,7 @@ from . import klipper_cfg, patches, safety
 from .ensure_lines import has_active_line
 from .manifest import active_patch_entries, select_patch_variant
 from .errors import PathSafetyError, PreflightTargetsError
-from .mirror import managed_tree_source_files, managed_tree_source_roots
+from .mirror import managed_tree_source_files
 from .state_file import state_paths
 from .path_safety import (
     ensure_external_path_has_no_symlink_components,
@@ -43,10 +43,7 @@ def run_install_environment_preflight(
     """allow_halted: an install over an existing Valve Oil, which may repair a Klipper halted on an error."""
     ensure_install_paths_safe(paths=paths, manifest=manifest)
     printer_state = safety.ensure_printer_idle(paths.moonraker_url, urlopen=urlopen, allow_halted=allow_halted)
-    source_files = managed_tree_source_files(
-        managed_tree_source_roots(paths, manifest, detected_firmware),
-        required_files=manifest.managed_tree.required_files,
-    )
+    source_files = managed_tree_source_files(paths.installer_root, manifest, detected_firmware)
     required_bytes = estimate_install_free_bytes(
         paths=paths, manifest=manifest, managed_tree_files=tuple(source_files.values())
     )

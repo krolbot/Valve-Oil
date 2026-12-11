@@ -346,6 +346,14 @@ export function install(fake) {
     })
   }
 
+  // SAVE_CONFIG RESTART=0: printer.cfg written, Klipper's settings unchanged until it restarts.
+  function saveWithoutRestart() {
+    pending.items = {}
+    pending.removed = false
+    publishPending()
+    pushConsole('// Saved without restarting.')
+  }
+
   async function saveConfig() {
     // What SAVE_CONFIG writes becomes the config Klipper starts with.
     for (const [section, values] of Object.entries(pending.items)) {
@@ -680,7 +688,8 @@ export function install(fake) {
         pushConsole('// Mesh Leveling Probed Z positions:\n' + meshStatus().probed_matrix.map((r) => '// ' + r.map((v) => v.toFixed(6)).join(' ')).join('\n'))
         return true
       case 'SAVE_CONFIG':
-        await saveConfig()
+        if (p.RESTART === '0') saveWithoutRestart()
+        else await saveConfig()
         return true
       case 'SAVE_CONFIG_QD':
       case 'VO_SAVE_CONFIG_QD':
@@ -767,8 +776,10 @@ export function install(fake) {
         const save = { ...(pending.items.input_shaper ?? {}), [`shaper_type_${a}`]: String(p.SHAPER).toLowerCase(), [`shaper_freq_${a}`]: Number(p.FREQ).toFixed(1) }
         if (p.DAMPING) save[`damping_ratio_${a}`] = Number(p.DAMPING).toFixed(3)
         pending.items.input_shaper = save
-        publishPending()
-        pushConsole(`// Input shaper ${a.toUpperCase()} set to ${save[`shaper_type_${a}`]} at ${save[`shaper_freq_${a}`]} Hz. SAVE_CONFIG stores it in printer.cfg.`)
+        fake.shaketune?.useShaper(a, String(p.SHAPER).toLowerCase(), Number(p.FREQ), p.DAMPING ? Number(p.DAMPING) : null)
+        pushConsole(`// Input shaper ${a.toUpperCase()}: ${save[`shaper_type_${a}`].toUpperCase()} at ${save[`shaper_freq_${a}`]} Hz.`)
+        if (p.SAVE === '1') saveWithoutRestart()
+        else (publishPending(), pushConsole('// SAVE_CONFIG saves it to printer.cfg.'))
         return true
       }
       case 'VO_BED_SOAK':

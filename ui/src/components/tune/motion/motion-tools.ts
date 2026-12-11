@@ -6,6 +6,9 @@ export type MotionTool = 'live' | Exclude<ShakeTuneTool, 'static_freq'>
 /** The rail's tools, in order. Shake in Live holds one frequency, so the excitation tool isn't listed. */
 export const MOTION_TOOLS: readonly MotionTool[] = ['live', 'input_shaper', 'belts', 'vibrations', 'axes_map']
 
+/** What the rail can pick: a Shake&Tune tool, Live, or phase correction on a printer that has it. */
+export type MotionPick = MotionTool | 'phase'
+
 export const isMotionTool = (v: unknown): v is MotionTool => typeof v === 'string' && (MOTION_TOOLS as readonly string[]).includes(v)
 
 /** Tools whose test sweeps a frequency range, which Motion draws as a response while it runs. */

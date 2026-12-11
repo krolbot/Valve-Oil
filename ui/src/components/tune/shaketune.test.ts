@@ -13,9 +13,12 @@ import {
   parseResultFilename,
   rowMax,
   resultEntries,
+  resultRuns,
   resultTool,
   shakeTuneStatus,
   shaperCommand,
+  sweepParams,
+  usesShaper,
   staticCommand,
   transpose,
   vibrationsCommand,
@@ -27,6 +30,13 @@ describe('commands', () => {
     expect(shaperCommand({ axis: 'all', freqStart: 5, freqEnd: 133.33, accelPerHz: 150, maxSmoothing: null })).toBe('AXES_SHAPER_CALIBRATION AXIS=ALL FREQ_START=5 FREQ_END=133.33 ACCEL_PER_HZ=150')
     expect(shaperCommand({ axis: 'y', freqStart: 5, freqEnd: 100, accelPerHz: null, maxSmoothing: 0.2 })).toBe('AXES_SHAPER_CALIBRATION AXIS=Y FREQ_START=5 FREQ_END=100 MAX_SMOOTHING=0.2')
     expect(beltsCommand({ freqStart: 5, freqEnd: 133.33, accelPerHz: 150 })).toBe('COMPARE_BELTS_RESPONSES FREQ_START=5 FREQ_END=133.33 ACCEL_PER_HZ=150')
+  })
+
+  it("leaves out the sweep values still at the printer's defaults, so Shake&Tune can fit the acceleration", () => {
+    const defaults = { freqStart: 5, freqEnd: 135, accelPerHz: 150 }
+    expect(shaperCommand({ axis: 'all', ...sweepParams(defaults, defaults), maxSmoothing: null })).toBe('AXES_SHAPER_CALIBRATION AXIS=ALL')
+    expect(beltsCommand(sweepParams({ ...defaults, freqEnd: 100 }, defaults))).toBe('COMPARE_BELTS_RESPONSES FREQ_END=100')
+    expect(beltsCommand(sweepParams({ freqStart: 10, freqEnd: 135, accelPerHz: 90 }, defaults))).toBe('COMPARE_BELTS_RESPONSES FREQ_START=10 ACCEL_PER_HZ=90')
     expect(vibrationsCommand({ size: 100, minSpeed: 2, maxSpeed: 200, speedIncrement: 2, accel: 3000.4, zHeight: 20 })).toBe('CREATE_VIBRATIONS_PROFILE SIZE=100 MIN_SPEED=2 MAX_SPEED=200 SPEED_INCREMENT=2 ACCEL=3000 Z_HEIGHT=20')
     expect(axesMapCommand({ speed: 80, accel: 1500, zHeight: 20 })).toBe('AXES_MAP_CALIBRATION SPEED=80 ACCEL=1500 Z_HEIGHT=20')
     expect(staticCommand({ axis: 'a', frequency: 25.5, duration: 30, accelPerHz: null })).toBe('EXCITATE_AXIS_AT_FREQ AXIS=A FREQUENCY=25.5 DURATION=30')
@@ -35,6 +45,7 @@ describe('commands', () => {
   it('applies a shaper with its frequency to a tenth and the damping ratio', () => {
     expect(applyShaperCommand('x', 'MZV', 54.2345, 0.0712)).toBe('VO_SHAKETUNE_APPLY AXIS=X SHAPER=mzv FREQ=54.2 DAMPING=0.071')
     expect(applyShaperCommand('y', 'ei', 41, null)).toBe('VO_SHAKETUNE_APPLY AXIS=Y SHAPER=ei FREQ=41')
+    expect(applyShaperCommand('y', 'ei', 41, null, true)).toBe('VO_SHAKETUNE_APPLY AXIS=Y SHAPER=ei FREQ=41 SAVE=1')
   })
 
   it('counts the vibrations profile speeds as the module does', () => {
@@ -91,9 +102,19 @@ describe('status', () => {
       message: 'Belts comparison analysis',
       lastResult: 'vo_shaketune/belts/20261206-213000.json',
       lastError: null,
+      shapers: {},
     })
-    expect(shakeTuneStatus(undefined)).toEqual({ active: false, tool: null, phase: null, measurement: '', step: 0, steps: 0, hold: null, live: false, message: '', lastResult: null, lastError: null })
+    expect(shakeTuneStatus(undefined)).toEqual({ active: false, tool: null, phase: null, measurement: '', step: 0, steps: 0, hold: null, live: false, message: '', lastResult: null, lastError: null, shapers: {} })
     expect(shakeTuneStatus({ tool: 'nope', phase: 'other' }).tool).toBeNull()
+  })
+
+  it('reads the shaper each axis uses', () => {
+    const s = shakeTuneStatus({ shapers: { x: { type: 'MZV', freq: 57.6, damping: 0.038 }, y: { type: 'zv', freq: 'x' } } })
+    expect(s.shapers).toEqual({ x: { type: 'mzv', freq: 57.6, damping: 0.038 } })
+    expect(usesShaper(s.shapers.x, { name: 'mzv', freq: 57.64 })).toBe(true)
+    expect(usesShaper(s.shapers.x, { name: 'mzv', freq: 57.7 })).toBe(false)
+    expect(usesShaper(s.shapers.x, { name: 'ei', freq: 57.6 })).toBe(false)
+    expect(usesShaper(undefined, { name: 'mzv', freq: 57.6 })).toBe(false)
   })
 
   it('reads the running measurement, the step and the hold', () => {
@@ -478,5 +499,32 @@ describe('real analyzer results', () => {
     expect(sp.pdata.length).toBe(sp.freqs.length)
     expect(sp.pdata[0].length).toBe(sp.times.length)
     expect(filled(rowMax(sp.pdata))).toBe(true)
+  })
+})
+
+describe('result runs', () => {
+  const files = (names: string[]) => names.map((filename, i) => ({ filename, modified: 1000 + i }))
+
+  it("groups an input shaper run's axes by their shared time stamp", () => {
+    const runs = resultRuns(resultEntries('input_shaper', files(['20261211-100000-x.json', '20261211-100000-y.json', '20261211-090000-y.json', '20261210-080000-x.json'])))
+    expect(runs.map((r) => [r.axes, r.entries.map((e) => e.filename)])).toEqual([
+      [['x', 'y'], ['20261211-100000-x.json', '20261211-100000-y.json']],
+      [['y'], ['20261211-090000-y.json']],
+      [['x'], ['20261210-080000-x.json']],
+    ])
+  })
+
+  it('pairs an earlier both-axes run whose Y started minutes after X', () => {
+    const runs = resultRuns(resultEntries('input_shaper', files(['20261211-024542-x.json', '20261211-024754-y.json', '20261211-030000-y.json'])))
+    expect(runs.map((r) => r.entries.map((e) => e.filename))).toEqual([['20261211-030000-y.json'], ['20261211-024542-x.json', '20261211-024754-y.json']])
+    expect(runs[1].time).toBe(new Date(2026, 11, 11, 2, 45, 42).getTime())
+  })
+
+  it("keeps other tools' results one per run", () => {
+    const runs = resultRuns(resultEntries('belts', files(['20261211-100000.json', '20261211-100100.json'])))
+    expect(runs.map((r) => [r.axes, r.entries.length])).toEqual([
+      [[], 1],
+      [[], 1],
+    ])
   })
 })

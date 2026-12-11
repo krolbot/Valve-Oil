@@ -161,7 +161,12 @@
 # QIDI's auto-feed arms: every time QIDI arms auto-feed (Klipper start, the
 # end of each load, print start, a tool change to the loaded slot, and
 # TIGHTEN_FILAMENT), the auto-feed of that slot's Box is now stopped this way
-# first, so an arm can no longer land inside a feed.
+# first, so an arm can no longer land inside a feed. Between telling the Box
+# the buffer wants no feed and the aborts, Klipper's queued moves are let run:
+# a feed the Box starts at the arm queues its steps behind any slot move still
+# queued, such as the pulls TIGHTEN_FILAMENT queues seconds ahead before it
+# arms, and on QIDI's Box firmware the next feeds queue behind those until the
+# Box's move queue is full.
 #
 # Valve Oil's own slot moves: vo_box_slot_jog's moves of a slot auto-feed is
 # set up on (jogs, RFID spool turns, stranded filament pull-backs) stop it the
@@ -203,6 +208,16 @@
 # skipped; a restart inside a filament change lets its moves through as
 # above.
 #
+# QIDI's resume also starts with SET_KINEMATIC_POSITION at the recorded G-code
+# position and never homes Z. Its record is written only while printing, so
+# after a pause, whose raise and park nothing records, Klipper took the raised
+# head to be at the print's height and the print carried on 5 mm up, in the
+# air. Valve Oil's print-state recorder also records where the toolhead is,
+# while printing and as it moves during a pause (vo_toolhead_position). The
+# resume now sets that Z, and lifts to at least it before homing X and Y, so
+# the head never moves toward the print unhomed; QIDI's last move then puts
+# it at the print's height. A record without the position resumes as QIDI's.
+#
 # External spool loads: QIDI's external-spool load flow ends with EXT_WIPE,
 # whose ExternalAdapter.wipe runs its purge and chute wipe and then returns
 # False whatever happened, in every build listed below, while a G-code error
@@ -232,6 +247,7 @@
 import contextlib
 import hashlib
 import inspect
+import json
 import logging
 import os
 import re
@@ -291,6 +307,9 @@ RETRACT_LINE = re.compile(r"G1 E-(\d+(?:\.\d+)?) F\d+(?:\.\d+)?$")
 # and a feed that has just ended 10 ms after its last step; resetting or
 # re-arming is only safe once that is done, in seconds.
 FEED_ABORT_SETTLE = .1
+# A wait for Klipper's queued moves before QIDI's arm at least this long, in
+# seconds, is logged.
+MOVES_WAIT_LOGGED = .5
 # Below this share of the pulls asked for, the extruder counts as not moved.
 MOVED_SHARE = .5
 # Raising the nozzle out of a cancelled part: a relative move just above the
@@ -311,6 +330,10 @@ POWER_LOSS_RESUME = {
     "cmd_SDCARD_POWER_OFF_CONTINUES_PINT_FILE":
         "b3485fd88961ac598812c08f673d938594739751ff8dc155aab6a125d00fde7f",
 }
+# The resume record's toolhead position, which Valve Oil's print-state
+# recorder writes beside QIDI's fields.
+TOOLHEAD_KEY = "vo_toolhead_position"
+KINEMATIC_LINE = "SET_KINEMATIC_POSITION "
 # Part labels and filament change markers in a print file, and how much of
 # the file is read at a time looking back for them.
 MARK_LINE = re.compile(
@@ -989,6 +1012,8 @@ class BoxFlowRecovery:
         fails itself."""
         for name in ("sync_unbind_extruder", "disable_stepper"):
             method = getattr(box_stepper, name, None)
+            if name == "sync_unbind_extruder" and not callable(method):
+                method = self._unbind_slot(box_stepper)
             if not callable(method):
                 continue
             try:
@@ -997,6 +1022,15 @@ class BoxFlowRecovery:
                 logging.exception("vo_box_flow_recovery: %s of %s after the "
                                   "stopped unload failed", name,
                                   slot_label(slot))
+
+    @staticmethod
+    def _unbind_slot(box_stepper):
+        """The Q2's box_stepper build has no sync_unbind_extruder, so the
+        slot's extruder stepper is untied from the extruder directly, as that
+        method does on the other printers' builds; None without one."""
+        sync = getattr(getattr(box_stepper, "extruder_stepper", None),
+                       "sync_to_extruder", None)
+        return (lambda: sync("")) if callable(sync) else None
 
     def _reset_clock_before_sync(self, slot, box_stepper):
         """Reset the slot's step clock right before QIDI's unload ties the
@@ -1071,10 +1105,11 @@ class BoxFlowRecovery:
         # the serial reader's thread that runs MCU reply handlers.
         return threading.current_thread() is threading.main_thread()
 
-    def _stop_feeds(self, mcu_stepper):
+    def _stop_feeds(self, mcu_stepper, slot=None):
         """Stop auto-feed on the Box that drives MCU_STEPPER, whatever slot
         it is set up on, and wait until a feed it stopped has put its slot's
-        step clock back; False if it can't be done here."""
+        step clock back; False if it can't be done here. With SLOT, the slot
+        QIDI is about to arm, first wait for Klipper's queued moves."""
         device = self._feed_device(mcu_stepper)
         if device is None or not self._can_wait():
             return False
@@ -1086,10 +1121,27 @@ class BoxFlowRecovery:
         # waiting for it to put a stopped feed's clock back. QIDI's record
         # of the buffer switch is left alone: its next arm sends it again.
         device["cmd_set_limit_a"].send([oid, 0])
+        if slot is not None:
+            self._wait_for_moves(slot)
         for _ in range(2):
             device["cmd_mcb_abort"].send([oid])
             self.reactor.pause(self.reactor.monotonic() + FEED_ABORT_SETTLE)
         return True
+
+    def _wait_for_moves(self, slot):
+        """Before QIDI arms auto-feed on SLOT: wait until Klipper's queued
+        moves have run. A feed the Box starts at the arm queues its steps
+        behind any slot move still queued, such as the pulls TIGHTEN_FILAMENT
+        queues seconds ahead before it arms, and on QIDI's Box firmware the
+        next feeds then queue behind those until the Box's move queue is
+        full."""
+        start = self.reactor.monotonic()
+        self.printer.lookup_object("toolhead").wait_moves()
+        waited = self.reactor.monotonic() - start
+        if waited >= MOVES_WAIT_LOGGED:
+            logging.info("vo_box_flow_recovery: waited %.1f s for Klipper's "
+                         "queued moves before QIDI armed auto-feed on %s",
+                         waited, slot_label(slot))
 
     def _watched_box(self, mcu_stepper):
         """vo_box_watch's record of the Box that drives MCU_STEPPER, or
@@ -1155,7 +1207,7 @@ class BoxFlowRecovery:
         self._arms[slot] = (tuple(args), dict(kwargs))
         feeding = self._feeding(mcu_stepper)
         aborted = self._aborted_feeds(mcu_stepper)
-        if not self._stop_feeds(mcu_stepper):
+        if not self._stop_feeds(mcu_stepper, slot=slot):
             logging.info("vo_box_flow_recovery: QIDI armed auto-feed on %s "
                          "without a running feed stopped first: %s",
                          slot_label(slot),
@@ -1304,6 +1356,8 @@ class BoxFlowRecovery:
         def set_printer_state(*args, **kwargs):
             set_state(*args, **kwargs)
             restore = getattr(sdcard, "_printer_off_power_resume", None)
+            if callable(restore) and args:
+                self._resume_from_toolhead(restore, args[0])
             if callable(restore):
                 sdcard._printer_off_power_resume = \
                     lambda: self._resume_after_power_loss(sdcard, restore)
@@ -1311,6 +1365,62 @@ class BoxFlowRecovery:
         sdcard._set_printer_state_internal = set_printer_state
         logging.info("vo_box_flow_recovery: power-loss resume keeps "
                      "cancelled parts skipped")
+
+    def _recorded_toolhead_z(self, params):
+        """The toolhead Z the resume record holds, or None without a usable
+        one."""
+        raw = params.get(TOOLHEAD_KEY) if isinstance(params, dict) else None
+        try:
+            if isinstance(raw, str):
+                raw = json.loads(raw)
+            z = float(raw[2])
+        except (TypeError, ValueError, IndexError, KeyError):
+            return None
+        toolhead = self.printer.lookup_object("toolhead")
+        status = toolhead.get_status(self.reactor.monotonic())
+        low, high = status["axis_minimum"][2], status["axis_maximum"][2]
+        if not low <= z <= high:
+            logging.info("vo_box_flow_recovery: power-loss resume left as "
+                         "QIDI's: the recorded toolhead Z %.3f is outside "
+                         "%.3f to %.3f", z, low, high)
+            return None
+        return z
+
+    def _resume_from_toolhead(self, restore, params):
+        """Make QIDI's resume script take the toolhead to be where the record
+        says it is, and lift to at least there before homing X and Y."""
+        z = self._recorded_toolhead_z(params)
+        if z is None:
+            return
+        lines = next((cell.cell_contents
+                      for cell in getattr(restore, "__closure__", None) or ()
+                      if isinstance(cell.cell_contents, list)
+                      and any(isinstance(line, str)
+                              and line.startswith(KINEMATIC_LINE)
+                              for line in cell.cell_contents)), None)
+        if lines is None:
+            return
+        at = next(i for i, line in enumerate(lines)
+                  if isinstance(line, str) and line.startswith(KINEMATIC_LINE))
+        homing = next((i for i, line in enumerate(lines)
+                       if line == "G28 X Y"), None)
+        lift = next((i for i in range(at + 1, homing or at + 1)
+                     if lines[i].startswith("G1 Z")), None)
+        words = lines[at].split()
+        z_word = next((i for i, word in enumerate(words)
+                       if word.startswith("Z=")), None)
+        if homing is None or lift is None or z_word is None:
+            return
+        try:
+            lifted = float(lines[lift].split()[1][1:])
+        except (IndexError, ValueError):
+            return
+        words[z_word] = "Z=%.3f" % (z,)
+        lines[at] = " ".join(words)
+        lines[lift] = "G1 Z%.3f F300" % (max(lifted, z),)
+        logging.info("vo_box_flow_recovery: power-loss resume starts from "
+                     "the recorded toolhead Z %.3f: %s; %s", z, lines[at],
+                     lines[lift])
 
     def _resume_after_power_loss(self, sdcard, restore):
         """Run QIDI's restore, then put the print back inside the part and
@@ -1470,9 +1580,24 @@ class BoxFlowRecovery:
 
             if heat is not None:
                 self.gcode.register_command("M109", skip_heat)
+            resume = self.printer.lookup_object("gcode_macro RESUME_PRINT",
+                                                None)
+            # With the flow's temperature cleared, QIDI's unload step heats
+            # to RESUME_PRINT's saved_extruder_temp. The Q2's RESUME_PRINT
+            # has none, so a cold flow lends it the 0 the other printers'
+            # RESUME_PRINT starts with, for the M109 skipped here.
+            lent = resume is not None and \
+                "saved_extruder_temp" not in resume.variables
+            if lent:
+                resume.variables = dict(resume.variables,
+                                        saved_extruder_temp=0)
             try:
                 yield
             finally:
+                if lent:
+                    variables = dict(resume.variables)
+                    variables.pop("saved_extruder_temp", None)
+                    resume.variables = variables
                 if heat is not None:
                     self.gcode.register_command("M109", None)
                     self.gcode.register_command(
