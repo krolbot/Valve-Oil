@@ -1,7 +1,8 @@
 // Home, Preheat, the Box tab and its filament page with Write tag, and Files with its tabs: Home's Box strip became the
-// fans, Preheat sits beside the heaters, the Box shows only the buttons that fit where a slot's filament is, and Files'
-// folders moved from chips in its top row to tabs in the top bar.
-import type { ReactNode } from 'react'
+// fans, Preheat sits beside the heaters, the Box shows only the buttons that fit where a slot's filament is, a slot's
+// filament page is a summary with a page per choice (Material, Brand, Filament, Color) and Same as across its top, and
+// Files' folders moved from chips in its top row to tabs in the top bar.
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowDownToLine,
   ArrowDownWideNarrow,
@@ -27,7 +28,10 @@ import {
 } from 'lucide-react'
 import { Frame, Segments, Spool } from './main'
 import { BED, CHAMBER, NOZZLE, PLANTER, STAND, Bar, Spark, Swatch, cool, hold, rise } from './parts'
-import { WriteTagIcon } from '../../src/components/TagWriteDialog'
+import { WriteTagIcon } from '../../src/components/WriteTagIcon'
+import { FILAMENT_PALETTE } from '../../src/components/box/filament-palette'
+import BOX_EN from '../../src/i18n/locales/en/box.json'
+import DATABASE from '../../src/qidi/__tests__/fixtures/filament-0.4.json'
 
 const chosen = 'bg-accent-tint! text-accent-ink! shadow-[inset_0_0_0_1.5px_var(--accent)]!'
 
@@ -304,51 +308,229 @@ function BoxScreen({ sel }: { sel: number }) {
   )
 }
 
-// ---- Filament edit with Write tag ---------------------------------------------------------------------------------------
+// ---- A slot's filament: a summary, then a page per choice ----------------------------------------------------------
 
-const MATERIALS = ['PLA', 'PETG', 'ABS', 'ASA', 'PA', 'PC', 'PLA-CF', 'TPU']
-const BRANDS = ['QIDI', 'Bambu Lab', 'Elegoo', 'eSUN', 'Generic', 'More']
-const NAMES = ['PLA Basic', 'PLA Matte', 'PLA Rapido']
-const COLORS = ['#f2f2f2', '#8b1e2d', '#e34948', '#ff6f61', '#f5801f', '#b87333', '#8b5a3c', '#d4a72c']
-
-function Chip({ children, on }: { children: ReactNode; on?: boolean }) {
-  return <button className={`btn h-[48px] flex-1 px-0! text-[16px]! ${on ? 'tool-on' : ''}`}>{children}</button>
+// QIDI's filament database (the Max 4's 01.01.07.02, the copy VO UI's tests read) grouped as the VO screen groups it:
+// families from each type's first segment, brands Generic first then A to Z, and filaments without the brand and type.
+type Fil = { id: string; name: string; type: string; vendor: string }
+const FILAMENTS: Fil[] = Object.entries(DATABASE as Record<string, { filament_id: string; type: string; filament_vendor: string }>).map(
+  ([name, f]) => ({ id: f.filament_id, name, type: f.type, vendor: f.filament_vendor }),
+)
+const byId = (id: string) => FILAMENTS.find((f) => f.id === id)!
+const FAMILY_ORDER = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'PA', 'PC', 'PET', 'PPS', 'PPA', 'PEBA', 'PVA']
+const az = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' })
+const familyOf = (type: string) => {
+  const base = type.split('-')[0]
+  return /^(PA\d*|PAHT|UltraPA)$/i.test(base) ? 'PA' : base
+}
+function families() {
+  const all = [...new Set(FILAMENTS.map((f) => familyOf(f.type)))]
+  return [...FAMILY_ORDER.filter((f) => all.includes(f)), ...all.filter((f) => !FAMILY_ORDER.includes(f)).sort(az)]
+}
+/** The plain type first, then by how many filaments, support last. */
+function types(family: string) {
+  const count = new Map<string, number>()
+  for (const f of FILAMENTS) if (familyOf(f.type) === family) count.set(f.type, (count.get(f.type) ?? 0) + 1)
+  const rank = (t: string) => (t === family ? 0 : t.endsWith('-S') ? 2 : 1)
+  return [...count.keys()].sort((a, b) => rank(a) - rank(b) || count.get(b)! - count.get(a)! || az(a, b))
+}
+/** PLA-AERO reads PLA Aero and PLA-S Support, or PAHT Support where the family has several supports. */
+function typeLabel(type: string) {
+  if (type.endsWith('-S')) return types(familyOf(type)).filter((t) => t.endsWith('-S')).length > 1 ? `${type.slice(0, -2)} Support` : 'Support'
+  return type.replace(/-AERO$/, ' Aero')
+}
+function brands(type: string) {
+  const all = [...new Set(FILAMENTS.filter((f) => f.type === type).map((f) => f.vendor))]
+  return [...(all.includes('Generic') ? ['Generic'] : []), ...all.filter((v) => v !== 'Generic').sort(az)]
+}
+const productsOf = (type: string, vendor: string) => FILAMENTS.filter((f) => f.type === type && f.vendor === vendor)
+const shortName = (f: Fil) => (f.name.startsWith(`${f.vendor} `) ? f.name.slice(f.vendor.length + 1) : f.name)
+const productLabel = (f: Fil) => {
+  const s = shortName(f)
+  return s.startsWith(`${f.type} `) && s.length > f.type.length + 1 ? s.slice(f.type.length + 1) : s
+}
+/** A type keeps the brand when it makes it, else Generic, else QIDI, else the first. */
+function pickType(type: string, vendor: string) {
+  const same = FILAMENTS.filter((f) => f.type === type)
+  return same.find((f) => f.vendor === vendor) ?? same.find((f) => f.vendor === 'Generic') ?? same.find((f) => f.vendor === 'QIDI') ?? same[0]
 }
 
-function SlotEdit({ writing }: { writing?: boolean }) {
+const PALETTE = FILAMENT_PALETTE.map((c) => ({ hex: c.hex, name: (BOX_EN.colors as Record<string, string>)[c.key] }))
+const colorName = (hex: string | null) => (hex ? (PALETTE.find((c) => c.hex === hex.toUpperCase())?.name ?? `Custom ${hex.toUpperCase()}`) : 'No color')
+const ink = (hex: string) => (parseInt(hex.slice(1), 16) > 0x999999 ? '#222' : '#fff')
+
+type FilSlot = { index: number; label: string; filament: string | null; color: string | null }
+const L = (index: number, filament: string | null, color: string | null): FilSlot => ({
+  index,
+  label: index === 16 ? 'Ext' : `${Math.floor(index / 4) + 1}${'ABCD'[index % 4]}`,
+  filament,
+  color,
+})
+/** Two Boxes, as the Box tab's mockups: 1B holds QIDI PLA Matte Basic in white. */
+const TWO_BOXES: FilSlot[] = [L(0, 'QFA01', '#33373D'), L(1, 'QFA01', '#FFFFFF'), L(2, 'QFL20', '#FF7A1A'), L(3, null, null), L(4, 'QFG03', '#2F6BFF'), L(5, null, null), L(6, null, null), L(7, null, null)]
+/** Four Boxes and the external spool: 1B holds Generic PLA in red, and 15 other slots hold filament. */
+const FOUR_BOXES: FilSlot[] = [
+  L(0, 'QFA01', '#33373D'), L(1, 'QFA90', '#E5484D'), L(2, 'QFG00', '#2F6BFF'), L(3, null, null),
+  L(4, 'QFA00', '#FFFFFF'), L(5, 'QFA00', '#000000'), L(6, 'QFZ23', '#E46FA8'), L(7, 'QFZ27', '#B87333'),
+  L(8, 'QFB01', '#8A8F98'), L(9, 'QFB01', '#000000'), L(10, 'QFA50', '#33373D'), L(11, 'QFG50', '#000000'),
+  L(12, 'QFY19', '#30A46C'), L(13, 'QFY19', '#F5C542'), L(14, 'QFW27', '#4CC9F0'), L(15, 'QFU01', '#FF7A1A'),
+  L(16, 'QFZ27', '#D9B44A'),
+]
+
+type FilStep = 'material' | 'brand' | 'filament' | 'color'
+const STEP_TITLES: Record<FilStep, string> = { material: 'Material', brand: 'Brand', filament: 'Filament', color: 'Color' }
+
+function ScreenChip({ on, children, onClick, h }: { on?: boolean; children: ReactNode; onClick?: () => void; h: number }) {
   return (
-    <Frame tab="box" title={<Back>Box 1 · 1B filament</Back>}>
-      <div className="flex h-full flex-col gap-2">
-        <div className="section-label">Material</div>
-        <div className="flex gap-2">{MATERIALS.map((m) => <Chip key={m} on={m === 'PLA'}>{m}</Chip>)}</div>
-        <div className="section-label mt-1">Brand</div>
-        <div className="flex gap-2">{BRANDS.map((b) => <Chip key={b} on={b === 'QIDI'}>{b}</Chip>)}</div>
-        <div className="section-label mt-1">Filament</div>
-        <div className="flex gap-2">{NAMES.map((n) => <Chip key={n} on={n === 'PLA Matte'}>{n}</Chip>)}</div>
-        <div className="section-label mt-1">Color</div>
-        <div className="flex gap-2">
-          {COLORS.map((c) => (
-            <button key={c} className={`grid h-[44px] flex-1 place-items-center rounded-xl ${c === '#f2f2f2' ? 'shadow-[0_0_0_2px_var(--page),0_0_0_4px_var(--accent)]' : 'shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)]'}`} style={{ background: c }}>
-              {c === '#f2f2f2' && <Check size={20} className="text-[#222]" />}
-            </button>
-          ))}
-          <button className="btn h-[44px] w-[70px] p-0!"><ChevronRight size={20} /></button>
+    <button className={`btn min-w-0 px-1! text-[16px]! ${on ? 'tool-on' : ''}`} style={{ height: h }} onClick={onClick}>
+      <span className="truncate">{children}</span>
+    </button>
+  )
+}
+
+/** Every choice as equal chips, `cols` across; nothing waits behind More. */
+function ChipGrid({ options, value, onPick, render, cols, h = 48 }: { options: string[]; value: string; onPick: (v: string) => void; render?: (v: string) => string; cols: number; h?: number }) {
+  return (
+    <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+      {options.map((o) => (
+        <ScreenChip key={o} on={o === value} onClick={() => onPick(o)} h={h}>
+          {render ? render(o) : o}
+        </ScreenChip>
+      ))}
+    </div>
+  )
+}
+
+const ring = (on: boolean) => (on ? '0 0 0 2px var(--page), 0 0 0 4px var(--accent)' : 'inset 0 0 0 1px rgb(255 255 255 / 0.12)')
+
+/** The filament page: Same as and a row per choice, each opening a page of big choices that comes back once picked. */
+function SlotEdit({ slots = TWO_BOXES, start = null, from, scrolled = 0, writing }: { slots?: FilSlot[]; start?: FilStep | null; from?: string; scrolled?: number; writing?: boolean }) {
+  const edited = slots[1]
+  const [id, setId] = useState(from ?? edited.filament!)
+  const [color, setColor] = useState<string | null>(edited.color)
+  const [step, setStep] = useState<FilStep | null>(start)
+  const strip = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (strip.current) strip.current.scrollLeft = scrolled
+  }, [scrolled, step])
+  const f = byId(id)
+  const family = familyOf(f.type)
+  const products = productsOf(f.type, f.vendor)
+  const others = slots.filter((s) => s !== edited && s.filament)
+  const done = (fn: (v: string) => void) => (v: string) => (fn(v), setStep(null))
+  const pickFamily = (fam: string) => (setId(pickType(types(fam)[0], f.vendor).id), types(fam).length <= 1 && setStep(null))
+  const picked = color?.toUpperCase()
+  if (step) {
+    const used = [...Map.groupBy(slots.filter((s) => s.filament && s.color), (s) => s.color!.toUpperCase()).values()].map((g) => ({ hex: g[0].color!, label: g.map((s) => s.label).join(' ') }))
+    const support = typeLabel(f.type) === 'Support'
+    return (
+      <Frame tab="box" title={<Back>{edited.label} · {STEP_TITLES[step]}</Back>}>
+        {step === 'material' && (
+          <div className="flex flex-col gap-3">
+            <div>
+              <div className="section-label mb-1.5">Material</div>
+              <ChipGrid options={families()} value={family} onPick={pickFamily} cols={6} />
+            </div>
+            {types(family).length > 1 && (
+              <div>
+                <div className="section-label mb-1.5">{family} type</div>
+                <ChipGrid options={types(family)} value={f.type} onPick={done((t) => setId(pickType(t, f.vendor).id))} render={typeLabel} cols={4} />
+              </div>
+            )}
+          </div>
+        )}
+        {step === 'brand' && (
+          <div>
+            <div className="section-label mb-1.5">{support ? `${family} Support` : f.type} brands</div>
+            <ChipGrid options={brands(f.type)} value={f.vendor} onPick={done((v) => setId(productsOf(f.type, v)[0].id))} cols={4} h={52} />
+          </div>
+        )}
+        {step === 'filament' && (
+          <div>
+            <div className="section-label mb-1.5">{f.vendor} {f.type}</div>
+            <ChipGrid options={products.map((x) => x.id)} value={f.id} onPick={done(setId)} render={(x) => productLabel(byId(x))} cols={4} />
+          </div>
+        )}
+        {step === 'color' && (
+          <div className="flex min-w-0 flex-col gap-3">
+            <div>
+              <div className="section-label mb-1.5">In use</div>
+              <div ref={strip} className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 [scrollbar-width:none]">
+                {used.map((c) => {
+                  const on = picked === c.hex.toUpperCase()
+                  return (
+                    <button key={c.hex} title={colorName(c.hex)} onClick={() => (setColor(c.hex), setStep(null))} className="grid h-[44px] min-w-[70px] flex-none place-items-center rounded-xl px-2" style={{ background: c.hex, boxShadow: ring(on) }}>
+                      <span className="flex items-center gap-1 text-[13px] font-bold whitespace-nowrap" style={{ color: ink(c.hex) }}>{on && <Check size={16} />}{c.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+            <div>
+              <div className="section-label mb-1.5">Color · {colorName(color)}</div>
+              <div className="grid grid-cols-9 gap-2">
+                {PALETTE.map((c) => {
+                  const on = picked === c.hex
+                  return (
+                    <button key={c.hex} title={c.name} onClick={() => (setColor(c.hex), setStep(null))} className="grid h-[44px] place-items-center rounded-xl" style={{ background: c.hex, boxShadow: ring(on) }}>
+                      {on && <Check size={20} color={ink(c.hex)} />}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </Frame>
+    )
+  }
+  const row = (k: FilStep, value: ReactNode) => (
+    <button className="flex h-[52px] w-full items-center gap-3 border-t border-line px-4 text-left first:border-t-0" onClick={() => setStep(k)}>
+      <span className="section-label w-[90px]">{STEP_TITLES[k]}</span>
+      <span className="flex min-w-0 flex-1 items-center gap-2 text-[17px] font-semibold">{value}</span>
+      <ChevronRight size={20} className="text-ink-3" />
+    </button>
+  )
+  return (
+    <Frame tab="box" title={<Back>Box 1 · {edited.label} filament</Back>}>
+      <div className="flex h-full flex-col">
+        <div className="section-label mb-1.5">Same as</div>
+        <div ref={strip} className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 [scrollbar-width:none]">
+          {others.map((s) => {
+            const o = byId(s.filament!)
+            const on = s.filament === id && s.color?.toUpperCase() === picked
+            return (
+              <button key={s.index} className={`btn h-[56px] w-[164px] flex-none justify-start! gap-2! px-2! ${on ? 'tool-on' : ''}`} onClick={() => (setId(s.filament!), setColor(s.color))}>
+                <Spool color={s.color!} size={38} label={s.label} />
+                <span className="grid min-w-0 text-left leading-tight">
+                  <span className="truncate text-[14px]">{shortName(o)}</span>
+                  <span className="truncate text-[12px] text-ink-3">{o.vendor}</span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+        <div className="card mt-3 overflow-hidden p-0!">
+          {row('material', <>{family}{f.type !== family && <span className="text-ink-3">· {typeLabel(f.type)}</span>}</>)}
+          {row('brand', f.vendor)}
+          {products.length > 1 && row('filament', productLabel(f))}
+          {row('color', <><span className="h-6 w-6 rounded-md" style={{ background: color ?? 'transparent', boxShadow: 'inset 0 0 0 1px rgb(255 255 255 / 0.2)' }} />{colorName(color)}</>)}
         </div>
         <div className="mt-auto flex items-center gap-2">
           <button className="btn h-[52px] px-4! text-[15px]!"><Nfc size={18} /> Read tag</button>
           <button className="btn h-[52px] px-4! text-[15px]!"><WriteTagIcon size={18} /> Write tag</button>
-          <div className="ml-auto flex items-center gap-2 text-[15px] font-semibold"><Spool color="#f2f2f2" size={34} /> QIDI PLA Matte</div>
-          <button className="btn btn-primary h-[52px] w-[130px] text-[16px]!">Save</button>
+          <div className="ml-auto flex min-w-0 items-center gap-2 text-[15px] font-semibold"><Spool color={color ?? undefined} size={34} /> <span className="truncate">{f.name}</span></div>
+          <button className="btn btn-primary h-[52px] w-[140px] flex-none text-[16px]!">Save</button>
         </div>
       </div>
       {writing && (
         <div className="absolute inset-0 grid place-items-center bg-[rgb(0_0_0/0.6)]">
           <div className="card flex w-[500px] flex-col gap-3 p-5!">
             <div className="flex items-center gap-3">
-              <Spool color="#f2f2f2" size={48} />
+              <Spool color={color ?? undefined} size={48} />
               <div className="min-w-0">
-                <div className="section-label">Write tag · Box 1 · 1B</div>
-                <div className="text-[19px] font-bold">QIDI PLA Matte · White</div>
+                <div className="section-label">Write tag · Box 1 · {edited.label}</div>
+                <div className="text-[19px] font-bold">{f.name} · {colorName(color)}</div>
               </div>
             </div>
             <div className="text-[15px] text-ink-2">Filament is fed from this slot, so the Box can’t turn the spool. Turn it slowly backward by hand for up to a minute.</div>
@@ -481,6 +663,10 @@ export const HOME_BOX_FILES: Record<string, () => ReactNode> = {
   box: () => <BoxScreen sel={1} />,
   'box-at-slot': () => <BoxScreen sel={2} />,
   'box-slot-edit': () => <SlotEdit />,
+  'box-slot-edit-four-boxes': () => <SlotEdit slots={FOUR_BOXES} scrolled={600} />,
+  'box-slot-edit-material': () => <SlotEdit slots={FOUR_BOXES} start="material" />,
+  'box-slot-edit-filament': () => <SlotEdit slots={FOUR_BOXES} start="filament" from="QFZ23" />,
+  'box-slot-edit-color': () => <SlotEdit slots={FOUR_BOXES} start="color" />,
   'tag-write': () => <SlotEdit writing />,
   'files-grid': FilesGrid,
   'files-list': () => <FilesList usb />,
