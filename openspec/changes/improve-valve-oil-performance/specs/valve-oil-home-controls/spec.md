@@ -1,21 +1,25 @@
 # Spec Delta
 
-## ADDED Requirements
+## MODIFIED Requirements
 
-### Requirement: LED previews animate only while visible
-Home SHALL keep the Fans and Lights panes mounted at the same size, but an LED preview in a hidden pane SHALL draw once and then perform no animation-frame or style-update work until visible. Visible decorative previews SHALL update at no more than 15 frames per second, and reduced-motion previews SHALL remain static.
+### Requirement: The light effect preview holds still during a print
+Home's Fans and lights card SHALL animate its light effect previews only while the Light control tab is shown and on screen, and SHALL hold them still while a print is running or paused. Outside prints the previews SHALL move as the effects do, updating no more than 15 times a second. A preview that isn't animating SHALL draw once and then do no further animation or style work. When the browser asks for reduced motion, every preview SHALL stay still.
 
-#### Scenario: Fans is the active pane
-- **WHEN** the operator leaves the Fans pane selected for five seconds
-- **THEN** hidden Lights previews do not mutate their cell styles or schedule a continuing animation loop
-- **AND** the card and surrounding cards keep the same size and position
+#### Scenario: A print starts
+- **WHEN** a print starts with the Light control tab shown
+- **THEN** the previews stop moving and the real light carries on with its effect
 
-#### Scenario: Lights is the active pane
-- **WHEN** the operator selects Lights and reduced motion is not requested
-- **THEN** each visible preview continues to show its selected effect, speed, direction, color, and brightness
-- **AND** decorative updates occur no more than 15 times per second
+#### Scenario: Between prints
+- **WHEN** no print is running or paused and the Light control tab is shown
+- **THEN** the previews move at the effect's speed, color, brightness, and direction
+- **AND** they update no more than 15 times a second
+
+#### Scenario: Fans is the shown tab
+- **WHEN** the operator leaves the Fans control tab shown for five seconds
+- **THEN** the hidden light previews do not change their cells' styles or keep an animation loop running
+- **AND** the card and the cards around it keep the same size and position
 
 #### Scenario: Reduced motion is requested
 - **WHEN** the browser reports `prefers-reduced-motion: reduce`
-- **THEN** every LED preview remains static in either pane
-- **AND** the light controls and printer commands remain unchanged
+- **THEN** every light preview stays still on either tab
+- **AND** the light controls and printer commands are unchanged
