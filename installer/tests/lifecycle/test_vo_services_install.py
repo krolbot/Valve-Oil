@@ -243,6 +243,29 @@ class MovedServiceTests:
         self.assertFalse(self.host(self.service.unit_file).exists())
         self.assertIn(["systemctl", "disable", "--now", "--no-reload", self.service.unit], self.commands)
 
+    def dry_run(self) -> str:
+        output = io.StringIO()
+        operations = (vo_services.OPERATION, *self.service.operations)
+        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=operations):
+            system_optimizations.maybe_emit_system_dry_run(
+                paths=self.paths, manifest=self.manifest, reporter=PlainReporter(output),
+                prior_state=types.SimpleNamespace(system_ledger=self.ledger),
+                cli_options=system_optimizations.SystemOptimizationCliOptions(), environ=self.env,
+                block_qidi_updates=True, run=self.run_host)
+        return output.getvalue()
+
+    def test_a_dry_run_names_the_python_files_only_while_they_are_there(self) -> None:
+        self.install_earlier_release()
+        planned = self.dry_run()
+        for python in self.service.pythons:
+            self.assertIn(f"  - would apply {python.operation}", planned)
+        self.apply()
+        planned = self.dry_run()
+        self.assertIn(f"  - {self.service.unit_operation}: already current", planned)
+        for python in self.service.pythons:
+            self.assertNotIn(f"  - {python.operation}:", planned)
+            self.assertNotIn(f"would apply {python.operation}", planned)
+
     def test_an_update_moves_the_service_and_removes_its_python_file(self) -> None:
         self.install_earlier_release()
         self.apply()
