@@ -10,7 +10,7 @@ vi.mock('../ui', () => ({}))
 vi.mock('../toast', () => ({}))
 vi.mock('./HelpTip', () => ({}))
 
-const { loadRunBatches } = await import('./BedSoakCard')
+const { createRunLoader, loadRunBatches } = await import('./BedSoakCard')
 
 const file = (filename: string, modified = 1) => ({ filename, modified })
 
@@ -49,5 +49,34 @@ describe('bed soak run selection', () => {
     })
     expect(most).toBe(4)
     expect(loaded).toHaveLength(10)
+  })
+
+  it('uses the newest modification and live mode after an overlapping read', async () => {
+    let finishFirst!: (run: null) => void
+    const first = new Promise<null>((resolve) => {
+      finishFirst = resolve
+    })
+    const reads: { path: string; live: boolean }[] = []
+    const kept = new Map()
+    let count = 0
+    const load = createRunLoader(
+      async (path, live) => {
+        reads.push({ path, live })
+        return count++ === 0 ? first : null
+      },
+      (path, run) => kept.set(path, run),
+    )
+
+    const old = load('vo_bed_soak/run.jsonl', 1, false)
+    await Promise.resolve()
+    await load('vo_bed_soak/run.jsonl', 2, true)
+    finishFirst(null)
+    await old
+
+    expect(reads).toEqual([
+      { path: 'vo_bed_soak/run.jsonl', live: false },
+      { path: 'vo_bed_soak/run.jsonl', live: true },
+    ])
+    expect(kept.get('vo_bed_soak/run.jsonl')?.modified).toBe(2)
   })
 })

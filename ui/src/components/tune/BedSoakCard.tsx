@@ -53,6 +53,34 @@ async function readRun(path: string, live: boolean): Promise<BedSoakRun | null> 
   return parseBedSoakRun(await r.text())
 }
 
+export function createRunLoader(
+  read: (path: string, live: boolean) => Promise<BedSoakRun | null>,
+  loaded: (path: string, kept: CachedRun) => void,
+) {
+  const loading = new Set<string>()
+  const reload = new Map<string, { modified: number; live: boolean }>()
+  const load = async (path: string, modified: number, live: boolean): Promise<void> => {
+    if (loading.has(path)) {
+      reload.set(path, { modified, live })
+      return
+    }
+    loading.add(path)
+    try {
+      loaded(path, { modified, run: await read(path, live) })
+    } catch {
+      // Not readable yet; the next change tries again
+    } finally {
+      loading.delete(path)
+    }
+    const next = reload.get(path)
+    if (next) {
+      reload.delete(path)
+      await load(path, next.modified, next.live)
+    }
+  }
+  return load
+}
+
 /** The fork's Bed soak card: setup or the run in progress, and past runs. */
 export function BedSoakCard() {
   const status = useObject('vo_bed_soak') as unknown as VoBedSoakState
@@ -70,32 +98,20 @@ export function BedSoakCard() {
   const [stopping, setStopping] = useState(false)
   const runsRef = useRef(runs)
   runsRef.current = runs
-  const loading = useRef(new Set<string>())
-  const reload = useRef(new Set<string>())
 
   const running = status.state === 'running'
   const showSetup = !running && (status.state === 'idle' || !status.file || dismissed === status.file)
 
   const refreshList = useCallback(() => folders.refresh(BED_SOAK_ROOT, BED_SOAK_FOLDER), [])
 
-  const loadRun = useCallback(async (path: string, modified: number, live: boolean): Promise<void> => {
-    if (loading.current.has(path)) {
-      reload.current.add(path)
-      return
-    }
-    loading.current.add(path)
-    try {
-      const run = await readRun(path, live)
-      const kept = { modified, run }
-      soakRuns.set(path, kept)
-      setRuns((r) => ({ ...r, [path]: kept }))
-    } catch {
-      // Not readable yet; the next change tries again
-    } finally {
-      loading.current.delete(path)
-    }
-    if (reload.current.delete(path)) await loadRun(path, modified, live)
-  }, [])
+  const loadRun = useMemo(
+    () =>
+      createRunLoader(readRun, (path, kept) => {
+        soakRuns.set(path, kept)
+        setRuns((r) => ({ ...r, [path]: kept }))
+      }),
+    [],
+  )
 
   // The folder is listed again as runs are written and deleted, and when a run starts or ends.
   const shownFile = useRef(status.file)
