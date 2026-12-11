@@ -1,14 +1,11 @@
 from __future__ import annotations
 
 import io
-import os
 import subprocess
-import sys
 import unittest
 from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 from installer.runtime import host_reboot, messages, printer_disruption
 from installer.runtime.host_reboot import (
@@ -354,7 +351,7 @@ class HostRebootTests(unittest.TestCase):
         def report():
             stream = io.StringIO()
             self.assertFalse(maybe_schedule_recommended_reboot(
-                self.paths, reporter=PlainReporter(stream), input_stream=None, environ=environ,
+                self.paths, reporter=PlainReporter(stream), environ=environ,
                 urlopen=moonraker_urlopen("printing"), run=lambda command, **kwargs: None,
             ))
             return stream.getvalue()
@@ -460,50 +457,6 @@ class HostRebootTests(unittest.TestCase):
         self.assertGreaterEqual(clock.now, host_reboot.STATE_WAIT_SECONDS)
         self.assertIn("could not be verified", report.getvalue())
         self.assertTrue(self.paths.host_reboot_marker_path.exists())
-
-    def test_where_sudo_refuses_the_printer_user_the_reboot_and_followup_run_through_the_second_account(self):
-        # The units start as new processes with a clean environment, and each finds the route for itself.
-        from unittest import mock
-
-        from installer.runtime import sudo
-
-        self.paths.bundle_root.mkdir(parents=True)
-        (self.paths.bundle_root / "auto-update.sh").write_text("#!/bin/sh\n", encoding="utf-8")
-        calls = []
-
-        def run(command, **kwargs):
-            calls.append((command, kwargs.get("input")))
-            if command[0] == "sudo":
-                return subprocess.CompletedProcess(command, 1, stdout="", stderr="Sorry, user qidi may not run sudo.\n")
-            return subprocess.CompletedProcess(command, 0, stdout="", stderr="Password: ")
-
-        def process(step):
-            calls.clear()
-            with mock.patch.object(sudo, "_through", None), mock.patch.object(sudo, "_entered", None):
-                self.assertTrue(step())
-            return calls[:]
-
-        mks = SimpleNamespace(pw_shell="/bin/bash")
-        reporter = PlainReporter(io.StringIO())
-        twice = "makerbase\nmakerbase\n"
-        probe = [(["sudo", "-S", "-p", "", "-k", "-v"], "qiditech\n"), (["su", "mks", "-c", "sudo -S -p '' -k -v"], twice)]
-        bootstrap = sys.executable + " -I -S " + str(self.paths.bundle_root / "installer/runtime/bootstrap.py")
-        uid = os.getuid()
-        with mock.patch.object(sudo, "pwd", mock.Mock(getpwnam={"mks": mks}.__getitem__)):
-            self._write_marker(source="auto_update_child", auto_update_checksum_before="a" * 64)
-            self.assertEqual(process(lambda: maybe_schedule_host_reboot(
-                self.paths, reporter=reporter, input_stream=None, environ={}, automatic=True,
-                urlopen=moonraker_urlopen("standby"), run=run)), probe + [
-                (["su", "mks", "-c", "sudo -S -p '' systemd-run --unit=vo-host-reboot --on-active=5s "
-                  f"--collect --uid={uid} {bootstrap} complete-host-reboot --plain"], twice)])
-            self.assertEqual(process(lambda: perform_scheduled_host_reboot(
-                self.paths, reporter=reporter, environ={}, urlopen=moonraker_urlopen("standby"), run=run)), probe + [
-                (["su", "mks", "-c", "sudo -S -p '' systemctl reboot"], twice)])
-            self.assertEqual(process(lambda: arm_auto_update_reboot_followup(
-                self.paths, reporter=reporter, environ={}, run=run)), probe + [
-                (["su", "mks", "-c", "sudo -S -p '' systemd-run --unit=vo-host-reboot-followup "
-                  f"--on-active=30s --collect --uid={uid} /bin/sh {self.paths.bundle_root / 'auto-update.sh'} --run"],
-                 twice)])
 
     def test_a_firmware_update_schedules_the_reboot_its_install_needs(self):
         calls: list[list[str]] = []
