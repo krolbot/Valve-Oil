@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CircleCheck, Cpu, Download, ExternalLink, Info, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react'
 import { Card, Dialog, PageHeader, Notice } from '../components/ui'
-import { JobView, RunningBox } from '../components/settings/Addons'
+import { JobView, RunningBox } from '../components/settings/job-view'
 import { fmtDateTime, fmtTime, PendingToggleRow } from '../components/settings/common'
 import { InstallStepsCard, InstallerLogsCard } from '../components/updates/Install'
 import { ReportRow } from '../components/updates/Report'

@@ -208,10 +208,19 @@ NGINX_UI_END = "    # /vo:valve-oil-ui\n"
 # Valve Oil UI is answered at the site's root, whose root line the patch points at its build, and at /valve-oil/, where
 # releases before 26.12.06.1 served it. Fluidd moves to /fluidd/. Both use hash routing, so neither needs a fallback.
 # Their pages and Valve Oil UI's version file are never cached, so open tabs pick up an update; QIDI's site already
-# disables caching for /index.html. The build's sw.js at the root retires the service worker Fluidd registered there.
+# disables caching for /index.html. Both builds name every file in assets/ for its content, so browsers keep those
+# without asking again, and a name the build doesn't have is a 404 rather than QIDI's fallback to the page, which a tab
+# left open across an update would take for a script. The build's sw.js at the root retires the service worker Fluidd
+# registered there.
+NGINX_ASSETS_CACHE = '        add_header Cache-Control "public, max-age=31536000, immutable";\n'
 NGINX_UI_BLOCK = NGINX_UI_START + f"""\
     location = /version.json {{
         add_header Cache-Control "no-store";
+    }}
+
+    location ^~ /assets/ {{
+        try_files $uri =404;
+{NGINX_ASSETS_CACHE}\
     }}
 
     location = /fluidd {{
@@ -223,6 +232,11 @@ NGINX_UI_BLOCK = NGINX_UI_START + f"""\
     location = /fluidd/index.html {{
         alias {FLUIDD.destination}/index.html;
         add_header Cache-Control "no-store";
+    }}
+
+    location ^~ /fluidd/assets/ {{
+        alias {FLUIDD.destination}/assets/;
+{NGINX_ASSETS_CACHE}\
     }}
 
     # /fluidd/ itself is answered through index by the index.html location above.
@@ -244,6 +258,11 @@ NGINX_UI_BLOCK = NGINX_UI_START + f"""\
     location = /valve-oil/version.json {{
         alias {VALVE_OIL_UI.destination}/version.json;
         add_header Cache-Control "no-store";
+    }}
+
+    location ^~ /valve-oil/assets/ {{
+        alias {VALVE_OIL_UI.destination}/assets/;
+{NGINX_ASSETS_CACHE}\
     }}
 
     location ^~ /valve-oil/ {{

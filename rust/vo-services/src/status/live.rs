@@ -3,8 +3,8 @@
 //! lock.
 
 use std::fs;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 use vo_moonraker::http::{Client, Error};
@@ -24,8 +24,13 @@ pub const NOT_READY: &str = "klipper_not_ready";
 /// printer_state_unknown, or none; None when Moonraker and Klipper can't be read.
 pub type Live = Option<Vec<&'static str>>;
 
+/// Moonraker's HTTP API through one client for the whole service, whose connections are kept open between requests
+/// instead of a new TCP connection for each.
 pub fn moonraker() -> Client {
-    Client::new(&vo_common::net::local(vo_moonraker::URL))
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| Client::new(&vo_common::net::local(vo_moonraker::URL)))
+        .clone()
 }
 
 /// Python's `urllib.parse.quote(name, safe="")`.
@@ -90,8 +95,28 @@ pub fn klipper_state() -> Option<String> {
 /// row waits for the next pass.
 static HEATERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// The last [`live_printer`] answer and when it was read.
+static LAST: Mutex<Option<(Instant, Live)>> = Mutex::new(None);
+
+/// The printer's state read at most `max_age` ago, for an answer that only shows it. What decides an action reads
+/// [`live_printer`].
+pub fn recent(max_age: Duration) -> Live {
+    if let Some((at, live)) = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref() {
+        if at.elapsed() < max_age {
+            return live.clone();
+        }
+    }
+    live_printer()
+}
+
 /// The printer's state as the installer's checks see it (firmware_update.printer_blockers).
 pub fn live_printer() -> Live {
+    let live = read_printer();
+    *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((Instant::now(), live.clone()));
+    live
+}
+
+fn read_printer() -> Live {
     const STATE: [&str; 4] = ["print_stats", "virtual_sdcard", "webhooks", "heaters"];
     let remembered = HEATERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     let mut wanted: Vec<&str> = STATE.to_vec();

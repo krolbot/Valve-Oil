@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { Activity, Bell, Box, CircleHelp, Fan, Gauge, Play, RotateCcw, Save, ShieldCheck } from 'lucide-react'
 import { Stepper, Toggle } from '../ui'
 import { attempt } from '../toast'
@@ -12,6 +12,9 @@ import { t, type MessageKey } from '../../i18n'
 // Valve Oil's saved settings, the ones docs/settings.md lists, grouped as cards. Each is saved on the printer with
 // SAVE_VARIABLE and takes effect at once unless it says otherwise. A printer without the hardware a setting is for
 // doesn't show it.
+
+// The status fields settings show as the value in use; the page follows only these, not every status update.
+const IN_USE = VO_SETTINGS.flatMap((s) => (s.inUse ? [s.inUse] : []))
 
 const GROUP_ICONS: Record<VoSettingGroup, ReactNode> = {
   print: <Play size={14} />,
@@ -28,7 +31,12 @@ export function PrinterSettings() {
   const closedLoop = usePrinter((s) => !!s.settings['closed_loop x'])
   const box = useBoxPresent()
   const variables = usePrinter((s) => s.status.save_variables?.variables ?? {})
-  const status = usePrinter((s) => s.status)
+  const inUseValues = usePrinter((s) => IN_USE.map(([object, field]) => s.status[object]?.[field]))
+  const status = useMemo(() => {
+    const out: Record<string, Record<string, unknown>> = {}
+    IN_USE.forEach(([object, field], i) => ((out[object] ??= {})[field] = inUseValues[i]))
+    return out
+  }, [inUseValues])
   const ready = usePrinter((s) => s.klippy === 'ready')
   const context: VoSettingContext = { objects, closedLoop, box }
   const shown = VO_SETTINGS.filter((s) => !s.when || s.when(context))

@@ -259,7 +259,13 @@
   background: linear-gradient(90deg, transparent, var(--glow), transparent); filter: blur(1px); opacity: 0;
   animation: fr-run 2.4s ease-in-out infinite; animation-delay: calc(var(--i) * 0.3s);
 }
-.fr-stop.on i { animation: fr-pulse 2.4s ease-in-out infinite; animation-delay: calc(var(--i) * 0.3s + 0.25s); }
+/* The pulse is a glow behind the stop that grows and fades in, then out. It animates transform and opacity, which the
+   browser runs without repainting the page each frame. */
+.fr-stop i { position: relative; }
+.fr-stop.on i::after {
+  content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 9px 3px var(--glow); opacity: 0;
+  animation: fr-pulse 2.4s ease-in-out infinite; animation-delay: calc(var(--i) * 0.3s + 0.25s);
+}
 @keyframes fr-run {
   0% { transform: translateX(-60%); opacity: 0; }
   15% { opacity: 1; }
@@ -267,13 +273,13 @@
   50%, 100% { transform: translateX(185%); opacity: 0; }
 }
 @keyframes fr-pulse {
-  0%, 100% { box-shadow: 0 0 0 2px var(--glow); }
-  20% { box-shadow: 0 0 0 2px var(--glow), 0 0 9px 3px var(--glow); }
-  45% { box-shadow: 0 0 0 2px var(--glow); }
+  0%, 45%, 100% { transform: scale(0.6); opacity: 0; }
+  20% { transform: none; opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .fr-seg.on::after { animation: none; opacity: 0; }
-  .fr-stop.on i { animation: none; box-shadow: 0 0 0 2px var(--glow), 0 0 6px 1px var(--glow); }
+  .fr-stop.on i { box-shadow: 0 0 0 2px var(--glow), 0 0 6px 1px var(--glow); }
+  .fr-stop.on i::after { animation: none; opacity: 0; }
 }
 .fr-stop.skip { opacity: .45; text-decoration: line-through; }
 

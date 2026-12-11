@@ -21,6 +21,8 @@ export type Palette = {
   y: string
   z: string
   bg: [number, number, number]
+  /** `bg` as a CSS colour. */
+  bgRgb: string
 }
 
 export function readPalette(el: Element): Palette {
@@ -39,6 +41,7 @@ export function readPalette(el: Element): Palette {
     y: v('--sy', '#2fc48f'),
     z: v('--sz', '#e07fb0'),
     bg: [16, 21, 29],
+    bgRgb: 'rgb(16,21,29)',
   }
 }
 
@@ -84,10 +87,35 @@ export type SpectrumOptions = {
   hoverX: number | null
 }
 
-export type SpectrumGeometry = { X: (f: number) => number; Y: (log: number) => number; pw: number; ph: number; i0: number; i1: number; hoverBin: number | null }
+/** `moving`: the axis range is still settling, so the next frame draws differently. */
+export type SpectrumGeometry = { X: (f: number) => number; Y: (log: number) => number; pw: number; ph: number; i0: number; i1: number; hoverBin: number | null; moving: boolean }
+
+/** A top-to-bottom gradient, kept while the plot's height stays the same. */
+class Gradient {
+  private key = ''
+  private g: CanvasGradient | null = null
+  constructor(private stops: [number, string][]) {}
+  get(ctx: CanvasRenderingContext2D, top: number, bottom: number) {
+    const key = `${top}|${bottom}`
+    if (!this.g || key !== this.key) {
+      this.key = key
+      this.g = ctx.createLinearGradient(0, top, 0, bottom)
+      for (const [at, c] of this.stops) this.g.addColorStop(at, c)
+    }
+    return this.g
+  }
+}
 
 export class SpectrumRenderer {
   range = new PowerRange()
+  private band = new Gradient([
+    [0, 'rgba(242,176,90,0)'],
+    [1, 'rgba(242,176,90,0.22)'],
+  ])
+  private area = new Gradient([
+    [0, 'rgba(242,176,90,0.55)'],
+    [1, 'rgba(242,176,90,0.03)'],
+  ])
 
   draw(canvas: HTMLCanvasElement, data: LiveData, o: SpectrumOptions, pal: Palette, dt: number): SpectrumGeometry | null {
     const { ctx, w, h } = fitCanvas(canvas)
@@ -101,13 +129,14 @@ export class SpectrumRenderer {
     const i0 = Math.max(0, Math.floor(o.fmin / bw))
     const i1 = n ? Math.min(n - 1, Math.ceil(o.fmax / bw)) : 0
     const sum = data.shown.sum
+    let moving = false
     if (n) {
       let top = -Infinity
       for (let i = i0; i <= i1; i++) {
         if (sum[i] > top) top = sum[i]
         if (o.peakHold && data.hold[i] > top) top = data.hold[i]
       }
-      this.range.update(median(sum, Math.max(i0, Math.round(5 / bw)), i1), top, dt)
+      moving = this.range.update(median(sum, Math.max(i0, Math.round(5 / bw)), i1), top, dt)
     }
     const lo = Number.isFinite(this.range.lo) ? this.range.lo : 1
     const hi = this.range.hi
@@ -141,7 +170,7 @@ export class SpectrumRenderer {
       ctx.textAlign = last ? 'right' : 'center'
       ctx.fillText(last ? `${f} Hz` : String(f), last ? Math.min(w - 2, x + 14) : x, P.t + ph + 7)
     }
-    if (!n) return { X, Y, pw, ph, i0, i1, hoverBin: null }
+    if (!n) return { X, Y, pw, ph, i0, i1, hoverBin: null, moving }
 
     ctx.save()
     ctx.beginPath()
@@ -151,10 +180,7 @@ export class SpectrumRenderer {
     // excitation band
     if (o.excitation != null && o.excitation >= o.fmin && o.excitation <= o.fmax) {
       const x = X(o.excitation)
-      const g = ctx.createLinearGradient(0, P.t, 0, P.t + ph)
-      g.addColorStop(0, 'rgba(242,176,90,0)')
-      g.addColorStop(1, 'rgba(242,176,90,0.22)')
-      ctx.fillStyle = g
+      ctx.fillStyle = this.band.get(ctx, P.t, P.t + ph)
       ctx.fillRect(x - 6, P.t, 12, ph)
       ctx.strokeStyle = pal.accent2
       ctx.setLineDash([3, 3])
@@ -179,10 +205,7 @@ export class SpectrumRenderer {
       ctx.lineTo(X(i1 * bw), P.t + ph)
       ctx.lineTo(X(i0 * bw), P.t + ph)
       ctx.closePath()
-      const g = ctx.createLinearGradient(0, P.t, 0, P.t + ph)
-      g.addColorStop(0, 'rgba(242,176,90,0.55)')
-      g.addColorStop(1, 'rgba(242,176,90,0.03)')
-      ctx.fillStyle = g
+      ctx.fillStyle = this.area.get(ctx, P.t, P.t + ph)
       ctx.fill()
       path(sum)
       ctx.strokeStyle = pal.accent2
@@ -285,7 +308,7 @@ export class SpectrumRenderer {
       ctx.lineTo(Math.round(o.hoverX) + 0.5, P.t + ph)
       ctx.stroke()
     }
-    return { X, Y, pw, ph, i0, i1, hoverBin }
+    return { X, Y, pw, ph, i0, i1, hoverBin, moving }
   }
 }
 
@@ -329,6 +352,7 @@ export class WaterfallRenderer {
   private painted = 0
   private key = ''
   private cols: Float32Array = new Float32Array(0)
+  private logs: Float32Array = new Float32Array(0)
   private readonly rows = WATERFALL_SECONDS * ROWS_PER_SECOND
 
   private makeCanvas(w: number, h: number) {
@@ -384,7 +408,7 @@ export class WaterfallRenderer {
       this.octx = this.off.getContext('2d') as CanvasRenderingContext2D
       this.row = this.octx.createImageData(W, 1)
       this.cols = columnBins(W, fmin, fmax, data.binWidth, Math.max(1, n))
-      this.octx.fillStyle = `rgb(${pal.bg.join(',')})`
+      this.octx.fillStyle = pal.bgRgb
       this.octx.fillRect(0, 0, W, this.rows)
       // Paint what's kept, oldest first.
       this.painted = Math.max(0, data.rowCount - Math.min(this.rows, WATERFALL_ROWS))
@@ -395,7 +419,8 @@ export class WaterfallRenderer {
         const i0 = Math.max(0, Math.floor(fmin / data.binWidth))
         const i1 = Math.min(n - 1, Math.ceil(fmax / data.binWidth))
         let top = -Infinity
-        const logs = new Float32Array(i1 - i0 + 1)
+        if (this.logs.length !== i1 - i0 + 1) this.logs = new Float32Array(i1 - i0 + 1)
+        const logs = this.logs
         for (let i = i0; i <= i1; i++) {
           const v = levelLog(newest[i])
           logs[i - i0] = v
@@ -407,7 +432,7 @@ export class WaterfallRenderer {
       this.painted = data.rowCount
     }
     ctx.clearRect(0, 0, w, h)
-    ctx.fillStyle = `rgb(${pal.bg.join(',')})`
+    ctx.fillStyle = pal.bgRgb
     ctx.fillRect(P.l, P.t, pw, ph)
     if (this.off) {
       // The newest row sits at `top` in the ring; draw from there down, then the wrapped part.
@@ -435,7 +460,8 @@ export const TRACES_LEFT = 34
 export class TracesRenderer {
   private scale = { x: 200, y: 200, z: 200 }
 
-  draw(canvas: HTMLCanvasElement, data: LiveData, pal: Palette, now: number, frozen: boolean) {
+  /** Draws the traces; returns whether they still move (scrolling to the newest samples, or a lane's scale easing). */
+  draw(canvas: HTMLCanvasElement, data: LiveData, pal: Palette, now: number, frozen: boolean): boolean {
     const { ctx, w, h } = fitCanvas(canvas)
     ctx.clearRect(0, 0, w, h)
     const axes = ['x', 'y', 'z'] as const
@@ -447,12 +473,20 @@ export class TracesRenderer {
     const elapsed = frozen ? 0 : Math.min(1.5 * lag, ((now - data.tracesAt) / 1000) * rate)
     const head = Math.min(data.written, data.written - lag + elapsed)
     const span = n - Math.ceil(lag * 1.5) - 2
+    // The head stops at the newest sample once a frame's time has passed since it came.
+    let moving = !frozen && elapsed < lag && data.written > 0
     axes.forEach((b, li) => {
       const ring = data.traces[b]
       const y0 = li * lh + lh / 2
       let m = 0
       for (let k = 0; k < n; k++) m = Math.max(m, Math.abs(ring[k]))
-      this.scale[b] = Math.max(120, this.scale[b] * 0.93 + m * 1.15 * 0.07, m * 1.05)
+      const was = this.scale[b]
+      // It eases towards its end, max(120, m × 1.15), and takes it once closer than anything the label shows.
+      const end = Math.max(120, m * 1.15, m * 1.05)
+      let next = Math.max(120, was * 0.93 + m * 1.15 * 0.07, m * 1.05)
+      if (Math.abs(next - end) < end * 1e-4) next = end
+      this.scale[b] = next
+      if (next !== was) moving = true
       ctx.strokeStyle = pal.gridStrong
       ctx.lineWidth = 1
       ctx.beginPath()
@@ -502,11 +536,12 @@ export class TracesRenderer {
     axes.forEach((b, li) => {
       const text = `±${fmtPow(this.scale[b])} mm/s²`
       const tw = ctx.measureText(text).width
-      ctx.fillStyle = `rgba(${pal.bg.join(',')},0.82)`
+      ctx.fillStyle = `rgba(${pal.bg[0]},${pal.bg[1]},${pal.bg[2]},0.82)`
       roundRect(ctx, w - 12 - tw, li * lh + 4, tw + 8, 14, 4)
       ctx.fill()
       ctx.fillStyle = pal.ink3
       ctx.fillText(text, w - 8, li * lh + 11)
     })
+    return moving
   }
 }

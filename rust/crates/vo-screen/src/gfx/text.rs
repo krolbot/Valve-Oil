@@ -130,6 +130,9 @@ pub struct Fonts {
     shaped: RefCell<Gens<(u64, (u32, u16, i32)), Rc<Shaped>>>,
     /// A shaping plan per weight, made once.
     plans: RefCell<Vec<(u16, Rc<ShapePlan>)>>,
+    /// How far each glyph's outline reaches above and below the baseline in font units, by weight and glyph, so a new
+    /// line doesn't walk its glyphs' outlines again. At most the font's glyphs for each weight used.
+    extents: RefCell<FxHashMap<(u16, u16), Option<(f32, f32)>>>,
     /// Lining figure glyph ids and their tabular forms, in case shaping leaves a lining figure.
     figures: Vec<(u16, u16)>,
 }
@@ -156,6 +159,7 @@ impl Fonts {
             glyphs: RefCell::new(Gens::new(GLYPHS_KEPT)),
             shaped: RefCell::new(Gens::new(LINES_KEPT)),
             plans: RefCell::new(Vec::new()),
+            extents: RefCell::new(FxHashMap::default()),
             figures,
         }
     }
@@ -207,16 +211,20 @@ impl Fonts {
         let mut pen = 0.0;
         let (mut up, mut down) = (0.0f32, 0.0f32);
         let mut glyphs = Vec::with_capacity(out.len());
+        let mut extents = self.extents.borrow_mut();
         for (info, pos) in out.glyph_infos().iter().zip(out.glyph_positions()) {
             let mut id = info.glyph_id as u16;
             // Older shapers may leave lining digits; keep figures tabular whatever the font's GSUB does.
             if let Some(&(_, tabular)) = self.figures.iter().find(|(lining, _)| *lining == id) {
                 id = tabular;
             }
-            let mut extent = Extent::default();
-            if face.outline_glyph(GlyphId(id), &mut extent).is_some() {
-                up = up.max((extent.top + pos.y_offset as f32) * scale);
-                down = down.max(-(extent.bottom + pos.y_offset as f32) * scale);
+            let reach = *extents.entry((style.weight, id)).or_insert_with(|| {
+                let mut extent = Extent::default();
+                face.outline_glyph(GlyphId(id), &mut extent).map(|_| (extent.top, extent.bottom))
+            });
+            if let Some((top, bottom)) = reach {
+                up = up.max((top + pos.y_offset as f32) * scale);
+                down = down.max(-(bottom + pos.y_offset as f32) * scale);
             }
             glyphs.push((id, pen + pos.x_offset as f32 * scale));
             pen += pos.x_advance as f32 * scale + spacing;
@@ -238,18 +246,25 @@ impl Fonts {
         if self.measure(text, style) <= max_width + 0.01 {
             return text.to_string();
         }
-        let chars: Vec<char> = text.chars().collect();
-        let (mut lo, mut hi) = (0usize, chars.len());
+        // The byte offset after each character, so each candidate is a slice of `text` written into one buffer.
+        let ends = |n: usize| if n == 0 { 0 } else { text.char_indices().nth(n).map_or(text.len(), |(i, _)| i) };
+        let (mut lo, mut hi) = (0usize, text.chars().count());
+        let mut candidate = String::with_capacity(text.len() + '…'.len_utf8());
         while lo < hi {
             let mid = (lo + hi).div_ceil(2);
-            let candidate: String = chars[..mid].iter().collect::<String>() + "…";
+            candidate.clear();
+            candidate.push_str(&text[..ends(mid)]);
+            candidate.push('…');
             if self.measure(&candidate, style) <= max_width + 0.01 {
                 lo = mid;
             } else {
                 hi = mid - 1;
             }
         }
-        chars[..lo].iter().collect::<String>().trim_end().to_string() + "…"
+        candidate.clear();
+        candidate.push_str(text[..ends(lo)].trim_end());
+        candidate.push('…');
+        candidate
     }
 
     /// The pixels `text` itself covers above and below its baseline, from its glyphs' outlines with their control

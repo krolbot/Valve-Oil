@@ -281,7 +281,8 @@ class LiveStream(LiveCase):
             if frame["phase"] == "X":
                 break
         spectrum = frames[-2]
-        self.assertEqual((spectrum["bins"], spectrum["end"]), (513, spectrum["length"]))
+        # 0 to 200 Hz, what Motion draws; the peaks still come from the whole spectrum.
+        self.assertEqual((spectrum["bins"], spectrum["end"]), (257, spectrum["length"]))
         self.assertAlmostEqual(spectrum["bin_width"], 0.78125, places=4)
         self.assertAlmostEqual(spectrum["rate"], 1600, places=1)
         self.assertEqual((spectrum["flags"], spectrum["phase"], spectrum["dropped"]), (0, "", 0))
@@ -348,6 +349,20 @@ class LiveStream(LiveCase):
         self.assertEqual(viewer.drain(), [])
         self.klipper.status["print_stats"]["state"] = "cancelled"
         viewer.text("state", state="streaming")
+
+    def test_a_print_is_checked_on_every_10_s_and_one_connection_serves_the_session(self) -> None:
+        self.klipper.status["print_stats"]["state"] = "printing"
+        self.start()
+        viewer = self.viewer()
+        viewer.text("state", state="printing")
+        started = time.monotonic()
+        time.sleep(40 * self.time_scale)
+        # 2 s apart, 20 checks; 10 s apart, 4, and one more for a check due at the start.
+        self.assertLessEqual(len(self.calls("objects/query", started)), 5)
+        self.klipper.status["print_stats"]["state"] = "complete"
+        viewer.text("state", state="streaming", timeout=15 * self.time_scale + 2)
+        self.wait_until(lambda: self.leases().count(5) >= 3, "lease renewals")
+        self.assertEqual(self.klipper.connections, 1)
 
     def test_klipper_not_ready_or_without_an_accelerometer_is_unavailable(self) -> None:
         self.no_accelerometer = True

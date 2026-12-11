@@ -189,5 +189,10 @@
     "adjust": "To print as before, change it by {{adjust}} mm.",
     "prints_wait": "Prints won't start until you confirm.",
     "understand": "I understand"
+  },
+  "load_failed": {
+    "title": "This page couldn’t be shown",
+    "detail": "Valve Oil UI may have been updated since this tab was opened. Reload the page to go on.",
+    "reload": "Reload"
   }
 }

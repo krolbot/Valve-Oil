@@ -51,17 +51,26 @@ its whole frame whenever the state changes.
 
 The frame (rail and top bar) is drawn after the screen, so it covers anything a screen scrolls under the top bar; a
 scrolling screen covers the rest of what scrolled out with `screens::files::mask`, and a finger's drag reaches it as
-a `Gesture::Drag`. Pickers and other things that open over a screen are drawn after the frame. `ui::toggle` is VO
+a `Gesture::Drag`, at most every 16 ms and only the latest one, since each drag is measured from where the finger
+went down. Pickers and other things that open over a screen are drawn after the frame. `ui::toggle` is VO
 UI's switch and `ui::picker` a list of choices over the screen, for what a `<select>` does in VO UI.
 
-Objects a screen reads must be subscribed: add them to `SUBSCRIBE` in `src/data/printer.rs`. Each subscribed field
+Objects a screen reads must be subscribed: add them to `SUBSCRIBE` in `src/data/printer.rs`, or to `SUBSCRIBE_FIELDS`
+with only the fields read. Each subscribed field
 that changes costs the printer a message, and the screen a frame, though Klipper sends its status once a second and each
 update makes one frame, with the charts' sample (`src/app/pace.rs`), while a touch's comes at once. An object only one page needs, such as the
-toolhead's position on Objects, goes in `Printer::extra` while that page shows and comes out after.
+toolhead's position on Objects, goes in `Printer::extra` while that page shows and comes out after. While the screen
+sleeps, `Printer::asleep` keeps only what wakes it, what standby acts on, and what its screensaver shows (`ASLEEP`).
+`App::subscription_tick` sends a subscription that adds objects at once, and one that drops some after a second and
+twice, since QIDI's Moonraker builds Klipper's subscription with this connection's previous one still in it.
 
-Memory has the least room of the budget. A screen drops what it holds when the operator leaves it (Files drops its
-listing and pictures), and two seconds after a screen is left, `panel::memory::trim_program` drops the program's pages
-the new screen doesn't run, which the other services' code and the start-up warm-up would otherwise keep counted.
+Memory has the least room of the budget. A screen drops what it holds when the operator leaves it, and two seconds
+after a screen is left, `panel::memory::trim_program` drops the program's pages the new screen doesn't run, which the
+other services' code and the start-up warm-up would otherwise keep counted. Files drops its pictures and a big
+folder's listing. It keeps what saves Moonraker work on the next visit and costs little to hold, which is the print
+history (kept current by Moonraker's history notices), each file's slicer time for sorting by time (kept until
+`notify_filelist_changed` names the file or its modified time changes), the metadata of the files on the screen, and
+a listing of up to 300 files and folders.
 
 ## Measuring on a printer
 

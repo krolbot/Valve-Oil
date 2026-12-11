@@ -53,8 +53,9 @@ fn print_screens_redraw_exactly_and_little() {
     for (name, limit) in [
         ("print-start", 40_000),
         ("tune", 10_000),
-        // The toolhead's crosshairs span the plate, so a move redraws most of it, once a second.
-        ("objects", 140_000),
+        // The toolhead's crosshairs span the plate: a move redraws the two lines, old and new, and the outlines they
+        // cross, once a second.
+        ("objects", 70_000),
         ("runout", 30_000),
         ("runout-external", 30_000),
         ("runout-to-external", 30_000),
@@ -290,5 +291,37 @@ fn screensavers_move_exactly_and_redraw_little() {
         let (most, slowest) = saver_frames(name, every, 40);
         eprintln!("{name}: at most {most} px a frame, slowest {slowest:.2} ms");
         assert!(most <= limit, "{name}: a frame redrew {most} px, more than {limit}");
+    }
+}
+
+/// Scrolling screens, each scroll step drawn in part, match drawing them whole: the print setup's spools are kept as
+/// pictures however far they scroll, and the Files grid's cards.
+#[test]
+fn scrolling_redraws_exactly() {
+    for name in ["print-setup", "print-setup-external", "files-grid", "files-list"] {
+        let (state, mut view) = fixture::load(&fixture_path(name)).expect("fixture");
+        let look = Look::new(&state.identity);
+        let mut partial = Renderer::new();
+        let mut panel = MemoryPanel::new(800, 480);
+        for i in 0..48 {
+            // Down three pixels a step, half a pixel off on the way back, as a finger's drag moves.
+            let scroll = if i < 24 { i as f32 * 3.0 } else { (48 - i) as f32 * 3.0 + 0.5 };
+            match view.setup.as_mut() {
+                Some(setup) => setup.scroll = scroll,
+                None => view.files.scroll = scroll,
+            }
+            let frame = screens::build(&state, &look, &view, &partial.fonts, None);
+            partial.draw(frame.items, look.theme.page, &mut panel);
+            if i % 5 == 0 {
+                let mut whole = Renderer::new();
+                let mut reference = MemoryPanel::new(800, 480);
+                let frame = screens::build(&state, &look, &view, &whole.fonts, None);
+                whole.draw(frame.items, look.theme.page, &mut reference);
+                assert!(
+                    panel.bgra == reference.bgra,
+                    "{name}: scroll step {i} redrawn in part differs from drawing it whole"
+                );
+            }
+        }
     }
 }

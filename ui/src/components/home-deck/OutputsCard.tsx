@@ -8,6 +8,8 @@ import { ColorInput, Note, Slider, objectLabel, send } from '../control/common'
 import { FAN_TYPES, FanRow, LED_TYPES, LedRow, PIN_TYPES, PinRow, QIDI_FAN_ORDER, fanLabel, fanSpeedGcode, ledChannels, nameOf, setLedGcode, typeOf, useOutputs } from '../control/Outputs'
 import { TemperatureFanRow } from '../control/Thermals'
 import { useHasCommand, usePrinter } from '../../state/printer'
+import { useJobActive } from '../../state/job'
+import { useOnScreen } from '../visibility'
 import { useStored } from '../../lib/browser'
 import { PhoneFoldTitle, usePhoneFold } from './fold'
 import { t, type MessageKey } from '../../i18n'
@@ -122,7 +124,7 @@ export function OutputsDeck() {
                   ))}
                   {leds.map((o) => (
                     <div key={o} className="oc-light">
-                      {o === effectLight ? <EffectLight obj={o} /> : <LedRow obj={o} />}
+                      {o === effectLight ? <EffectLight obj={o} shown={tab === 'lights'} /> : <LedRow obj={o} />}
                     </div>
                   ))}
                 </div>
@@ -211,10 +213,15 @@ function effectName(effect: string) {
   return effect === 'off' ? t('common.off') : t(`home.outputs.effect_${effect}` as MessageKey)
 }
 
-function EffectLight({ obj }: { obj: string }) {
+function EffectLight({ obj, shown }: { obj: string; shown: boolean }) {
   const light = useLight()
   const count = usePrinter((s) => (s.settings[obj.toLowerCase()]?.chain_count as number | undefined) ?? 25)
   const progress = usePrinter((s) => (s.status.print_stats?.state === 'printing' ? ((s.status.display_status?.progress as number | undefined) ?? 0) : null))
+  // The previews hold still during a print, and run only while the Light control tab is shown on screen.
+  const printJob = useJobActive()
+  const ref = useRef<HTMLDivElement>(null)
+  const onScreen = useOnScreen(ref)
+  const animate = shown && onScreen && !printJob
   const on = light.effect !== 'off'
   const def = effectDef(light.effect)
   const label = objectLabel(obj)
@@ -228,16 +235,16 @@ function EffectLight({ obj }: { obj: string }) {
   const speed = on && def && def.period > 0 ? light.speed : null
   const summary = speed ? `${effectName(light.effect)} · ${t(`home.outputs.speed_${speed}` as MessageKey)}` : effectName(light.effect)
   return (
-    <div className="grid gap-2.5">
+    <div ref={ref} className="grid gap-2.5">
       <div className="flex items-baseline gap-2">
         <span className="font-semibold">{label}</span>
         <span className="text-[12px] text-ink-3">{summary}</span>
       </div>
-      <LedStrip count={count} light={light} effect={light.effect} progress={progress} />
+      <LedStrip count={count} light={light} effect={light.effect} progress={progress} animate={animate} />
       <div className="oc-fxs" role="group" aria-label={t('home.outputs.effect_named', { name: label })}>
         {EFFECTS.map((e) => (
           <button key={e.id} type="button" className={`oc-fx ${light.effect === e.id ? 'on' : ''}`} aria-pressed={light.effect === e.id} onClick={() => set({ effect: e.id })}>
-            <LedStrip count={7} light={light} effect={e.id} progress={null} mini />
+            <LedStrip count={7} light={light} effect={e.id} progress={null} animate={animate} mini />
             <span>{effectName(e.id)}</span>
           </button>
         ))}
@@ -301,9 +308,10 @@ function EffectLight({ obj }: { obj: string }) {
 
 /**
  * A row of LEDs showing an approximation of the effect, animated in the browser: the real one runs on the printer's
- * main board and nothing reports it back. Still when the browser asks for less motion.
+ * main board and nothing reports it back. Still when the browser asks for less motion, and while `animate` is off,
+ * when it shows the frame it would have shown then. An effect that doesn't change over time is drawn once.
  */
-function LedStrip({ count, light, effect, progress, mini }: { count: number; light: LightState; effect: string; progress: number | null; mini?: boolean }) {
+function LedStrip({ count, light, effect, progress, animate, mini }: { count: number; light: LightState; effect: string; progress: number | null; animate: boolean; mini?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   const rgb = effectDef(effect)?.color === false && effect !== 'rainbow' ? [255, 255, 255] : [light.red, light.green, light.blue]
   const brightness = effect === 'status' ? 100 : light.brightness
@@ -313,20 +321,21 @@ function LedStrip({ count, light, effect, progress, mini }: { count: number; lig
     const el = ref.current
     if (!el) return
     const cells = Array.from(el.children) as HTMLElement[]
+    // Each cell's color as last written, so a frame only touches the cells that changed.
+    const shown: string[] = []
     const draw = (time: number) => {
-      cells.forEach((cell, i) => {
+      for (let i = 0; i < cells.length; i++) {
         const c = previewColor(effect, i, cells.length, time, rgb, brightness, period, direction, progress)
-        cell.style.background = c ? `rgb(${c.map((v) => Math.round(Math.max(v, 18))).join(' ')})` : ''
-      })
+        const css = c ? `rgb(${Math.round(Math.max(c[0], 18))} ${Math.round(Math.max(c[1], 18))} ${Math.round(Math.max(c[2], 18))})` : ''
+        if (css !== shown[i]) cells[i].style.background = shown[i] = css
+      }
     }
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return void draw(period * 0.4)
-    let frame = requestAnimationFrame(function step(time) {
-      draw(time)
-      frame = requestAnimationFrame(step)
-    })
-    return () => cancelAnimationFrame(frame)
+    draw(performance.now())
+    if (!animate || isStill(effect, progress)) return
+    return addFrame(draw)
     // rgb is rebuilt each render; its parts are the dependencies.
-  }, [effect, light.red, light.green, light.blue, brightness, period, direction, progress, count])
+  }, [effect, light.red, light.green, light.blue, brightness, period, direction, progress, count, animate])
   return (
     <div ref={ref} className={`led-strip ${mini ? 'mini' : ''}`} aria-hidden>
       {Array.from({ length: Math.max(1, Math.min(count, 60)) }, (_, i) => (
@@ -334,4 +343,28 @@ function LedStrip({ count, light, effect, progress, mini }: { count: number; lig
       ))}
     </div>
   )
+}
+
+/** Effects whose preview is the same at every moment: solid, off, and the status light filling with a print's progress. */
+const isStill = (effect: string, progress: number | null) => effect === 'solid' || effect === 'off' || (effect === 'status' && progress != null)
+
+// One animation frame loop for every strip on the page, rather than one each.
+const drawers = new Set<(time: number) => void>()
+let frame = 0
+
+function addFrame(draw: (time: number) => void) {
+  drawers.add(draw)
+  if (!frame) frame = requestAnimationFrame(tick)
+  return () => {
+    drawers.delete(draw)
+    if (!drawers.size && frame) {
+      cancelAnimationFrame(frame)
+      frame = 0
+    }
+  }
+}
+
+function tick(time: number) {
+  for (const draw of drawers) draw(time)
+  frame = drawers.size ? requestAnimationFrame(tick) : 0
 }

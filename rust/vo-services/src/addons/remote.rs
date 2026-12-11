@@ -38,9 +38,10 @@ const ZEROTIER_PROGRAM: &str = "/home/qidi/vo-addons/zerotier/app/zerotier-one";
 const ZEROTIER_HOME: &str = "/home/qidi/vo-addons/zerotier-data";
 const ZEROTIER_UNAVAILABLE: &str = "ZeroTier isn't answering yet. It can take a few seconds after starting.";
 
-/// How long Tailscale's and ZeroTier's state, which their CLIs give, is kept for the page: one of its polls, so
-/// another viewer, or the faster polls while a change runs, don't start the CLIs again.
-const CLI_STATUS_SECONDS: f64 = 10.0;
+/// How long Tailscale's and ZeroTier's state, which their CLIs give, is kept for the page, from when the CLIs answered:
+/// longer than its 10 s poll, so each CLI starts at most every other poll, and another viewer or the faster polls
+/// while a change runs don't start them again. Each start of a Go CLI costs the printer a moment of CPU and memory.
+const CLI_STATUS_SECONDS: f64 = 25.0;
 
 static CLI_STATUS: Mutex<Vec<(&'static str, Instant, Value)>> = Mutex::new(Vec::new());
 
@@ -67,7 +68,11 @@ fn kept(addon: &'static str, read: fn() -> Value) -> Value {
     let value = read();
     let mut cache = CLI_STATUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     cache.retain(|(name, _, _)| *name != addon);
-    cache.push((addon, now + clock::seconds(CLI_STATUS_SECONDS), value.clone()));
+    cache.push((
+        addon,
+        Instant::now() + clock::seconds(CLI_STATUS_SECONDS),
+        value.clone(),
+    ));
     value
 }
 
@@ -77,6 +82,7 @@ pub fn forget() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clear();
+    super::catalog::forget_service_states();
 }
 
 /// An add-on's own action, answered here rather than run as an add-on change; None for any other.

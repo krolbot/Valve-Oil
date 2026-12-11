@@ -77,8 +77,9 @@ export function BoxDeck() {
           </div>
         </>
       )}
-      <ToolMapDialog box={box} open={mapOpen} onClose={() => setMapOpen(false)} />
-      <BoxSettingsDialog box={box} open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      {/* Built only while open. Closed, their rows would still be built on every render of the card. */}
+      {mapOpen && <ToolMapDialog box={box} open onClose={() => setMapOpen(false)} />}
+      {settingsOpen && <BoxSettingsDialog box={box} open onClose={() => setSettingsOpen(false)} />}
       {heater != null && <HeaterDialog box={box} boxNumber={heater} onClose={() => setHeater(null)} />}
     </section>
   )

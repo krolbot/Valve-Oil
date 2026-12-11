@@ -5,7 +5,8 @@ import { ArrowLeft, Download, FolderOpen, Lightbulb, Play, RotateCcw, ScanLine, 
 import { Card, Empty, Spinner, Toggle, confirm } from '../ui'
 import { attempt } from '../toast'
 import { client, useObject, usePrinter } from '../../state/printer'
-import { useDirectory } from '../../state/files'
+import { useFolder } from './tune-dirs'
+import { PathCache } from './motion/results'
 import { send } from '../control/common'
 import { Banner, usePrinterFlags } from './common'
 import { fmtDateTime } from './bed-soak-format'
@@ -39,13 +40,26 @@ import {
 } from './phase-correction'
 import { t, type MessageKey } from '../../i18n'
 
-async function readJson(path: string): Promise<unknown> {
-  const r = await fetch(client.fileUrl(PHASE_ROOT, path), { cache: 'no-store' })
+/** profile.json and progress.json change in place, so they're always read afresh. */
+async function readJson(path: string, cache: RequestCache = 'no-store'): Promise<unknown> {
+  const r = await fetch(client.fileUrl(PHASE_ROOT, path), { cache })
   if (!r.ok) throw new Error(t('tune.phase.read_failed', { status: r.status }))
   return r.json()
 }
 
-const deleteReport = (path: string) => client.call('server.files.delete_file', { path: `${PHASE_ROOT}/${path}` })
+// A report is named by its session and never rewritten, so a read is kept by its path, and the browser may keep the
+// file too.
+const reports = new PathCache<unknown>((path) => readJson(path, 'default'), 4)
+
+const deleteReport = (path: string) => {
+  reports.delete(path)
+  return client.call('server.files.delete_file', { path: `${PHASE_ROOT}/${path}` })
+}
+
+/** progress.json is rewritten at each step of a run; the status's progress says when to read it, not the listing. */
+const notListed = (name: string) => name === 'progress.json'
+
+const NO_HARMONICS: number[] = []
 
 /** A motor's reason for not being corrected, in the operator's language when it's one the module names. */
 function whyMotor(why: string | null) {
@@ -70,8 +84,12 @@ export function PhaseCorrectionCard() {
   const { busy } = usePrinterFlags()
   const [view, setView] = useState<'main' | 'how'>('main')
   const [opened, setOpened] = useState<Opened | null>(null)
-  const { dir } = useDirectory(PHASE_ROOT, PHASE_FOLDER)
-  const files = dir?.files ?? []
+  const { files: listed } = useFolder(PHASE_ROOT, PHASE_FOLDER, notListed)
+  const files = useMemo(() => listed ?? [], [listed])
+  const entries = useMemo(() => reportEntries(files.map((f) => ({ filename: f.name, modified: f.modified }))), [files])
+  useEffect(() => {
+    if (listed) reports.keepOnly(PHASE_FOLDER, new Set(listed.map((f) => f.path)))
+  }, [listed])
   const profileFile = files.find((f) => f.name === 'profile.json')
   const hasPrevious = files.some((f) => f.name === 'profile.prev.json')
   const profile = useProfile(profileFile?.modified ?? null)
@@ -80,7 +98,7 @@ export function PhaseCorrectionCard() {
   const open = (path: string) => {
     setView('main')
     setOpened({ path, report: null, error: null })
-    readJson(path).then(
+    reports.get(path).then(
       (raw) => {
         const report = parseReport(raw)
         setOpened((o) => (o?.path === path ? { path, report, error: report ? null : t('tune.phase.not_a_report') } : o))
@@ -116,10 +134,10 @@ export function PhaseCorrectionCard() {
       ) : (
         <div className="grid gap-3.5">
           <p className="m-0 text-[12.5px] text-ink-3">{t('tune.phase.about')}</p>
-          {status.active ? <Running status={status} progress={progress} harmonics={profile?.harmonics ?? []} /> : <Controls status={status} busy={busy} profile={profile} hasPrevious={hasPrevious} onHow={() => setView('how')} />}
+          {status.active ? <Running status={status} progress={progress} harmonics={profile?.harmonics ?? NO_HARMONICS} /> : <Controls status={status} busy={busy} profile={profile} hasPrevious={hasPrevious} onHow={() => setView('how')} />}
           {!status.active && status.lastError && <Banner className="mt-0">{status.lastError}</Banner>}
           <div className="sep" />
-          <ReportList entries={reportEntries(files.map((f) => ({ filename: f.name, modified: f.modified })))} onOpen={open} />
+          <ReportList entries={entries} onOpen={open} />
         </div>
       )}
     </Card>

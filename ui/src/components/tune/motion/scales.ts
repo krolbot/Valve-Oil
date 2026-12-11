@@ -41,13 +41,18 @@ export const linear =
   (v) =>
     r0 + ((v - d0) / (d1 - d0 || 1)) * (r1 - r0)
 
-/** The median of a stretch of values, ignoring ones that aren't finite. */
+let scratch = new Float64Array(512)
+
+/** The median of a stretch of values, ignoring ones that aren't finite. It sorts in one reused buffer, as it runs every frame. */
 export function median(values: ArrayLike<number>, from = 0, to = values.length): number {
-  const s: number[] = []
-  for (let i = Math.max(0, from); i < Math.min(values.length, to); i++) if (Number.isFinite(values[i])) s.push(values[i])
-  if (!s.length) return NaN
-  s.sort((a, b) => a - b)
-  return s[s.length >> 1]
+  const a = Math.max(0, from)
+  const b = Math.min(values.length, to)
+  if (b - a > scratch.length) scratch = new Float64Array(b - a)
+  let k = 0
+  for (let i = a; i < b; i++) if (Number.isFinite(values[i])) scratch[k++] = values[i]
+  if (!k) return NaN
+  const s = scratch.subarray(0, k).sort()
+  return s[k >> 1]
 }
 
 /**
@@ -60,8 +65,12 @@ export class PowerRange {
   private floor = NaN
   private top = -Infinity
 
-  /** `floor` and `peak` are log10 of power; dt in seconds. */
-  update(floor: number, peak: number, dt: number) {
+  /**
+   * `floor` and `peak` are log10 of power; dt in seconds. Returns whether the range may still change with the same
+   * floor and peak: the top still falling, or the floor still easing towards a value that moves the bottom decade.
+   */
+  update(floor: number, peak: number, dt: number): boolean {
+    const was = [this.lo, this.hi]
     if (Number.isFinite(floor)) this.floor = Number.isFinite(this.floor) ? this.floor + (floor - this.floor) * Math.min(1, dt / 3) : floor
     const f = Number.isFinite(this.floor) ? this.floor : 0
     // The whole decade half a decade or more under the floor; a floor that rises by less than a decade keeps it.
@@ -71,6 +80,13 @@ export class PowerRange {
     const want = Number.isFinite(peak) ? peak + Math.log10(6) : this.lo + 4
     this.top = Math.max(want, this.top + Math.log10(0.97) * dt * 60)
     this.hi = Math.max(this.lo + 4, this.top)
+    if (was[0] !== this.lo || was[1] !== this.hi) return true
+    // The top falls until it meets what it wants or the range's least height.
+    if (this.top > want && this.top > this.lo + 4) return true
+    // The floor eases on, but the bottom decade only moves if where it ends up is outside the band that keeps it.
+    if (!Number.isFinite(floor) || floor === this.floor) return false
+    const end = Math.floor(floor - 0.5)
+    return end < this.lo || end > this.lo + 1
   }
 }
 

@@ -12,15 +12,25 @@ export function Meters({ data, loop }: { data: LiveData; loop: FrameLoop }) {
   useEffect(() => {
     let n = 0
     const fmt = new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 })
+    // Each row's parts, found once, and what was last written to them, so an unchanged level writes nothing.
+    const parts = AXES.map((_, i) => {
+      const row = rows.current[i]
+      return row ? { bar: row.querySelector('i') as HTMLElement, tick: row.querySelector('b') as HTMLElement, num: row.querySelector('.n') as HTMLElement, width: '', left: '', text: '' } : null
+    })
     return loop.add(() => {
-      if (n++ % 3) return
+      // Every third frame at most; a level that changed since asks for the frame that writes it.
+      if (n++ % 3) return AXES.some((a, i) => parts[i] && (parts[i].width !== `${meterPercent(data.rms[a])}%` || parts[i].left !== `${meterPercent(data.rmsPeak[a])}%`))
       AXES.forEach((a, i) => {
-        const row = rows.current[i]
-        if (!row) return
-        ;(row.querySelector('i') as HTMLElement).style.width = `${meterPercent(data.rms[a])}%`
-        ;(row.querySelector('b') as HTMLElement).style.left = `${meterPercent(data.rmsPeak[a])}%`
-        ;(row.querySelector('.n') as HTMLElement).textContent = fmt.format(data.rms[a])
+        const p = parts[i]
+        if (!p) return
+        const width = `${meterPercent(data.rms[a])}%`
+        const left = `${meterPercent(data.rmsPeak[a])}%`
+        const text = fmt.format(data.rms[a])
+        if (width !== p.width) p.bar.style.width = p.width = width
+        if (left !== p.left) p.tick.style.left = p.left = left
+        if (text !== p.text) p.num.textContent = p.text = text
       })
+      return false
     })
   }, [data, loop])
   return (

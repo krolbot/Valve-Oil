@@ -2,7 +2,7 @@
 //! Klipper has (heaters, fans, and tools come from these, never from a printer model), and the last ten minutes of
 //! each heater's temperature.
 
-use crate::gfx::hash::FxHashMap;
+use crate::gfx::hash::{FxBuild, FxHashMap};
 use crate::ui::widgets::SparkMemo;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, VecDeque};
@@ -87,6 +87,22 @@ pub struct Printer {
     pub extra: Map<String, Value>,
     /// Control's Move tab is showing, so the toolhead's position and steppers are subscribed.
     pub watch_moves: bool,
+    /// The screen sleeps: only what wakes it, what standby acts on, and what the screensaver shows is subscribed.
+    pub asleep: Option<Asleep>,
+    /// `objects` as a set, for [`Printer::has`].
+    names: std::collections::HashSet<String, FxBuild>,
+}
+
+/// What a sleeping screen still reads from Klipper, by the screensaver it shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asleep {
+    /// The heaters and the print's state: Clock, and the screensavers that show nothing of the printer (Off, Gallery,
+    /// Stats, Rain), which keep the charts' samples going.
+    Readings,
+    /// [`Asleep::Readings`] and whether the Box is busy, for Logo's status line.
+    Status,
+    /// Everything the screen reads awake but a page's extras, for Spools.
+    Boxes,
 }
 
 /// Objects subscribed in full whatever the printer has, when it has them.
@@ -95,16 +111,11 @@ const SUBSCRIBE: &[&str] = &[
     "print_stats",
     "extruder",
     "heater_bed",
-    "fan",
     "save_variables",
-    "box_extras",
-    "multi_color_controller",
     "filament_switch_sensor filament_switch_sensor",
     "vo_pause_timeout",
     "vo_start_stages",
     "vo_box_runout_continue",
-    "vo_load_alert",
-    "vo_box_rfid",
     "vo_box_heat",
     super::lights::CASELIGHT_PIN,
     super::control::POLAR_COOLER,
@@ -113,9 +124,13 @@ const SUBSCRIBE: &[&str] = &[
     "gcode_macro SET_PRINT_STATS_INFO",
 ];
 /// Object types subscribed in full: every object whose name starts with one of these.
-const SUBSCRIBE_TYPES: &[&str] = &["heater_generic ", "fan_generic ", "box_stepper ", "aht20_f "];
+const SUBSCRIBE_TYPES: &[&str] = &["heater_generic ", "box_stepper ", "aht20_f "];
+/// Object types subscribed to a few fields only: a fan's tachometer changes every second it runs, and only its speed
+/// shows.
+const SUBSCRIBE_TYPE_FIELDS: &[(&str, &[&str])] = &[("fan_generic ", &["speed"])];
 /// Objects subscribed to a few fields only, because their other fields change all the time.
 const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
+    ("fan", &["speed"]),
     ("motion_report", &["live_velocity", "live_extruder_velocity"]),
     // The print's speed, flow, and Z offset, not the positions that change with every move.
     ("gcode_move", &["speed_factor", "extrude_factor", "homing_origin"]),
@@ -125,6 +140,32 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     ("exclude_object", &["objects", "excluded_objects"]),
     // The print start's question about the external spool, without the start's saved parameters.
     (crate::screens::print_flow::spool_choice::MACRO, &["pending"]),
+    // The Box's slots' filament (flattened in `box`), its task, and its warnings, not the controller's settings.
+    ("multi_color_controller", &["box", "task", "extra", "operation", "box_warning_info"]),
+    // The tag write under way, not each reader's last poll.
+    ("vo_box_rfid", &["job"]),
+    ("vo_load_alert", &["pause"]),
+    // Whether a Box step's flow recovery is wiping the nozzle ("Purging").
+    ("vo_box_flow_recovery", &["wiping"]),
+];
+const BOX_EXTRAS: &str = "box_extras";
+/// `box_extras` without its `boxes` list, which is resent whole whenever a Box's humidity or temperature moves. The
+/// slots' filament comes from `multi_color_controller.box`; without that object `box_extras` is subscribed in full.
+const BOX_EXTRAS_FIELDS: &[&str] = &["box_button_state", "b_endstop_state"];
+/// What a heater the screen draws reads, and all a Box heater is read for (its power isn't shown).
+const HEATER_FIELDS: &[&str] = &["temperature", "target"];
+/// Objects subscribed while the screen sleeps, whatever it shows: what wakes it (a pause, the probe Z offset notice),
+/// what standby acts on (the case light, the print's file), and what the Clock and the charts read.
+const ASLEEP: &[(&str, Option<&[&str]>)] = &[
+    ("webhooks", None),
+    ("print_stats", None),
+    ("vo_start_stages", None),
+    ("vo_pause_timeout", None),
+    (crate::screens::probe_notice::OBJECT, None),
+    (super::lights::CASELIGHT_PIN, None),
+    ("virtual_sdcard", Some(&["is_active", "progress"])),
+    ("display_status", Some(&["progress"])),
+    ("vo_load_alert", Some(&["pause"])),
 ];
 /// Configuration sections kept from `configfile.settings`: heater limits and the bed's size.
 const SETTINGS: &[&str] = &["extruder", "heater_bed", "stepper_x", "stepper_y", super::lights::CASELIGHT_PIN];
@@ -136,26 +177,91 @@ const SUBSCRIBE_MOVES: &[(&str, &[&str])] = &[
     ("idle_timeout", &["state"]),
 ];
 
+/// Whether a heater object's history is kept: the heaters the screens list and chart.
+fn is_heater(object: &str) -> bool {
+    object == "extruder" || object == "heater_bed" || object.starts_with("heater_generic ")
+}
+
+/// Whether subscription `new` leaves out anything `old` has: an object, or a field of one. QIDI's Moonraker builds
+/// Klipper's subscription from every client's with this one's previous entry still in it, so a subscription that
+/// narrows is sent twice for Klipper to stop reporting what it left out.
+pub fn narrows(old: &Value, new: &Value) -> bool {
+    let (Some(old), Some(new)) = (old["objects"].as_object(), new["objects"].as_object()) else { return true };
+    old.iter().any(|(name, fields)| match (fields, new.get(name)) {
+        (_, None) => true,
+        (_, Some(Value::Null)) => false,
+        (Value::Null, Some(_)) => true,
+        (Value::Array(had), Some(Value::Array(has))) => had.iter().any(|f| !has.contains(f)),
+        _ => true,
+    })
+}
+
 impl Printer {
-    /// The `printer.objects.subscribe` objects for what this printer has: what the screens read and nothing else.
-    /// Add an object here when a screen needs one; each subscribed field that changes costs a message.
+    /// The `printer.objects.subscribe` objects for what this printer has: what the screens read and nothing else, and
+    /// while the screen sleeps, only what it reads asleep. Add an object here when a screen needs one; each subscribed
+    /// field that changes costs a message.
     pub fn subscription(&self) -> Value {
+        self.subscription_for(self.asleep)
+    }
+
+    /// [`Printer::subscription`] as the screen awake reads it, which Klipper's start reads its Box and variables from.
+    pub fn awake_subscription(&self) -> Value {
+        self.subscription_for(None)
+    }
+
+    fn subscription_for(&self, asleep: Option<Asleep>) -> Value {
         let mut objects = Map::new();
+        let narrow = matches!(asleep, Some(Asleep::Readings | Asleep::Status));
         for name in &self.objects {
-            if SUBSCRIBE.contains(&name.as_str()) || SUBSCRIBE_TYPES.iter().any(|t| name.starts_with(t)) {
-                objects.insert(name.clone(), Value::Null);
-            } else if let Some((_, fields)) = SUBSCRIBE_FIELDS.iter().find(|(o, _)| o == name) {
-                objects.insert(name.clone(), json!(fields));
-            } else if let Some((_, fields)) = SUBSCRIBE_MOVES.iter().find(|(o, _)| self.watch_moves && o == name) {
-                objects.insert(name.clone(), json!(fields));
+            let fields = if narrow {
+                self.asleep_fields(name, asleep == Some(Asleep::Status))
+            } else {
+                self.awake_fields(name, asleep.is_none())
+            };
+            if let Some(fields) = fields {
+                objects.insert(name.clone(), fields);
             }
         }
-        for (name, fields) in &self.extra {
-            if self.has(name) {
-                objects.insert(name.clone(), fields.clone());
+        if asleep.is_none() {
+            for (name, fields) in &self.extra {
+                if self.has(name) {
+                    objects.insert(name.clone(), fields.clone());
+                }
             }
         }
         json!({ "objects": objects })
+    }
+
+    /// What of `name` the screen reads awake: None for nothing, null for every field. A page's own objects (Move's)
+    /// only with `pages`.
+    fn awake_fields(&self, name: &str, pages: bool) -> Option<Value> {
+        if box_heater_number(name).is_some() {
+            return Some(json!(HEATER_FIELDS));
+        }
+        if name == BOX_EXTRAS && self.has("multi_color_controller") {
+            return Some(json!(BOX_EXTRAS_FIELDS));
+        }
+        if SUBSCRIBE.contains(&name) || SUBSCRIBE_TYPES.iter().any(|t| name.starts_with(t)) || name == BOX_EXTRAS {
+            return Some(Value::Null);
+        }
+        let fields = SUBSCRIBE_TYPE_FIELDS
+            .iter()
+            .find(|(t, _)| name.starts_with(t))
+            .or_else(|| SUBSCRIBE_FIELDS.iter().find(|(o, _)| *o == name))
+            .or_else(|| SUBSCRIBE_MOVES.iter().find(|(o, _)| pages && self.watch_moves && *o == name));
+        fields.map(|(_, f)| json!(f))
+    }
+
+    /// What of `name` a sleeping screen reads: [`ASLEEP`], the heaters' readings, and with `status` the Box's busy
+    /// button.
+    fn asleep_fields(&self, name: &str, status: bool) -> Option<Value> {
+        if is_heater(name) {
+            return Some(json!(HEATER_FIELDS));
+        }
+        if status && name == BOX_EXTRAS {
+            return Some(json!(["box_button_state"]));
+        }
+        ASLEEP.iter().find(|(o, _)| *o == name).map(|(_, f)| f.map_or(Value::Null, |f| json!(f)))
     }
 
     /// Takes `configfile.settings`, keeping only the sections the screens read.
@@ -174,7 +280,8 @@ impl Printer {
             .as_array()
             .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
             .unwrap_or_default();
-        self.status.retain(|k, _| self.objects.contains(k) || k == "webhooks");
+        self.names = self.objects.iter().cloned().collect();
+        self.status.retain(|k, _| self.names.contains(k) || k == "webhooks");
     }
 
     /// Merges a status (`printer.objects.subscribe`'s `status`, or a `notify_status_update`'s first param), as
@@ -195,6 +302,11 @@ impl Printer {
                 if let Some(message) = fields.get("state_message").and_then(Value::as_str) {
                     self.klippy_message = message.to_string();
                 }
+            }
+            // Looked up first: the name is cloned only for an object not seen before.
+            if let Some(target) = self.status.get_mut(&name).and_then(Value::as_object_mut) {
+                vo_moonraker::status::merge_fields_owned(&name, target, fields);
+                continue;
             }
             let entry = self.status.entry(name.clone()).or_insert_with(|| Value::Object(Map::new()));
             if let Some(target) = entry.as_object_mut() {
@@ -217,7 +329,12 @@ impl Printer {
     }
 
     pub fn has(&self, object: &str) -> bool {
-        self.objects.iter().any(|o| o == object)
+        // The set, unless `objects` was changed by hand since it was taken (tests do).
+        if self.names.len() == self.objects.len() {
+            self.names.contains(object)
+        } else {
+            self.objects.iter().any(|o| o == object)
+        }
     }
 
     /// A saved variable (`save_variables.variables`).
@@ -281,8 +398,10 @@ impl Printer {
         let floats = |v: &Value| -> Vec<f32> {
             v.as_array().map(|a| a.iter().filter_map(Value::as_f64).map(|v| v as f32).collect()).unwrap_or_default()
         };
+        // Only the heaters: the screens read no other sensor's history, and never sample one.
         let series: Vec<(String, Vec<f32>, Vec<f32>)> = sensors
             .iter()
+            .filter(|(object, _)| is_heater(object))
             .map(|(object, s)| (object.clone(), floats(&s["temperatures"]), floats(&s["targets"])))
             .filter(|(_, temps, _)| !temps.is_empty())
             .collect();
@@ -471,6 +590,17 @@ mod tests {
     }
 
     #[test]
+    fn box_extras_without_its_boxes_list_when_the_controller_carries_them() {
+        let mut p = Printer::default();
+        p.set_objects(&json!({"objects": ["box_extras", "multi_color_controller"]}));
+        let sub = p.subscription();
+        assert_eq!(sub["objects"]["box_extras"], json!(["box_button_state", "b_endstop_state"]));
+        assert!(sub["objects"]["multi_color_controller"].as_array().is_some_and(|f| f.contains(&json!("box"))));
+        p.set_objects(&json!({"objects": ["box_extras"]}));
+        assert_eq!(p.subscription()["objects"]["box_extras"], Value::Null);
+    }
+
+    #[test]
     fn keeps_heater_settings_only() {
         let mut p = max4();
         p.set_settings(&json!({"extruder": {"max_temp": 375}, "heater_generic chamber": {"max_temp": 68}, "stepper_x": {}, "extruder_stepper x": {}}));
@@ -555,6 +685,73 @@ mod tests {
         assert_eq!(log.temps.len(), HISTORY);
         assert_eq!(*log.temps.back().unwrap(), 50.0);
         assert_eq!(log.first + log.temps.len() as u64, p.clock + 1);
+    }
+
+    #[test]
+    fn the_temperature_store_keeps_the_heaters_only() {
+        let mut p = max4();
+        let series = json!({"temperatures": [20.0, 21.0], "targets": [0.0, 0.0]});
+        p.load_temperature_store(&json!({
+            "extruder": series, "heater_generic chamber": series, "temperature_sensor mcu_temp": series, "aht20_f box": series
+        }));
+        let mut kept: Vec<&str> = p.logs.keys().map(String::as_str).collect();
+        kept.sort();
+        assert_eq!(kept, ["extruder", "heater_generic chamber"]);
+    }
+
+    #[test]
+    fn purging_and_the_boxs_fields_are_subscribed() {
+        let mut p = max4();
+        p.set_objects(
+            &json!({"objects": ["vo_box_flow_recovery", "multi_color_controller", "box_extras", "fan", "vo_box_rfid"]}),
+        );
+        let sub = p.subscription();
+        assert_eq!(sub["objects"]["vo_box_flow_recovery"], json!(["wiping"]));
+        assert!(sub["objects"]["multi_color_controller"].as_array().unwrap().contains(&json!("box")));
+        assert_eq!(sub["objects"]["box_extras"], json!(["box_button_state", "b_endstop_state"]));
+        assert_eq!(sub["objects"]["fan"], json!(["speed"]));
+        assert_eq!(sub["objects"]["vo_box_rfid"], json!(["job"]));
+    }
+
+    #[test]
+    fn a_sleeping_screen_subscribes_what_its_screensaver_shows() {
+        let mut p = max4();
+        let mut objects = p.objects.clone();
+        objects.extend(["print_stats", "box_extras", "multi_color_controller", "fan"].map(String::from));
+        p.set_objects(&json!({ "objects": objects }));
+        let awake = p.subscription();
+        p.asleep = Some(Asleep::Readings);
+        let readings = p.subscription();
+        let names = |v: &Value| {
+            let mut names: Vec<String> = v["objects"].as_object().unwrap().keys().cloned().collect();
+            names.sort();
+            names
+        };
+        assert_eq!(
+            names(&readings),
+            [
+                "extruder",
+                "heater_bed",
+                "heater_generic chamber",
+                "heater_generic heater_box1",
+                "print_stats",
+                "virtual_sdcard",
+                "webhooks"
+            ]
+        );
+        assert_eq!(readings["objects"]["extruder"], json!(["temperature", "target"]));
+        p.asleep = Some(Asleep::Status);
+        assert_eq!(p.subscription()["objects"]["box_extras"], json!(["box_button_state"]));
+        p.asleep = Some(Asleep::Boxes);
+        let boxes = p.subscription();
+        assert!(boxes["objects"].get("multi_color_controller").is_some() && boxes["objects"].get("toolhead").is_none());
+        assert_eq!(boxes, awake, "Spools reads all the screen does but a page's own objects");
+        assert!(narrows(&awake, &readings) && !narrows(&readings, &awake) && !narrows(&awake, &awake));
+        p.extra = Map::from_iter([("toolhead".to_string(), json!(["position"]))]);
+        p.asleep = None;
+        let objects_page = p.subscription();
+        p.asleep = Some(Asleep::Boxes);
+        assert!(narrows(&objects_page, &p.subscription()));
     }
 
     #[test]

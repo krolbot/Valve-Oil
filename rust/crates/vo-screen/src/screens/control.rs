@@ -1394,6 +1394,17 @@ pub fn print_progress(s: &State) -> Option<f64> {
     (job.state.active() && s.printer.klippy == crate::data::printer::Klippy::Ready).then(|| job.progress())
 }
 
+/// The moment the effect previews show, in ms: now between prints, offset by 2250 ms so whole-minute fixture
+/// timestamps show every effect mid-cycle while live time sweeps smoothly. During a print the previews hold still at
+/// that mid-cycle moment, so the screen doesn't redraw them while it prints.
+pub fn led_time(now: f64, printing: bool) -> f64 {
+    if printing {
+        2250.0
+    } else {
+        now * 1000.0 + 2250.0
+    }
+}
+
 fn draw_led_strip(ui: &mut Ui<Action>, s: &State, r: Rect, effect: Option<Effect>, st: LightState) {
     let (inset, line) = (ui.theme.inset, ui.theme.line);
     ui.push(Step::Box {
@@ -1407,9 +1418,8 @@ fn draw_led_strip(ui: &mut Ui<Action>, s: &State, r: Rect, effect: Option<Effect
     let gap = 3.0;
     let seg_w = (r.w - pad * 2.0 - gap * (count as f32 - 1.0)) / count as f32;
     let seg_h = (r.h - pad * 2.0).max(4.0);
-    // Offset by 2250 ms so whole-minute fixture timestamps show every effect mid-cycle while live time sweeps smoothly.
-    let t_ms = s.now * 1000.0 + 2250.0;
     let progress = print_progress(s);
+    let t_ms = led_time(s.now, progress.is_some());
     for i in 0..count {
         let sx = r.x + pad + i as f32 * (seg_w + gap);
         let fill =

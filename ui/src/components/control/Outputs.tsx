@@ -1,6 +1,6 @@
 import { Fan, Lightbulb, ToggleRight } from 'lucide-react'
 import { Card, Empty, Toggle } from '../ui'
-import { ColorInput, Columns, Note, Slider, objectLabel, send } from './common'
+import { ColorInput, Columns, Note, Slider, objectLabel, pickObjects, send } from './common'
 import { encodeGcodeParamValue, gcode } from './gcode'
 import { usePrinter } from '../../state/printer'
 import { t, type MessageKey } from '../../i18n'
@@ -34,9 +34,11 @@ const percentOrOff = (v: number) => (v > 0 ? `${v}%` : t('common.off'))
 
 export function useOutputs(types: string[]) {
   return usePrinter((s) =>
-    s.objects
-      .filter((o) => types.includes(typeOf(o)) && (o === 'fan' || !nameOf(o).startsWith('_')))
-      .sort((a, b) => types.indexOf(typeOf(a)) - types.indexOf(typeOf(b)) || a.localeCompare(b)),
+    pickObjects(s.objects, `outputs:${types}`, (objects) =>
+      objects
+        .filter((o) => types.includes(typeOf(o)) && (o === 'fan' || !nameOf(o).startsWith('_')))
+        .sort((a, b) => types.indexOf(typeOf(a)) - types.indexOf(typeOf(b)) || a.localeCompare(b)),
+    ),
   )
 }
 
@@ -96,7 +98,11 @@ export function fanSpeedGcode(obj: string, pct: number, hasM106Macro: boolean) {
 }
 
 export function FanRow({ obj, inline }: { obj: string; inline?: boolean }) {
-  const st = usePrinter((s) => s.status[obj] ?? {})
+  // The speed, and the speed in whole turns a minute as shown, since the reading's decimals change every status.
+  const st = usePrinter((s) => {
+    const f = s.status[obj] ?? {}
+    return { speed: f.speed, rpm: typeof f.rpm === 'number' ? Math.round(f.rpm) : f.rpm } as Record<string, unknown>
+  })
   const cfg = usePrinter((s) => s.settings[obj.toLowerCase()] ?? {})
   const hasM106Macro = usePrinter((s) => s.objects.includes('gcode_macro M106'))
   const type = typeOf(obj)

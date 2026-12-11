@@ -310,8 +310,18 @@ impl Step {
             Step::Polyline { points, color, width, dash } => c.polyline(points, *width, *color, *dash),
             Step::Circle { cx, cy, r, fill, stroke } => c.circle(*cx, *cy, *r, *fill, *stroke),
             Step::Spool(s) => {
-                let key = crate::gfx::hash::hash_of(&self.key());
-                c.layer(key, self.bounds(c.fonts), |c| draw_spool(c, s))
+                // Kept by its look and where it sits inside a pixel, not where it is: a scrolling column of spools
+                // moves by whole pixels, and each is drawn once rather than in every frame of the scroll.
+                let bounds = self.bounds(c.fonts);
+                let (fx, fy) = (s.cx - s.cx.floor(), s.cy - s.cy.floor());
+                let (kx, ky) = (s.cx.floor() as i32 - bounds.x, s.cy.floor() as i32 - bounds.y);
+                let mut h = crate::gfx::hash::FxHasher::default();
+                "spool".hash(&mut h);
+                hash_f32(s.r, &mut h);
+                (s.color, s.present, s.loaded, s.surface, s.ink_3, s.line_strong, s.accent).hash(&mut h);
+                (fx.to_bits(), fy.to_bits(), kx, ky, bounds.w, bounds.h).hash(&mut h);
+                let at = SpoolLook { cx: fx + kx as f32, cy: fy + ky as f32, ..*s };
+                c.layer(h.finish(), bounds, |c| draw_spool(c, &at))
             }
             Step::Polygon { points, fill, stroke } => {
                 if let (Some(fill), Some(path)) = (fill, polygon_path(points)) {
@@ -389,7 +399,6 @@ pub struct Item {
     pub hash: u64,
 }
 
-/// The pixels a line of text `width` wide from `x` on `baseline` can change, anti-aliasing included.
 /// Where a line of text draws: its advance with a tenth of an em either side for glyphs that overhang it, and its
 /// glyphs' own height ([`Fonts::ink`]), a pixel more each way for the baseline's rounding.
 fn text_bounds(x: f32, baseline: f32, width: f32, (up, down): (f32, f32), style: &TextStyle) -> IRect {

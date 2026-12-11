@@ -100,6 +100,8 @@ Valve Oil UI is in English, Spanish, and Russian. The browser chooses: the langu
 
 Every message the UI writes is in `src/i18n/locales/<language>/<area>.json`, one file per area of the UI, as nested objects in i18next's JSON format. English is the source; the other languages have the same keys.
 
+A build loads the messages the first page uses with it, and the rest with the first screen opened later (`scripts/messages-plugin.ts`). A message is the first page's when a module the first page loads names its key, or the fixed start of a key built from a template, as the check below counts a message as used. Every dynamic `import()` in `src/` waits for the rest, so a screen loaded later needs nothing more. The dev server and the tests load every message at once.
+
 `src/i18n/preference.ts` owns language selection for both the app and the initial document. Vite inlines `document-language.ts` as a classic head script so browsers see the selected language before downloading the app or translation chunks. A deferred module or updating `lang` only after translations load is too late: Chromium can classify the empty shell as English and retain that decision. Browser translation stays enabled; switching languages and falling back after a failed translation download update `lang` to match the displayed UI.
 
 ```tsx
@@ -123,7 +125,7 @@ tr('updates.run_hint', { cmd: <code>./install.sh</code> }, { a: (c) => <a href={
 
 `node scripts/check-i18n.mjs`, run by `npm run build`, fails on a message missing from a language or with other `{{values}}`, `<tags>`, or plural forms than English needs, on English written in JSX and in text props (`title`, `label`, `sub`, ...), `toast()`, `confirm()`, `prompt()`, and `new Error()`, on dates and times formatted without `locale()`, on `t()` at module level, and on English messages nothing uses.
 
-To add a language, copy `src/i18n/locales/en/` to the language's code, translate it with the terms in [`src/i18n/GLOSSARY.md`](src/i18n/GLOSSARY.md), and add it to `LANGUAGES` in `src/i18n/index.ts`. Translations and fixes to them are welcome as pull requests.
+To add a language, copy `src/i18n/locales/en/` to the language's code, translate it with the terms in [`src/i18n/GLOSSARY.md`](src/i18n/GLOSSARY.md), and add it to `LANGUAGES` in `src/i18n/preference.ts`. Translations and fixes to them are welcome as pull requests.
 
 ## Check
 

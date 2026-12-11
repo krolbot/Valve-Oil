@@ -18,9 +18,11 @@ use serde_json::Value;
 const VARIABLES: &str = "gcode_macro SET_PRINT_STATS_INFO";
 const CALLS: [&str; 2] = ["PAUSE", "M600"];
 
+/// Whether Klipper has the macro, whatever case its config names it in, compared without lower-casing every object.
 fn has_macro(p: &Printer, name: &str) -> bool {
     let want = format!("gcode_macro {name}").to_lowercase();
-    p.objects.iter().any(|o| o.to_lowercase() == want)
+    // `str::to_lowercase` differs from lower-casing each character only for a final Σ, which can't be in `want`.
+    p.objects.iter().any(|o| o.chars().flat_map(char::to_lowercase).eq(want.chars()))
 }
 
 /// What the printer offers: (next layer macro, layer number macro, current layer, total layers), or None when Pause at

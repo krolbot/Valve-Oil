@@ -3,10 +3,16 @@ import { compactAxesMap, isValidAxesMap, type ShakeTuneResult } from '../shaketu
 import { savedShaper, type MotionTool } from './motion-tools'
 import { t } from '../../../i18n'
 
+/** The axes whose shaper the config saves, which the input shaper's summary shows instead of its newest result. */
+const savedShapers = (cfg?: Record<string, unknown>) => (['x', 'y'] as const).map((a) => ({ a, s: savedShaper(cfg, a) })).filter((x) => x.s)
+
+/** Whether the summary reads the tool's newest result: the input shaper's doesn't while a shaper is saved. */
+export const needsResult = (tool: Exclude<MotionTool, 'live'>, shaperCfg?: Record<string, unknown>) => tool !== 'input_shaper' || !savedShapers(shaperCfg).length
+
 /** A tool's last values in a few words: the saved shapers, the belts' similarity, the smoothest speeds, the axes map. */
 export function summary(tool: Exclude<MotionTool, 'live'>, r: ShakeTuneResult | null, shaperCfg?: Record<string, unknown>): string | null {
   if (tool === 'input_shaper') {
-    const saved = (['x', 'y'] as const).map((a) => ({ a, s: savedShaper(shaperCfg, a) })).filter((x) => x.s)
+    const saved = savedShapers(shaperCfg)
     if (saved.length) return saved.map(({ a, s }) => `${a.toUpperCase()} ${s!.type} ${s!.freq.toFixed(1)}`).join(' · ')
     if (r?.tool !== 'input_shaper') return null
     const best = r.data.performance ?? r.data.lowVibration

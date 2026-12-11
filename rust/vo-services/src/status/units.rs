@@ -1,7 +1,8 @@
 //! The `ActiveState` of the units the status reports on (the update check's service and the touchscreen apps), read
-//! from systemd with one `systemctl is-active` for all of them, which needs no privilege. Kept for a few seconds, as
-//! each read starts a process. `is-active` asks systemd for each unit's `ActiveState` alone; `systemctl show` would have
-//! systemd send every property of each unit, which costs it more than the three `busctl` this replaced.
+//! from systemd with one `systemctl is-active` for all of them, which needs no privilege. Kept for just under the status
+//! pages' 10 s poll, as each read starts a process, and read again after any action ([`forget`]). `is-active` asks
+//! systemd for each unit's `ActiveState` alone; `systemctl show` would have systemd send every property of each unit,
+//! which costs it more than the three `busctl` this replaced.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -14,7 +15,7 @@ use super::util::is_file;
 pub const CHECK_SERVICE: &str = "vo-auto-update.service";
 pub const VO_SCREEN: &str = "vo-screen.service";
 pub const QIDI_CLIENT: &str = "qidi-client.service";
-const CACHE_SECONDS: f64 = 3.0;
+const CACHE_SECONDS: f64 = 9.0;
 const TIMEOUT: Duration = Duration::from_secs(2);
 
 struct Cached {
@@ -50,8 +51,13 @@ pub fn active_state(unit: &str) -> Option<String> {
     active_states(&units).swap_remove(index)
 }
 
+/// Forget the kept states, after an action that can start or stop a unit.
+pub fn forget() {
+    STATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).until = None;
+}
+
 /// Each unit's `ActiveState`, in the order of `units`; None for each when systemd couldn't be asked. A read for the
-/// same units within a few seconds of the last is answered from it.
+/// same units within [`CACHE_SECONDS`] of the last is answered from it.
 fn active_states(units: &[&'static str]) -> Vec<Option<String>> {
     let mut cache = STATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let now = Instant::now();
