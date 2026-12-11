@@ -127,6 +127,10 @@ A firmware update, an install, and an automatic update SHALL bring the THR and e
 - **WHEN** a run finds an admitted board on QIDI's firmware or an earlier build of this project
 - **THEN** the board is backed up, flashed with the pinned image, and verified by readback, under the same idle, heater, and service-ownership rules as the board scripts
 
+#### Scenario: A board that can't be read
+- **WHEN** a dry run, or a run with Klipper not ready, can't read a board whose last record has it on the image an earlier release pinned
+- **THEN** the run counts it as unread and to be read before anything is done to it, not as on its pinned image
+
 #### Scenario: The THR was flashed
 - **WHEN** a run has flashed the THR
 - **THEN** the saved input shaper calibration stays in effect and a printer warning says to run input shaper calibration, until the operator has
