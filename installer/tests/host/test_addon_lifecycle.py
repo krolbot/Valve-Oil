@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import json
 import os
+import shlex
+import shutil
+import subprocess
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
+from unittest import mock
 
 from installer.runtime import addons
 from installer.runtime.models import AddonSpec, AddonsSpec, SystemKernelModuleSpec, SystemWheelSpec
@@ -469,6 +474,34 @@ class AddonPrinterStateTests(unittest.TestCase):
                         addons_cli._ensure_not_printing("http://moonraker/printer/objects/query?print_stats", urlopen=urlopen)
                 else:
                     addons_cli._ensure_not_printing("http://moonraker/printer/objects/query?print_stats", urlopen=urlopen)
+
+    def test_a_job_sudo_refuses_says_which_password_to_enter_over_ssh_or_that_none_would_do(self) -> None:
+        from installer.runtime import addons_cli, sudo
+        from installer.runtime.cli import resolve_runtime_paths
+        from installer.tests.helpers import MOONRAKER_QUERY_URL, REPO_ROOT, build_env
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = build_env(Path(tmp.name), moonraker_url=MOONRAKER_QUERY_URL)
+        printer_refused, mks_refused = "Sorry, user qidi may not run sudo.\n", "Sorry, user mks may not run sudo.\n"
+        command = f"~/valve-oil/addons.sh remove {ADDON.id}"
+        # (what sudo says to the printer user, what it says to mks, and what the job reports)
+        cases = (
+            ("", None, f"sudo didn't accept the printer's default password. Run {command} over SSH and enter it there."),
+            (printer_refused, "", sudo.messages.ADDON_SUDO_SECOND_ACCOUNT_FAILED.format(account="mks", command=command)),
+            (printer_refused, mks_refused, sudo.messages.SUDO_SECOND_ACCOUNT_REFUSED.format(account="mks")),
+        )
+        for printer, mks, expected in cases:
+            def run(command, **kwargs):
+                said = mks if command[0] == "su" else printer
+                return CompletedProcess(command, 1, stdout="", stderr=("Password: " if command[0] == "su" else "") + said)
+
+            with self.subTest(expected=expected), mock.patch.object(sudo, "_through", None), \
+                    mock.patch.object(sudo, "pwd", mock.Mock(getpwnam=lambda name: mock.Mock(pw_shell="/bin/bash"))):
+                out = io.StringIO()
+                self.assertEqual(addons_cli.main(["remove", ADDON.id, "--yes", "--plain"], paths=resolve_runtime_paths(
+                    bundle_root=REPO_ROOT, environ=env), stream=out, environ=env, run=run), 1)
+                self.assertIn(expected, out.getvalue())
 
 
 if __name__ == "__main__":

@@ -38,7 +38,7 @@ mod timer;
 mod units;
 mod usb_drive;
 mod util;
-mod wifi;
+pub(crate) mod wifi;
 mod zip;
 
 use std::sync::atomic::Ordering;

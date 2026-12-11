@@ -141,7 +141,9 @@ class HandOverTests(unittest.TestCase):
 
     def setUp(self) -> None:
         patcher = mock.patch.dict(os.environ, {"VO_INSTALLER_LOCK_HELD": "1", "VO_STATUS_JOB": "job-1",
-                                               "VO_SUDO_PASSWORD": "secret", "HOME": "/home/qidi"})
+                                               "VO_SUDO_PASSWORD": "secret", "TLTG_OPTIMIZED_SUDO_PASSWORD": "secret",
+                                               "VO_MKS_PASSWORD": "secret", "TLTG_OPTIMIZED_MKS_PASSWORD": "secret",
+                                               "HOME": "/home/qidi"})
         patcher.start()
         self.addCleanup(patcher.stop)
 

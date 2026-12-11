@@ -170,6 +170,14 @@ class Signing(SshConsole):
         self.assertEqual(self.sign_in(client, f"{PASSWORD}\nmore"), {"type": "wrong_password", "wait": 0})
         self.assertEqual(self.printer.calls("sudo"), [SUDO_CHECK], "only the check for QIDI's default")
 
+    def test_su_checks_the_password_where_sudo_refuses_the_user(self) -> None:
+        self.printer.set_fake_state("sudo", {"refuse": True})
+        self.printer.set_fake_state("su", {"password": PASSWORD})
+        self.start()
+        client = self.page()
+        self.assertEqual(self.sign_in(client, "wrong"), {"type": "wrong_password", "wait": 0})
+        self.assertEqual(self.sign_in(client)["type"], "attached")
+
     def test_qidis_default_password_signs_in_without_asking(self) -> None:
         self.printer.set_fake_state("sudo", {"password": QIDI_DEFAULT_PASSWORD})
         self.start()

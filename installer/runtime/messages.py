@@ -95,6 +95,15 @@ AUTO_UPDATE_SKIPPED_KLIPPER_NOT_READY = "Auto-update skipped because Klipper isn
 AUTO_UPDATE_SKIPPED_CHECKSUM_UNAVAILABLE = "Auto-update skipped because the latest release checksum could not be fetched."
 AUTO_UPDATE_SUDO_MISSING = "sudo is not available."
 AUTO_UPDATE_SUDO_FAILED = "sudo authentication failed."
+# A printer whose user sudoers refuses (the Q2), where privileged steps go through QIDI's second account.
+SUDO_SECOND_ACCOUNT_INITIAL_FAILED = "Initial sudo authentication through the {account} account failed."
+SUDO_SECOND_ACCOUNT_PROMPT = "Enter the password of the {account} account to continue:"
+SUDO_SECOND_ACCOUNT_FAILED = "sudo authentication through the {account} account failed."
+ADDON_SUDO_SECOND_ACCOUNT_FAILED = ("sudo through the {account} account didn't accept its password. Run {command} over "
+                                    "SSH and enter the {account} account's password there.")
+SUDO_SECOND_ACCOUNT_REFUSED = "sudo authentication failed: neither the printer's user nor the {account} account may run sudo."
+SUDO_SECOND_ACCOUNT_SHELL = ("sudo authentication failed: the printer's user may not run sudo, and the {account} "
+                             "account's login shell, {shell}, can't run Valve Oil's commands.")
 AUTO_UPDATE_CHECKSUM_FETCH_FAILED = "Could not fetch latest release checksum."
 AUTO_UPDATE_CHECKSUM_INVALID = "Latest release checksum was invalid."
 AUTO_UPDATE_INSTALLER_FETCH_FAILED = "Could not fetch latest installer."

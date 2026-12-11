@@ -293,6 +293,7 @@ class Network(StatusCase):
             self.assertEqual(self.post("/api/password", {"current": wrong, "new": new}),
                              (403, {"error": "The current password is wrong.", "code": "wrong_password"}))
         self.assertEqual(self.printer.calls("sudo"), [["sudo", "-k", "-S", "-p", "", "-v"]])
+        self.assertEqual(self.printer.calls("su"), [], "sudo takes this user's password, so su is never asked")
 
         self.assertEqual(self.post("/api/password", {"current": current, "new": new}), (200, {"changed": True}))
         user = __import__("pwd").getpwuid(__import__("os").getuid()).pw_name
@@ -317,6 +318,18 @@ class Network(StatusCase):
             self.assertNotIn(password, status_body)
             self.assertNotIn(password.encode(), files)
         self.assertIn(f"Changed the {user} password", self.service.output)
+
+    def test_su_checks_the_current_password_where_sudo_refuses_the_user(self) -> None:
+        current, new = "old-Secret-1", "new-Secret-2"
+        self.printer.set_fake_state("sudo", {"refuse": True})
+        self.printer.set_fake_state("su", {"password": current})
+        self.start()
+        self.assertEqual(self.post("/api/password", {"current": "not-it-at-all", "new": new}),
+                         (403, {"error": "The current password is wrong.", "code": "wrong_password"}))
+        self.assertEqual(self.post("/api/password", {"current": current, "new": new}), (200, {"changed": True}))
+        user = __import__("pwd").getpwuid(__import__("os").getuid()).pw_name
+        self.assertEqual(self.printer.calls("su"), [["su", user, "-c", "true"]] * 2)
+        self.assertEqual(self.printer.path("/.fake/chpasswd.input").read_text(), f"{user}:{new}\n")
 
 
 for_each_implementation("status", globals(), Network)

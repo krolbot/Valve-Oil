@@ -38,7 +38,7 @@ SUDO_KEPT = ("TERM", "LANG", "LANGUAGE", "TZ")
 # lock (installer/runtime/auto_update.py LOCK_HELD_ENV, here under the name releases before 26.11.22.3 used too).
 HANDED_OVER_ENV = ("VO_INSTALLER_LOCK_HELD", "TLTG_OPTIMIZED_INSTALLER_LOCK_HELD")
 # Not needed as root, and kept off systemd-run's command line, which any process can read.
-NOT_PASSED_ENV = ("VO_SUDO_PASSWORD", "TLTG_OPTIMIZED_SUDO_PASSWORD")
+NOT_PASSED_ENV = ("VO_SUDO_PASSWORD", "TLTG_OPTIMIZED_SUDO_PASSWORD", "VO_MKS_PASSWORD", "TLTG_OPTIMIZED_MKS_PASSWORD")
 SYSTEMD_RUN = ("systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--property=KillMode=process")
 SYSTEMD_RUN_PROBE_SECONDS = 60
 # The nice value an install, board flash, or firmware update runs at, when the run itself was started at a lower

@@ -43,8 +43,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import (box_config, config_carry, install_screen, qidi_package, safety, saved_calibration, touchscreen,
-               update_screen, valve_oil_status)
+from . import (box_config, config_carry, install_screen, messages, qidi_package, safety, saved_calibration,
+               touchscreen, update_screen, valve_oil_status)
 from .auto_update import KIND_ENV, LOCK_HELD_ENV, STATE_POINTER_READER_ENV, TIMER_NAME
 from .backup import build_install_backup_label, create_config_backup, utc_now
 from .board_firmware import NEEDS_IMAGE, UNREAD, load_board_admission, record_board_admission
@@ -60,7 +60,7 @@ from .mainboard_firmware import mainboard_serial
 from .manifest import load_manifest
 from .naming import ARCHIVE_NAME, BUNDLE_ROOT_NAME, REPOSITORY_URL
 from .host_reboot import schedule_reboot_after_firmware_update
-from .sudo import SudoError, authenticate_sudo, run_installer, run_sudo
+from .sudo import SudoError, authenticate_sudo, run_installer, run_sudo, second_account
 from .system_optimizations import clear_carried_system_ledger, save_carried_system_ledger
 from .valve_oil_status import Blocker
 
@@ -490,8 +490,16 @@ def start_firmware_update(*, paths, reporter, manifest, kind, environ, admission
     # password the operator typed earlier in this run.
     try:
         password = authenticate_sudo(run=run, environ=environ, reporter=reporter, input_stream=None)
-    except SudoError:
-        return _not_started(paths, reporter, plan, plan.blockers + (Blocker.of("sudo_password"),))
+    except SudoError as exc:
+        # Through QIDI's second account, the error says which part of that route failed. That account's password is
+        # wrong only as QIDI's default, since this run can't ask for another.
+        account = second_account()
+        if account is not None and exc.message == messages.SUDO_SECOND_ACCOUNT_FAILED.format(account=account):
+            message = (f"sudo needs the {account} account's password, which isn't QIDI's default; run ./install.sh "
+                       "over SSH and enter it")
+        else:
+            message = None if exc.message == messages.AUTO_UPDATE_SUDO_FAILED else exc.message.rstrip(".")
+        return _not_started(paths, reporter, plan, plan.blockers + (Blocker.of("sudo_password", message),))
     if short_of_space_only:
         qidi_package.free_up_space(paths, reporter=reporter, disk_usage=disk_usage,
                                    sudo=lambda command: run_sudo(command, run=run, password=password, timeout=300))

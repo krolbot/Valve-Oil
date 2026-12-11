@@ -37,6 +37,7 @@ EARLIER_ENVIRONMENT = {
     "VO_FIRMWARE_UPDATE_RUN": "TLTG_FIRMWARE_UPDATE_RUN",
     "VO_STATUS_JOB": "TLTG_STATUS_JOB",
     "VO_SUDO_PASSWORD": "TLTG_OPTIMIZED_SUDO_PASSWORD",
+    "VO_MKS_PASSWORD": "TLTG_OPTIMIZED_MKS_PASSWORD",
 }
 # Set while this process was started by an earlier release's update check or Update now, which holds only the
 # earlier installer lock and finishes its run under the earlier names after this one ends.
