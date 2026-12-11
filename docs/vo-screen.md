@@ -60,6 +60,14 @@ The VO screen's clock is in the printer's [time zone](settings.md#time-zone). **
 
 The VO screen's **Settings → Printer** has **Motors off when idle**, the [load alert](qidi-box.md#load-alert)'s tune with **Play** and its RGB light, and **Timelapse**. **Timelapse** opens the [timelapse](https://github.com/mainsail-crew/moonraker-timelapse) settings that Valve Oil UI's Settings → Timelapse and Fluidd's timelapse settings have, in three tabs: **Capture**, **Parking**, and **Render**. Drag a tab's list to see the rest of it. A setting your `moonraker.conf` sets is shown but can't be changed. A change on any of them shows on the others.
 
+## A Box slot's filament
+
+A slot's **Filament** button on the VO screen's **Box** tab opens a page with the slot's **Material**, **Brand**, **Filament**, and **Color**. Tap one to change it, and the page comes back as soon as you pick. Materials are grouped, so PLA-CF, PLA Aero, and PLA support are under PLA. **Filament** shows only when the brand makes more than one of that material. Drag the **Brand** and **Filament** lists up and down to see the rest.
+
+**Same as** along the top copies another slot's filament and color in one tap, for a spool that will run out into the next slot. **Color** shows **In use**, the colors the slots already hold, above the palette. Drag either row sideways when it runs past the edge. Nothing is saved until you tap **Save**.
+
+On firmware before 01.01.07.01, which has no filament database, the page offers QIDI's numbered filaments, brands, and colors, with **Same as** and **In use**.
+
 ## If the VO screen keeps stopping
 
 When the VO screen stops again and again, or doesn't support the printer's touchscreen, QIDI's app takes the touchscreen until the printer restarts. **Settings → Touchscreen** in Valve Oil UI says so, with the VO screen's last message. **Try the VO screen again** starts it once more, and restarting the printer does too. The VO screen stays your choice.
