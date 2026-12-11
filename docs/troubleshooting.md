@@ -66,7 +66,7 @@ The installer, the printer warning, and the **Valve Oil** section in Fluidd and 
 
 ### A QIDI firmware update stopped part way
 
-The touchscreen shows `The firmware update didn't finish. Don't turn the printer off. Open Fluidd on a computer to see what to do next.`, and Fluidd shows `A QIDI firmware update didn't finish.` with what to do. On a Q2 the touchscreen shows the same message scaled down. Once nothing prints and no heater is on, continue it by running `~/valve-oil/install.sh` over SSH, or with **Update now**. It continues from the step where it stopped.
+The touchscreen shows `The firmware update didn't finish. Don't turn the printer off. Open Fluidd on a computer to see what to do next.`, and Fluidd shows `A QIDI firmware update didn't finish.` with what to do. Once nothing prints and no heater is on, continue it by running `~/valve-oil/install.sh` over SSH, or with **Update now**. It continues from the step where it stopped.
 
 What it says, and what to do:
 

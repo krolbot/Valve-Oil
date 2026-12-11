@@ -30,7 +30,7 @@ These printers are supported by their owners and releases may ship without being
 
 | Printer | QIDI firmware |
 |---|---|
-| QIDI Q2 | `01.01.03.02`, `01.01.03.04` |
+| QIDI Q2 | `01.01.03.04` |
 
 
 ## Install

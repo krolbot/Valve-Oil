@@ -22,6 +22,16 @@
   "shaper_calibrate.py": "c292d9b307d74c6bbd4f3be640344a0b72849eb8ccc2e0e8e0c282623b1da427",
   "toolhead.py": "e314cb70b95c48426d6718ff51ddf8c4d6761612abe7b1836ef5424bb130c2f1"
  },
+ "sha256_01.01.03.04": {
+  "box2base.so": "cc1988bd7370f6980b9176d321355dbec15e1d97c14a48711feb72a68174f99f",
+  "box485_multicolor.so": "e5c297a63300a181898daad85934ee1f9bd25c7909b871f1674aaa88b326e78c",
+  "box_device.so": "160926f2d87e9ac983fc06d11cf73515189c7bf1474048274415e7066edd3e07",
+  "box_extras.so": "9246a7cd4508660bd1f137afa46835102bbb8116af4eb9f72735ffa1530883ab",
+  "box_protocol.so": "9b5d18ac2b151317b2daed7abe79dc100d522c5fb16892ea41750172140efcf9",
+  "box_stepper.so": "a4605558372251f45408cffb9816ef1d597467cd7c2ec15c2e901d8ec16e2aed",
+  "multi_color_controller.so": "f87e3141e1d4a6cc393b3fd6bc09f185490dd2cc641ac385eac74d91426d40a0",
+  "qidiclient": "17f28862359a06855fee1f3e542b335663e162d799153f9086f4c1cc366582d0"
+ },
  "methods": {
   "aht20_f": {
    "AHT20_F": [

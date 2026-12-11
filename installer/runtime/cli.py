@@ -24,6 +24,7 @@ from .auto_update import (
     selected_update_channel,
     prefetch_latest_release,
     newer_release,
+    record_installer_failure,
     run_auto_update_check,
 )
 from .box_enablement import maybe_reconcile_tool_slots_after_box_count_change
@@ -31,7 +32,7 @@ from .backup import BackupArchiveError
 from .compatibility import CompatibilityValidationError, load_supported_upgrade_sources, validate_manifest_compatibility
 from .demo import resolve_demo_tui_delay_seconds, run_demo
 from .errors import (ActivePrintError, InstallerError, KlipperNotReadyError, LockAcquisitionError, OperationCancelled,
-                     PrinterStateError, RecoveryRequiredError)
+                     PrinterStateError, RecoveryRequiredError, UnsupportedFirmwareError)
 from .host_reboot import (
     HostRebootError,
     maybe_schedule_recommended_reboot,
@@ -683,6 +684,9 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             message=getattr(exc, "message", str(exc)),
         )
         reporter.emit_error(exc)
+        if isinstance(exc, UnsupportedFirmwareError):
+            # An automatic update or Update now that ran this install shows the owner what to do.
+            record_installer_failure(paths, env, exc.message)
         _name_log(reporter)
         if args.debug:
             traceback.print_exc(file=reporter.stream)

@@ -89,7 +89,7 @@ Where a printer profile sets `chamber_max_temp`, Valve Oil's chamber wait, the s
 ## MODIFIED Requirements
 
 ### Requirement: Filament cut with the nozzle cold
-On every printer whose managed tree includes `cold_cut.cfg`, Valve Oil's configuration SHALL provide a console command that cuts the filament at the toolhead with Valve Oil's cutter sequence at any nozzle temperature, without changing the heater, and SHALL refuse it while a print is running or paused or a vendor Box task is running or paused. While the cut runs, Klipper's cold-extrusion check SHALL let extruder retracts through and SHALL still refuse extrusion below `min_extrude_temp`; outside the cut the check SHALL be unchanged.
+Valve Oil's configuration SHALL provide a console command that cuts the filament at the toolhead with Valve Oil's cutter sequence at any nozzle temperature, without changing the heater, and SHALL refuse it while a print is running or paused or a vendor Box task is running or paused. While the cut runs, Klipper's cold-extrusion check SHALL let extruder retracts through and SHALL still refuse extrusion below `min_extrude_temp`; outside the cut the check SHALL be unchanged.
 
 #### Scenario: A cut with the nozzle cold
 - **WHEN** the printer is idle and the nozzle is below `min_extrude_temp`
@@ -104,6 +104,10 @@ On every printer whose managed tree includes `cold_cut.cfg`, Valve Oil's configu
 #### Scenario: A cut while the printer or Box is busy
 - **WHEN** a print is running or paused, or a vendor Box task is running or paused at a failed step
 - **THEN** the command refuses without moving, and the console says why
+
+#### Scenario: A printer whose managed tree leaves out `cold_cut.cfg`
+- **WHEN** Valve Oil is installed on a printer whose managed tree leaves out `cold_cut.cfg`, as the Q2's does
+- **THEN** its configuration provides no cold cut command, and Klipper's cold-extrusion check is unchanged
 
 ### Requirement: Cuts never stop at the cutter
 On every printer whose managed tree includes `cold_cut.cfg`, Valve Oil's cut and the stock-named cutter macro SHALL let their post-cut retract through the cold-extrusion check as the cold-cut command does, wherever they run, and SHALL move the toolhead off the cutter when a cut ends with an error.
@@ -158,7 +162,7 @@ On every printer whose managed tree includes `box_filament_guard.cfg`, Valve Oil
 - **THEN** the corresponding vendor behavior is unchanged
 
 ### Requirement: QIDI Box unload of hub filament with no recorded slot
-On every printer whose managed tree includes `box_loaded_slot.cfg`, Valve Oil's configuration SHALL record which QIDI Box slot's own motion brought filament to the Box hub sensor, so that record survives a Box disconnect or Klipper restart. When the vendor Box unload would refuse because filament is at the hub while `last_load_slot` is `slot16` or missing, it SHALL log the Box state to `klippy.log` and SHALL name the hub's slot only from that record or from the only slot holding filament, never by guessing among several.
+Valve Oil's configuration SHALL record which QIDI Box slot's own motion brought filament to the Box hub sensor, so that record survives a Box disconnect or Klipper restart. When the vendor Box unload would refuse because filament is at the hub while `last_load_slot` is `slot16` or missing, it SHALL log the Box state to `klippy.log` and SHALL name the hub's slot only from that record or from the only slot holding filament, never by guessing among several.
 
 #### Scenario: A slot motion brings filament to the hub
 - **WHEN** a slot's own motion starts with the hub sensor clear and ends with filament at it, such as the automatic slot load on insertion or a load
@@ -183,6 +187,10 @@ On every printer whose managed tree includes `box_loaded_slot.cfg`, Valve Oil's 
 #### Scenario: Other unloads and unrecognized controllers are unchanged
 - **WHEN** the hub is clear, `last_load_slot` names a Box slot, the Box adapter is not the USB adapter, or QIDI's Box controller lacks the traced flow structure
 - **THEN** the vendor unload runs unchanged
+
+#### Scenario: A printer whose managed tree leaves out `box_loaded_slot.cfg`
+- **WHEN** the vendor Box unload runs on a printer whose managed tree leaves out `box_loaded_slot.cfg`
+- **THEN** no slot is recorded for the hub, and the vendor Box unload is unchanged
 
 ### Requirement: Manual QIDI Box slot jog
 On every printer whose managed tree includes `box_slot_jog.cfg`, Valve Oil's configuration SHALL provide a console command that moves one USB QIDI Box slot's filament a requested distance toward the toolhead or back toward the spool regardless of the slot, hub, and toolhead sensors and of saved Box state, and SHALL refuse it while a print is printing or a vendor Box task is moving. It SHALL run while a print is paused and while a vendor Box task is paused at a failed step.
@@ -217,7 +225,7 @@ On every printer whose managed tree includes `box_slot_jog.cfg`, Valve Oil's con
 - **AND** the console reports an error that says to run `FIRMWARE_RESTART` before using the Box
 
 ### Requirement: QIDI Box unload and eject with the nozzle cold
-On every printer whose managed tree includes `box_flow_recovery.cfg`, Valve Oil's configuration SHALL run `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMENT_CONTROL` of a Box slot or the external spool without heating the hotend while no print is running or paused, with `COLD=1` or no `COLD`, when the vendor flow has only heat, cut, unload, and eject steps of the Box or the external spool; `COLD=0` SHALL leave them unchanged. Cold extruder retracts SHALL pass as during a cold cut, and extrusion below `min_extrude_temp` SHALL still be refused.
+Valve Oil's configuration SHALL run `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMENT_CONTROL` of a Box slot or the external spool without heating the hotend while no print is running or paused, with `COLD=1` or no `COLD`, when the vendor flow has only heat, cut, unload, and eject steps of the Box or the external spool; `COLD=0` SHALL leave them unchanged. Cold extruder retracts SHALL pass as during a cold cut, and extrusion below `min_extrude_temp` SHALL still be refused.
 
 #### Scenario: A cold unload or eject
 - **WHEN** a Box slot's unload or eject runs with `COLD=1` or no `COLD`, no print is running or paused, and the nozzle is below `min_extrude_temp`
@@ -244,8 +252,12 @@ On every printer whose managed tree includes `box_flow_recovery.cfg`, Valve Oil'
 - **WHEN** `COLD=1` is given while a print is running or paused
 - **THEN** the command refuses without moving, and the console says why
 
+#### Scenario: A printer whose managed tree leaves out `box_flow_recovery.cfg`
+- **WHEN** a Box slot or the external spool is unloaded or ejected on a printer whose managed tree leaves out `box_flow_recovery.cfg`, as the Q2's does
+- **THEN** the vendor flow runs unchanged and heats the hotend as QIDI's does
+
 ### Requirement: QIDI Box flow stop
-On every printer whose managed tree includes `box_flow_recovery.cfg`, Valve Oil's configuration SHALL let a vendor Box flow stop, from `FLOW_STOP` or the vendor's flow-stop endpoint, end the flow and return without blocking later G-code, SHALL turn the hotend off after stopping a flow only when no print is running or paused, and SHALL leave `FLOW_RETRY` unchanged. A vendor Box flow step that raises an error instead of failing SHALL leave the flow paused on that step, as a failed step does, so `FLOW_RETRY` and `FLOW_STOP` apply.
+Valve Oil's configuration SHALL let a vendor Box flow stop, from `FLOW_STOP` or the vendor's flow-stop endpoint, end the flow and return without blocking later G-code, SHALL turn the hotend off after stopping a flow only when no print is running or paused, and SHALL leave `FLOW_RETRY` unchanged. A vendor Box flow step that raises an error instead of failing SHALL leave the flow paused on that step, as a failed step does, so `FLOW_RETRY` and `FLOW_STOP` apply.
 
 #### Scenario: Stopping a paused flow while idle
 - **WHEN** `FLOW_STOP` runs while a vendor Box flow is paused at a failed step and no print is running or paused
@@ -270,8 +282,12 @@ On every printer whose managed tree includes `box_flow_recovery.cfg`, Valve Oil'
 - **THEN** the flow is paused on that step with the hotend target unchanged, the console says `Step <step> failed. Pausing flow.`, and the error still reaches the command that ran the flow
 - **AND** `FLOW_RETRY` reruns the step and `FLOW_STOP` ends the flow as for any paused flow
 
+#### Scenario: A printer whose managed tree leaves out `box_flow_recovery.cfg`
+- **WHEN** a vendor Box flow is stopped, or one of its steps raises an error on a printer whose managed tree leaves out `box_flow_recovery.cfg`, as the Q2's does
+- **THEN** the vendor's flow stop and step handling are unchanged
+
 ### Requirement: QIDI Box filament stranded between the hub and the toolhead
-On every printer whose managed tree includes `box_flow_recovery.cfg`, when the USB Box hub sensor detects filament, the toolhead filament sensor does not, and no print is running or paused, Valve Oil configuration SHALL make `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMENT_CONTROL` of the hub's slot pull that slot's filament back until the hub sensor clears, without heating the hotend and after stopping a paused vendor Box flow. Whenever neither the vendor command nor this recovery would move filament, the console SHALL say why.
+When the USB Box hub sensor detects filament, the toolhead filament sensor does not, and no print is running or paused, Valve Oil configuration SHALL make `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMENT_CONTROL` of the hub's slot pull that slot's filament back until the hub sensor clears, without heating the hotend and after stopping a paused vendor Box flow. Whenever neither the vendor command nor this recovery would move filament, the console SHALL say why.
 
 #### Scenario: Naming the hub's slot
 - **WHEN** an unload or eject runs in that state
@@ -303,6 +319,10 @@ On every printer whose managed tree includes `box_flow_recovery.cfg`, when the U
 #### Scenario: Prints, loaded toolheads, and unrecognized controllers are unchanged
 - **WHEN** a print is running or paused, the toolhead sensor detects filament, a vendor Box flow is running, the Box adapter is not the USB adapter, or QIDI's Box controller lacks the traced flow structure
 - **THEN** the vendor command runs unchanged, except that an unload with nothing past the hub does not run, as above, and an unload of stranded filament during a print does not run and the console says to resume or cancel the print first
+
+#### Scenario: A printer whose managed tree leaves out `box_flow_recovery.cfg`
+- **WHEN** filament is stranded between the Box hub and the toolhead on a printer whose managed tree leaves out `box_flow_recovery.cfg`, as the Q2's does
+- **THEN** `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMENT_CONTROL` run as the vendor's do, without this recovery
 
 ### Requirement: QIDI Box tool change only during a print
 On every printer whose managed tree includes `box_flow_recovery.cfg`, Valve Oil's configuration SHALL run the vendor tool change, `T_MANAGER` as called by `T0`–`T15`, only while a print is running or paused. Otherwise it SHALL move nothing and the console SHALL say how to load a slot instead. During a print, a vendor tool-change step that raises an error instead of failing SHALL pause the tool-change flow on that step and pause the print, as a failed step does, unless Klipper has shut down.

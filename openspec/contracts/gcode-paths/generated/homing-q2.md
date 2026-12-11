@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/homing-q2.path.json`
 
 Condition: `every G28; O skips axes already homed`
 
-Source: `installer/stock/qidi-q2-defaults/firmwares/01.01.03.02/config/klipper-macros-qd/gcode_macro.cfg:55-60`
+Source: `installer/stock/qidi-q2-defaults/firmwares/01.01.03.04/config/klipper-macros-qd/gcode_macro.cfg:55-60`
 
 Direct visible macro calls in branch slice:
 
@@ -359,6 +359,6 @@ Ordered invariants:
 ## Macro scope
 
 - `config/box.cfg`
-- `installer/stock/qidi-q2-defaults/firmwares/01.01.03.02/config/klipper-macros-qd/*.cfg`
+- `installer/stock/qidi-q2-defaults/firmwares/01.01.03.04/config/klipper-macros-qd/*.cfg`
 - `installer/klipper/macros/*.cfg`
 - `installer/klipper/printers/q2/*.cfg`

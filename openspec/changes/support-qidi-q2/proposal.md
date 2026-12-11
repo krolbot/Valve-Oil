@@ -1,14 +1,15 @@
 ## Why
 
-The installer refuses the QIDI Q2: `installer/package.yaml` `printers:` doesn't declare it. QIDI's Q2 firmware `01.01.03.02` is QIDI's package `QD_Q2_01.01.03.02_20261023_Release.zip`, which `installer/package.yaml` keeps as a restore set. Its `01.01.03.04` is `QD_Q2_01.01.03.04_20261123_Release.zip`, which `installer/package.yaml` pins by size and SHA-256 as the Q2's target firmware.
+The installer refuses the QIDI Q2: `installer/package.yaml` `printers:` doesn't declare it. QIDI's Q2 firmware `01.01.03.04` is QIDI's package `QD_Q2_01.01.03.04_20261123_Release.zip`, which `installer/package.yaml` pins by size and SHA-256 as the Q2's target firmware. QIDI's earlier `01.01.03.02` isn't on the project's Q2 package mirror, which every listed firmware's restore set comes from, so Valve Oil doesn't support it.
 
 The Q2 differs from the other printers in ways the installer and the common macros assumed away. Its stock configuration keeps QIDI's Q2 macros in `klipper-macros-qd/gcode_macro.cfg` (KAMP's in `KAMP_Settings.cfg`) and lacks the macro library the other printers ship, so names the common macros and slicer packs call don't exist on it. Its USB Box and mainboard firmware are lines no Valve Oil image is built from, while its toolhead board carries the Max 4's THR image. Its touchscreen is 480x272, which none of the installer's screens are drawn for, and too small for a shrunk QR code to scan. QIDI caps its chamber at 65 °C, below the heater's `max_temp`. `openspec/observations/qidi-platform.md` (QIDI Q2) records the evidence.
 
-This change adds Q2 `01.01.03.02` and `01.01.03.04` support and lists what only a running Q2 can settle.
+This change adds Q2 `01.01.03.04` support and lists what only a running Q2 can settle.
 
 ## What Changes
 
-- Admit Q2 `q2-01.01.03.02` and `q2-01.01.03.04`, each with its own stock snapshot and `homing.py` source-patch variant, and both with the Q2's guarded-patch variants and the macro folder `installer/klipper/printers/q2/`. Its firmware keys carry the `q2-` prefix, and the SOC file prefix `QD_Q2_SOC_` picks it. A Q2 on `01.01.03.02` is first updated to `01.01.03.04`.
+- Admit Q2 `q2-01.01.03.04`, with its stock snapshot, `homing.py` source-patch variant, the Q2's guarded-patch variants, and the macro folder `installer/klipper/printers/q2/`. Its firmware keys carry the `q2-` prefix, and the SOC file prefix `QD_Q2_SOC_` picks it.
+- On every printer, refuse a firmware the release doesn't list on a printer it knows by its SOC file name, such as a Q2 on `01.01.03.02`, by naming the printer, its firmware, and the firmware the release supports there, and, when the firmware is older than the target, saying to update with QIDI's own update first. The USB installer's screen says the same, and an automatic update or **Update now** whose installer stops on it reports that refusal instead of `Latest installer failed.`
 - Let a printer leave common macro files out of its installed tree (`omit_common_macros`). The Q2 leaves out the Box flow recovery, turning spools while the Box heats, and the cold cut until they are checked against the Q2's Box code.
 - Run the sweeping resonance test on the Q2. Replace QIDI's Q2 `SHAPER_CALIBRATE` with one that keeps its 20 to 150 Hz range at 130 mm/s² per Hz instead of 150, so the test stays within the Q2's `max_accel` of 20000.
 - Add a Q2 compatibility file that defines the stock macro names the common macros, the slicer packs, and QIDI's own Q2 macros call and the Q2's stock configuration lacks.
@@ -25,7 +26,7 @@ This change adds Q2 `01.01.03.02` and `01.01.03.04` support and lists what only 
 - Add Q2 OrcaSlicer and QIDI Studio packs and a Q2 start-print contract.
 - Run privileged steps through QIDI's second account `mks` (`su mks -c 'sudo -S -p "" …'`, its password on stdin for `su` and again for `sudo`) on a printer where `sudo` refuses the printer user outright and `mks` exists, as on the Q2. The password is QIDI's public default for `mks`, `makerbase`, as `qiditech` is for `qidi`; a run that can ask asks once if it is refused, and one that can't fails where it needs root. A run that Valve Oil's services start as root through `systemd-run` needs neither account's password, as on the other printers; the reboot unit the services schedule runs as the printer user and uses the default. Elsewhere every privileged command line and its input are unchanged, and `su` is never tried.
 - Check the printer user's password with `su` in Valve Oil UI's **Settings → Password** and SSH console where `sudo` refuses that user, as on the Q2.
-- Patch QIDI's Q2 touchscreen app, `qidiclient`, on `01.01.03.02` and `01.01.03.04` as on the other printers.
+- Patch QIDI's Q2 touchscreen app, `qidiclient`, on `01.01.03.04` as on the other printers.
 - Install Shake&Tune on the Q2, where its belt comparison and input shaper test lower `ACCEL_PER_HZ` to 147, as on the Plus 5.
 - Load the ZeroTier add-on's `tun` module on the Q2's kernel as well, one boot at a time: after a boot that loaded it without ZeroTier coming online on a network within an hour, ZeroTier isn't started until its load-attempt file is deleted.
 - Update the operator docs, the README's supported printers, and the changelog. The version number is left to the maintainer.
@@ -38,7 +39,7 @@ None.
 
 ### Modified Capabilities
 
-- `installer-lifecycle`: Q2 admission and baseline; common macro files a printer omits; a shared preflight that every printer passes; Box firmware only where it is managed; the USB installer and screens on 800x480 screens and shrunk on the Q2's 480x272 one; the boot logo and boot animation shrunk on the Q2; the ZeroTier add-on's `tun` module tried one boot at a time on the Q2's kernel.
+- `installer-lifecycle`: Q2 admission and baseline; a refusal that says what to do on a known printer's unlisted firmware; common macro files a printer omits; a shared preflight that every printer passes; Box firmware only where it is managed; the USB installer and screens on 800x480 screens and shrunk on the Q2's 480x272 one; the boot logo and boot animation shrunk on the Q2; the ZeroTier add-on's `tun` module tried one boot at a time on the Q2's kernel.
 - `qidi-firmware-updates`: USB Boxes managed per printer; Q2 boards; `box.cfg` in the Q2's layout on a Q2.
 - `qidi-box-config`: the Q2's app hands `box.cfg` and `MCU_ID.cfg` to the Box monitor, which writes `box.cfg` in the Q2's layout.
 - `firmware-artifacts`: the `02.02.01.08` THR build also serves the Q2.
@@ -49,7 +50,7 @@ None.
 ## Impact
 
 - `installer/package.yaml`, `installer/supported_upgrade_sources.yaml`, a new `installer/stock/qidi-q2-defaults/`, and `installer/klipper/printers/q2/`.
-- Installer runtime: `addons.py`, `qidiclient_firmware_popup.py`, `sudo.py`, `messages.py`, `firmware_update.py`, `addons_cli.py`, `boot_logo.py`, `manifest.py`, `models.py`, `mirror.py`, `preflight.py`, `postflight.py`, `runner.py`, `legacy_manual_install.py`, `board_images.py`, `board_firmware.py`, `box_firmware.py`, `mainboard_firmware.py`, `box_enablement.py`, `install_flow.py`, `usb_install.py`, `update_screen.py`, `remote_screen.py`, `system_optimizations.py`, `touch_ui.py`, `installer/usb/launch.sh`, and the boot animation player `installer/system/vo_boot_animation.py`.
+- Installer runtime: `addons.py`, `qidiclient_firmware_popup.py`, `sudo.py`, `messages.py`, `errors.py`, `firmware.py`, `auto_update.py`, `cli.py`, `firmware_update.py`, `addons_cli.py`, `boot_logo.py`, `manifest.py`, `models.py`, `mirror.py`, `preflight.py`, `postflight.py`, `runner.py`, `legacy_manual_install.py`, `board_images.py`, `board_firmware.py`, `box_firmware.py`, `mainboard_firmware.py`, `box_enablement.py`, `install_flow.py`, `usb_install.py`, `update_screen.py`, `remote_screen.py`, `system_optimizations.py`, `touch_ui.py`, `installer/usb/launch.sh`, and the boot animation player `installer/system/vo_boot_animation.py`.
 - Common macros `cancel.cfg`, `filament.cfg`, `heaters.cfg`, `kinematics.cfg`, and `start_end.cfg`, and `bed_soak.py`.
 - Klipper extras `shaketune.py`.
 - `rust/`: the VO screen (`vo-screen`), `vo-common`, and `vo-services`' `ssh_console`, `remote_screen`, `status`, and `qidi_agent`.
@@ -59,4 +60,4 @@ None.
 - Lifecycle, matrix, contract, call-graph, USB, screen, and compatibility tests.
 - `docs/`, `firmware/` docs, and the platform observations; `README.md` and `CHANGELOG.md`.
 - `.github/ISSUE_TEMPLATE/` and `DEVELOPMENT.md`.
-- On the Max 4, Plus 5, and Smart 5: the boot logo write record and undo, the trimmed shared preflight, and the reboot advice that leaves out zram where the kernel can't run it.
+- On the Max 4, Plus 5, and Smart 5: the boot logo write record and undo, the trimmed shared preflight, the reboot advice that leaves out zram where the kernel can't run it, and the refusal of a firmware the release doesn't list, which now names the firmware to update to with QIDI's update and reaches the owner from an automatic update too.

@@ -423,7 +423,7 @@ class InstallChoiceTests(unittest.TestCase):
         # The Q2's entry (vo_screen_default: qidi): with nothing recorded, an install or an update left unanswered
         # keeps QIDI's app; an answer, a flag, or a recorded choice still decides.
         self.paths.firmware_manifest_path.write_text(
-            json.dumps({"SOC": {"version": "01.01.03.02", "file": "QD_Q2_SOC_01.01.03.02.deb"}}), encoding="utf-8")
+            json.dumps({"SOC": {"version": "01.01.03.04", "file": "QD_Q2_SOC_01.01.03.04.deb"}}), encoding="utf-8")
         answers, choice = install_flow.Answers, install_flow.screen_choice
         q2 = update_screen.Geometry(480, 272, 4, ((16, 8), (8, 8), (0, 8)), 480 * 4, 0)
         with mock.patch.object(update_screen, "read_geometry", return_value=q2):
@@ -446,7 +446,7 @@ class InstallChoiceTests(unittest.TestCase):
     def test_a_record_that_cant_be_read_is_replaced_by_the_printers_default(self):
         # The VO screen's start check takes an unreadable record as a choice of the VO screen, which no one made.
         self.paths.firmware_manifest_path.write_text(
-            json.dumps({"SOC": {"version": "01.01.03.02", "file": "QD_Q2_SOC_01.01.03.02.deb"}}), encoding="utf-8")
+            json.dumps({"SOC": {"version": "01.01.03.04", "file": "QD_Q2_SOC_01.01.03.04.deb"}}), encoding="utf-8")
         q2 = update_screen.Geometry(480, 272, 4, ((16, 8), (8, 8), (0, 8)), 480 * 4, 0)
         touchscreen.choice_path(self.paths.printer_data_root).write_text("{", encoding="utf-8")
         with mock.patch.object(update_screen, "read_geometry", return_value=q2):

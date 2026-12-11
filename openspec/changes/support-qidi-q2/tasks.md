@@ -1,6 +1,6 @@
 ## 1. From QIDI's package and a Q2's stock files
 
-- [x] 1.1 Add `installer/stock/qidi-q2-defaults/firmwares/01.01.03.02/` from config files read from a Q2 running QIDI's `01.01.03.02` package (`QD_Q2_01.01.03.02_20261023_Release.zip`, SHA-256 `b42f83d0e1bbc002e62db6276c2a5739fb3343522ee071829ff8c5f56f7f2fcb`, 245,739,996 bytes), whose package files on that printer match QIDI's zip byte for byte. Keep QIDI's CRLF line endings and redact only copyright e-mail addresses.
+- [x] 1.1 Read config files from a Q2 running QIDI's `01.01.03.02` package (`QD_Q2_01.01.03.02_20261023_Release.zip`, SHA-256 `b42f83d0e1bbc002e62db6276c2a5739fb3343522ee071829ff8c5f56f7f2fcb`, 245,739,996 bytes), whose package files on that printer match QIDI's zip byte for byte, and record what they show in the platform observations. No `01.01.03.02` snapshot is kept, since the project's Q2 package mirror holds no `01.01.03.02` release for its restore set, and the Q2 is supported on `01.01.03.04` only.
 - [x] 1.2 Let a printer omit common macro files from its tree, and drop them from the files it requires.
 - [x] 1.3 Trim the shared preflight to `printer.cfg`, `[save_variables]`, and `[include klipper-macros-qd/*.cfg]`.
 - [x] 1.4 Read the paused state's name from the printer profile and the resume temperature from `etemp` where stock `RESUME_PRINT` keeps it there.
@@ -19,7 +19,8 @@
 - [x] 1.17 Install the sweeping resonance test on the Q2, with QIDI's `SHAPER_CALIBRATE` replaced by one at 130 mm/s² per Hz.
 - [x] 1.18 Write the boot logo into a Q2 boot partition whose logos are 480x272, shrunk as the install screens are, and play the boot animation shrunk on a 480x272 framebuffer.
 - [x] 1.19 Undo a boot partition write that fails, keep a pending record while one can't be undone, recover from it on the next install or uninstall, and pin boot images whose logos carry hashes to reviewed stock images.
-- [x] 1.20 Use the existing `installer/stock/qidi-q2-defaults/firmwares/01.01.03.04/` snapshot of QIDI's `01.01.03.04` package (`QD_Q2_01.01.03.04_20261123_Release.zip`, SHA-256 `fef2290a30f7d19cb725f182829b05698a7c15c9e08ad0d762ccc69f610507bd`, 242,617,367 bytes), admit `q2-01.01.03.04` with its variants, and make it the Q2's target firmware, updated to from `01.01.03.02`.
+- [x] 1.20 Use the existing `installer/stock/qidi-q2-defaults/firmwares/01.01.03.04/` snapshot of QIDI's `01.01.03.04` package (`QD_Q2_01.01.03.04_20261123_Release.zip`, SHA-256 `fef2290a30f7d19cb725f182829b05698a7c15c9e08ad0d762ccc69f610507bd`, 242,617,367 bytes), admit `q2-01.01.03.04` with its variants, and make it the Q2's target firmware.
+- [x] 1.21 On every printer, refuse a firmware the release doesn't list on a printer it knows by its SOC file name by naming the firmware it runs and the firmware the release supports there, and on an older one, saying to update with QIDI's update first. Show it on the USB installer's screen, and report it from an automatic update or **Update now** whose installer stops on it.
 
 ## 2. On a Q2 on stock configuration
 
@@ -30,8 +31,8 @@
 ## 3. Admission and validation
 
 - [x] 3.1 Run the installer core tests, the known-versions check, the slicer macro check, and the start-print contract check.
-- [ ] 3.2 Run `openspec validate --all --strict`.
-- [ ] 3.3 Run the bundle smoke test.
+- [x] 3.2 Run `openspec validate --all --strict`.
+- [x] 3.3 Run the bundle smoke test.
 - [x] 3.4 Flash the THR of a Q2 on `01.01.03.02` and verify readback and input shaper calibration afterwards.
 - [x] 3.5 Run the THR restore procedure on a Q2.
 - [x] 3.6 Install on a Q2 on `01.01.03.02`. Confirm admission, guarded patches, and homing.
@@ -49,3 +50,4 @@
 - [x] 3.18 Run the QIDI firmware update from `01.01.03.02` to `01.01.03.04` on a Q2.
 - [ ] 3.19 Exercise automatic updates and Update now on a Q2.
 - [ ] 3.20 On a Q2, check a boot logo write that fails and is undone or put back by the next run.
+- [ ] 3.21 On a Q2 on `01.01.03.02`, check that an install over SSH and from a USB drive installs nothing and says to update to `01.01.03.04` with QIDI's update first.

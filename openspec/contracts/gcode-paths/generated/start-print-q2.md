@@ -820,6 +820,6 @@ Forbidden patterns:
 ## Macro scope
 
 - `config/box.cfg`
-- `installer/stock/qidi-q2-defaults/firmwares/01.01.03.02/config/klipper-macros-qd/*.cfg`
+- `installer/stock/qidi-q2-defaults/firmwares/01.01.03.04/config/klipper-macros-qd/*.cfg`
 - `installer/klipper/macros/*.cfg`
 - `installer/klipper/printers/q2/*.cfg`

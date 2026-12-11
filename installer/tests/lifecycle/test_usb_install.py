@@ -334,6 +334,34 @@ class UsbInstallTests(unittest.TestCase):
         name, fields = self.ui.screens[-1]
         self.assertEqual((name, fields["qr_url"]), ("board_not_supported", "https://example.invalid/issue"))
 
+    def test_older_firmware_on_a_known_printer_says_to_update_qidis_firmware_first(self):
+        # The installer updates QIDI's firmware only from the versions it lists, and the drive carries no QIDI files
+        # for others. A Q2 on QIDI's 01.01.03.02 is told to update to 01.01.03.04 with QIDI's own update, then run the
+        # drive again, whether QIDI's Offline Update emptied its update folder or not, and nothing runs.
+        q2 = MANIFEST.printer_for_firmware("q2-01.01.03.04")
+        for emptied in (False, True):
+            with self.subTest(emptied=emptied), \
+                    mock.patch("installer.runtime.update_folder.installed_firmware", return_value=(q2, "01.01.03.02")), \
+                    mock.patch("installer.runtime.update_folder.restore_sets", return_value=[]):
+                session = self.session(["back_to_qidi"])
+                if emptied:
+                    session.paths.firmware_manifest_path.unlink()
+                else:
+                    session.paths.firmware_manifest_path.write_text(
+                        '{"SOC": {"version": "01.01.03.02", "file": "QD_Q2_SOC_01.01.03.02_20261023.deb"}}',
+                        encoding="utf-8")
+                self.assertEqual(session.loop(), usb_install.QUIT)
+                name, fields = self.ui.screens[-1]
+                self.assertEqual((name, fields["title"]), ("unsupported", "Update QIDI's firmware first"))
+                rows = dict(fields["rows"])
+                self.assertEqual((rows["This printer"], rows[f"Valve Oil {MANIFEST.package.version}"]),
+                                 ("QIDI firmware 01.01.03.02", "Supports 01.01.03.04"))
+                self.assertIn("Update the printer to QIDI firmware 01.01.03.04 with QIDI's update on its touchscreen "
+                              "first", fields["text"])
+                self.assertEqual("Offline Update emptied" in fields["text"], emptied)
+                self.assertIn("This QIDI Q2 runs QIDI firmware 01.01.03.02.", self.log.read_text(encoding="utf-8"))
+                self.assertEqual(self.calls, [])
+
     def test_a_first_screen_drawn_without_its_buttons_ends_the_session_before_anything_runs(self):
         for drawn in (False, True):
             with self.subTest(drawn=drawn):

@@ -50,8 +50,8 @@ BMP_HEADER = 54
 # A resource entry's SHA-1 of its data, in a 32-byte field, and the hash's size, 20, or 0 with no hash.
 HASH_AT, HASH_SIZE_AT = 224, 256
 SCREEN = (800, 480)
-# The sha256 of each boot image with hashed logo entries that Valve Oil has checked: the one shipped on a Q2 with QIDI
-# firmware 01.01.03.02. A Q2 whose factory image differs is left alone.
+# The sha256 of each boot image with hashed logo entries that Valve Oil has checked, the boot image of Q2s that shipped
+# with QIDI firmware 01.01.03.02. A Q2 whose factory image differs is left alone.
 REVIEWED_HASHED_IMAGES = frozenset({"d1102d3eb5d55501efd153c561c9a9fa872ef5e1566dadd88487ea374410cf4c"})
 WRITE_ERRORS = (InstallerError, OSError, subprocess.SubprocessError)
 # Stored logo sizes: the Max 4's landscape, the Plus 5's portrait, and the Q2's, which holds SCREEN shrunk.

@@ -196,7 +196,6 @@ printers:
       - "box_spool_roll.cfg"
       - "cold_cut.cfg"
     firmware:
-      - "q2-01.01.03.02"
       - "q2-01.01.03.04"
     target_firmware:
       version: "q2-01.01.03.04"
@@ -209,19 +208,8 @@ printers:
       sha256: fef2290a30f7d19cb725f182829b05698a7c15c9e08ad0d762ccc69f610507bd
       size: 242617367
       boards: {mcu: "02.01.01.09", thr: "02.02.01.08", box: "02.03.01.13"}
-      update_from:
-        "q2-01.01.03.02": {mcu: "02.01.01.09", thr: "02.02.01.08", box: "02.03.01.13"}
+      update_from: {}
     restore_sets:
-      "01.01.03.02":
-        release: qidi-q2-firmware-01.01.03.02-b42f83d0e1bbc002e62db6276c2a5739fb3343522ee071829ff8c5f56f7f2fcb
-        archive: QD_Q2_01.01.03.02_20261023_Release.zip
-        files:
-          firmware_manifest.json: {size: 612, sha256: 26e6287ae831cd3c1874d8fefcd7d298b75d9f67c2840f6d4ec25f0e030a618f}
-          QD_Q2_BOX485_02.04.01.01_20261010.bin: {size: 49893, sha256: 53bf49f5250d95dd9dc0e4039feb43013502e3d3278b82c1c301b5d73e6db7f1}
-          QD_Q2_BOX_02.03.01.13_20251127.bin: {size: 33776, sha256: c09aa5e0a07161f197c597571d96a48ac1cfb3f19a3758576b3428547a424ba9}
-          QD_Q2_BUFFER_02.05.01.01_20261010.bin: {size: 8516, sha256: ef08f7450a14b91b21283eb8dcbb36aafa5fe94aa2ed4a7fa809dad3298e781f}
-          QD_Q2_MCU_02.01.01.09_20260303.bin: {size: 40388, sha256: c31c4c7d0980e73acdd675e6954218ceb473c2ec48499bcbe5c6d4bb78e7f62f}
-          QD_Q2_THR_02.02.01.08_20260303.bin: {size: 35056, sha256: 1d34b4b0142f2a2047f08c2fae59d827bcee0adbd1563b4bd1de311dff8b2d62}
       "01.01.03.04":
         release: qidi-q2-firmware-01.01.03.04-fef2290a30f7d19cb725f182829b05698a7c15c9e08ad0d762ccc69f610507bd
         archive: QD_Q2_01.01.03.04_20261123_Release.zip
@@ -532,9 +520,6 @@ install:
           expected_sha256: "9c2d0a479f0fc43e1ec2234e1357e6a19b9d9dadff7fcbd3f85a0d2bf3f9b00f"
           desired_sha256: "0419d86046b771bdb482a29f862e59518e03dcfa7b8af150b9003190ef474bf3"
         # The Q2 ships the Max 4 01.01.06.04 homing.py.
-        - firmware: "q2-01.01.03.02"
-          expected_sha256: "ff0439f8b9e702537f66c16508f7b0a137b27cff51eb653aa951172d3e5184a0"
-          desired_sha256: "b6e823c7ae1071487c5fe24046ba5b07a40d9acb7886d49fc5a1b3a8a9e6d2b7"
         - firmware: "q2-01.01.03.04"
           expected_sha256: "ff0439f8b9e702537f66c16508f7b0a137b27cff51eb653aa951172d3e5184a0"
           desired_sha256: "b6e823c7ae1071487c5fe24046ba5b07a40d9acb7886d49fc5a1b3a8a9e6d2b7"
@@ -691,7 +676,7 @@ patches:
           desired: "400"
           maximum: "400"
         # Measured on a Q2: no step lost at 300, 400, or 500 mm/s, and the mesh at 500 matched QIDI's.
-        - firmwares: ["q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["q2-01.01.03.04"]
           expected: "150"
           desired: "500"
           maximum: "500"
@@ -713,7 +698,7 @@ patches:
           desired: "400"
           maximum: "400"
         # Measured on a Q2: no step lost at 300, 400, or 500 mm/s, and the mesh at 500 matched QIDI's.
-        - firmwares: ["q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["q2-01.01.03.04"]
           expected: "100"
           desired: "500"
           maximum: "500"
@@ -727,7 +712,7 @@ patches:
           expected: "CANCEL_PRINT"
           desired: "VO_CANCEL_PRINT_ON_ERROR"
         - firmwares: ["01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01", "01.01.02.02", "smart5-01.01.02.01",
-                      "q2-01.01.03.02", "q2-01.01.03.04"]
+                      "q2-01.01.03.04"]
           expected: "CANCEL_PRINT"
           desired: "VO_CANCEL_PRINT_ON_ERROR"
 
@@ -740,7 +725,7 @@ patches:
           expected: "0.0015"
           desired: "0.00075"
         - firmwares: ["01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01", "01.01.02.02", "smart5-01.01.02.01",
-                      "q2-01.01.03.02", "q2-01.01.03.04"]
+                      "q2-01.01.03.04"]
           expected: "0.0005"
           desired: "0.00075"
 
@@ -750,7 +735,7 @@ patches:
       section: "controller_fan board_fan"
       option: "stepper"
       variants:
-        - firmwares: ["01.01.02.01", "01.01.02.02", "q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["01.01.02.01", "01.01.02.02", "q2-01.01.03.04"]
           expected: "stepper_z,stepper_z1"
           desired: "stepper_x,stepper_y,stepper_z,stepper_z1"
 
@@ -776,7 +761,7 @@ patches:
           expected: "True"
           desired: "False"
         - firmwares: ["01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01", "01.01.02.02", "smart5-01.01.02.01",
-                      "q2-01.01.03.02", "q2-01.01.03.04"]
+                      "q2-01.01.03.04"]
           expected: "True"
           desired: "False"
 
@@ -889,7 +874,7 @@ patches:
       option: "custom_flags"
       variants:
         - firmwares: ["01.01.06.03", "01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01", "01.01.02.02", "smart5-01.01.02.01",
-                      "q2-01.01.03.02", "q2-01.01.03.04"]
+                      "q2-01.01.03.04"]
           expected: "__VO_OPTION_ABSENT__"
           desired: "--slowdown"
 
@@ -904,7 +889,7 @@ patches:
           expected_normalized_sha256: "82ddb60dd79950a1b0e551295aca9c3c05cd3f4f0ed77ac2888d4faf18c724a8"
         - firmwares: ["01.01.07.01", "01.01.07.02"]
           expected_normalized_sha256: "4466d08166d675b207e2256e4072b1b79ca5b3d83b07a272efc2bef4d41ab4cc"
-        - firmwares: ["01.01.02.01", "01.01.02.02", "smart5-01.01.02.01", "q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["01.01.02.01", "01.01.02.02", "smart5-01.01.02.01", "q2-01.01.03.04"]
           expected_normalized_sha256: "171e3cdbbb8f049a2c1aa43a7ad0176e8a5027ba0c51c8acbf95794a13877112"
 
     - id: pause_resume_cancel_resume
@@ -1013,70 +998,70 @@ patches:
       file: "config/klipper-macros-qd/gcode_macro.cfg"
       section: "gcode_macro RESUME"
       variants:
-        - firmwares: ["q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["q2-01.01.03.04"]
           expected_normalized_sha256: "cdb356171ea9cd3fb2f0bbe5130c3785c4ab45181f791437efe1a347d6012544"
 
     - id: gcode_macro_cut_filament_1
       file: "config/klipper-macros-qd/gcode_macro.cfg"
       section: "gcode_macro CUT_FILAMENT_1"
       variants:
-        - firmwares: ["q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["q2-01.01.03.04"]
           expected_normalized_sha256: "c26b079766d8328ef891cf5a11fd9c7368597bdc745fa924436d549e23991ac7"
 
     - id: gcode_macro_move_to_trash
       file: "config/klipper-macros-qd/gcode_macro.cfg"
       section: "gcode_macro MOVE_TO_TRASH"
       variants:
-        - firmwares: ["q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["q2-01.01.03.04"]
           expected_normalized_sha256: "7a7e5aa0c05e2431a848e0bbcc18898eb3204ea138b1b9b1c6dc22e936f4ccf6"
 
     - id: gcode_macro_m106
       file: "config/klipper-macros-qd/gcode_macro.cfg"
       section: "gcode_macro M106"
       variants:
-        - firmwares: ["q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["q2-01.01.03.04"]
           expected_normalized_sha256: "563d6fa9392df4e688d3c547bc9eeb4d5405ff70652d8bfd021f8e8ada9643cf"
 
     - id: gcode_macro_homing_override
       file: "config/klipper-macros-qd/gcode_macro.cfg"
       section: "homing_override"
       variants:
-        - firmwares: ["q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["q2-01.01.03.04"]
           expected_normalized_sha256: "54045849f5a28552d404c0124e68b1f1496c88209279fb32bddbb086883735f0"
 
     - id: gcode_macro_save_zoffset
       file: "config/klipper-macros-qd/gcode_macro.cfg"
       section: "gcode_macro save_zoffset"
       variants:
-        - firmwares: ["q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["q2-01.01.03.04"]
           expected_normalized_sha256: "7d584210393fcd2bff8acf70ba630369f6600aaf34f3d135bff6c8dad3ab4345"
 
     - id: gcode_macro_set_zoffset
       file: "config/klipper-macros-qd/gcode_macro.cfg"
       section: "gcode_macro set_zoffset"
       variants:
-        - firmwares: ["q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["q2-01.01.03.04"]
           expected_normalized_sha256: "d5208feb0de62cfe9d75a8a32ae57be255cba071e42daa4aa92c95c4d859cdc8"
 
     - id: gcode_macro_pause
       file: "config/klipper-macros-qd/gcode_macro.cfg"
       section: "gcode_macro PAUSE"
       variants:
-        - firmwares: ["q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["q2-01.01.03.04"]
           expected_normalized_sha256: "0a59f842b9e45f0dc2c6a7e2d847027514940aca19d0c5b9add254c60801f623"
 
     - id: gcode_macro_cancel_print
       file: "config/klipper-macros-qd/gcode_macro.cfg"
       section: "gcode_macro CANCEL_PRINT"
       variants:
-        - firmwares: ["q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["q2-01.01.03.04"]
           expected_normalized_sha256: "9904e0c6e73ce562e83b1b2377107f0567a5b50ef8b732c324d0f9793c76aa0b"
 
     - id: gcode_macro_m107
       file: "config/klipper-macros-qd/gcode_macro.cfg"
       section: "gcode_macro M107"
       variants:
-        - firmwares: ["q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["q2-01.01.03.04"]
           expected_normalized_sha256: "ae9cded70775f7b20903d3d6b43d12bfb0c7d26a6241643a38243d8e64b74885"
 
     # Valve Oil's M84 (vo-macros/kinematics.cfg) runs M84.1, which turns off every stepper that QIDI's Q2 M84 then
@@ -1085,7 +1070,7 @@ patches:
       file: "config/klipper-macros-qd/gcode_macro.cfg"
       section: "gcode_macro M84"
       variants:
-        - firmwares: ["q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["q2-01.01.03.04"]
           expected_normalized_sha256: "9578a30315685ffcb412964c140cd261abc09b7ffc759cac95ae0a8e802f010d"
 
     # QIDI's Q2 lazy home sends a bare G28.6245197, a full home, when every axis asked for is homed.
@@ -1093,7 +1078,7 @@ patches:
       file: "config/klipper-macros-qd/gcode_macro.cfg"
       section: "gcode_macro _lazy_home_inner"
       variants:
-        - firmwares: ["q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["q2-01.01.03.04"]
           expected_normalized_sha256: "152cdbbb9da379351bd923484dd8c8baa475275650488e8fc8a5e4c05f10fba8"
 
     # Valve Oil's Q2 SHAPER_CALIBRATE (vo-macros/stock_compat.cfg) shakes less hard, within the Q2's max_accel.
@@ -1101,7 +1086,7 @@ patches:
       file: "config/klipper-macros-qd/gcode_macro.cfg"
       section: "gcode_macro SHAPER_CALIBRATE"
       variants:
-        - firmwares: ["q2-01.01.03.02", "q2-01.01.03.04"]
+        - firmwares: ["q2-01.01.03.04"]
           expected_normalized_sha256: "b64e0a065a7313762fee2249b5c3ad5c448d6421eda4e96e825788d182757768"
 
 postflight:

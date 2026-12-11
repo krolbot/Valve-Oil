@@ -31,22 +31,18 @@ sys.modules.setdefault("greenlet", types.SimpleNamespace(getcurrent=lambda: None
 ROOT = Path(__file__).resolve().parents[3]
 EXTRAS = ROOT / "installer" / "klipper" / "extras"
 Q2 = json.loads((ROOT / "installer" / "tests" / "fixtures" / "qidi_box" / "q2.json").read_text(encoding="utf-8"))
+# Each file's SHA-256 on QIDI firmware 01.01.03.04. The fixture was recorded on a Q2 with 01.01.03.02, so the files
+# 01.01.03.04 changed replace those builds. The names it lists are the earlier builds'.
+Q2_SHA256 = {**Q2["sha256"], **Q2["sha256_01.01.03.04"]}
 
 LINK_STATS = tuple("mcu mcu_box1.last_stats." + field for field in (
     "bytes_retransmit", "bytes_invalid", "send_seq", "receive_seq", "retransmit_seq", "ready_bytes",
     "upcoming_bytes", "rto", "srtt", "rttvar", "mcu_awake", "freq", "adj"))
 
-# The Q2's touchscreen app builds: QIDI's SHA-256, size, site count, the agent and box_count sites, the Box detector and
-# MCU_ID.cfg sites, and the patched and blocked forms, then the earlier ones: those that left the Box detector and
-# MCU_ID.cfg to the app, and on 01.01.03.02 before them those of the pop-up-only patch.
+# The Q2's touchscreen app build: QIDI's SHA-256, size, site count, the agent and box_count sites, the Box detector and
+# MCU_ID.cfg sites, and the patched and blocked forms, then the earlier ones that left the Box detector and MCU_ID.cfg
+# to the app.
 Q2_APPS = (
-    ("c222bb9c77df6fe714e974f915834841be96c291bb75d44cd6f4d371e174f423", 91597520, 47, 0x555D200, 0x25CAD0,
-     (0x263F50, 0x25D0F0), ("f818c211b773b45a0af35fdc6e64930a0df68aaa9fb8f890c416ff80671b842b",
-                            "c166fc703dbd1dabea0a7ccffefd1b54fbe9ab690a466edabfa5a701aed64a65",
-                            "efc4f97012ce2ce1f90d54cf7bfec616907a7f48e33fe892b51aa90712bcee76",
-                            "3e1dc9e620365413dd792a0ec57c87b1de14f3b728b9bb99806b8355e041fbc3",
-                            "555dfab27edcb6767c8d617334a9c61f0114cf8660435fb1624d146a9d103a4f",
-                            "fb26ca73c08987af176b09a7bce27f5bb5ba3514877e50fdc4acf39e5aa11acb")),
     ("17f28862359a06855fee1f3e542b335663e162d799153f9086f4c1cc366582d0", 91630936, 45, 0x5563048, 0x25FE90,
      (0x267310, 0x2604B0), ("dc787fa9790b87f188b4b8b099f63cb4c1767e2e52ac41e81f00557333585f10",
                             "fad4eebaba89592547018a1a72fa922d5cfbd02ad410a43bed8cf315f9696c6e",
@@ -247,7 +243,7 @@ class Q2BoxNamesTest(unittest.TestCase):
                 self.assertIn(name, objects)
         # Recorded with Valve Oil installed: the feed motion module stays off on this stepper build.
         self.assertIn("vo_box_feed_motion", objects)
-        self.assertNotIn(Q2["sha256"]["box_stepper.so"], motion.KNOWN_BUILDS)
+        self.assertNotIn(Q2_SHA256["box_stepper.so"], motion.KNOWN_BUILDS)
 
     def test_box_watch_has_no_auto_feed_or_feed_motion_to_watch_on_the_q2(self) -> None:
         watch = load_extra("box_watch")
@@ -274,7 +270,7 @@ class Q2BoxNamesTest(unittest.TestCase):
         self.assertIn("heater_generic heater_box1", Q2["objects"])
         # On the Q2, PRINT_END and DISABLE_BOX_HEATER are the commands wrapped; nothing defines _KM_IDLE_TIMEOUT,
         # which QIDI's idle G-code names, so it isn't wrapped there.
-        stock = ROOT / "installer" / "stock" / "qidi-q2-defaults" / "firmwares" / "01.01.03.02" / "config"
+        stock = ROOT / "installer" / "stock" / "qidi-q2-defaults" / "firmwares" / "01.01.03.04" / "config"
         tree = [stock, ROOT / "installer" / "klipper" / "macros", ROOT / "installer" / "klipper" / "printers" / "q2"]
         macros = {line.strip()[len("[gcode_macro "):-1].strip().upper()
                   for folder in tree for path in folder.rglob("*.cfg")
@@ -309,26 +305,26 @@ class Q2BoxNamesTest(unittest.TestCase):
         for name in ("box_extras.so", "box2base.so", "box_stepper.so", "multi_color_controller.so",
                      "box485_multicolor.so", "aht20_f.so", "save_variables.py"):
             with self.subTest(file=name):
-                self.assertRegex(Q2["sha256"][name], r"\A[0-9a-f]{64}\Z")
+                self.assertRegex(Q2_SHA256[name], r"\A[0-9a-f]{64}\Z")
 
     def test_q2_controller_build_gets_the_external_wipe_fix(self) -> None:
         recovery = load_extra("box_flow_recovery")
-        self.assertIn(Q2["sha256"]["multi_color_controller.so"], recovery.EXTERNAL_WIPE_FALSE_BUILDS)
+        self.assertIn(Q2_SHA256["multi_color_controller.so"], recovery.EXTERNAL_WIPE_FALSE_BUILDS)
 
     def test_box_feed_motion_leaves_the_q2_stepper_build_alone(self) -> None:
         motion = load_extra("box_feed_motion")
-        self.assertNotIn(Q2["sha256"]["box_stepper.so"], motion.KNOWN_BUILDS)
+        self.assertNotIn(Q2_SHA256["box_stepper.so"], motion.KNOWN_BUILDS)
 
     def test_q2_chelper_library_is_the_reviewed_build(self) -> None:
         # Read on a Q2 with Valve Oil installed: its klippy/chelper sources and __init__.py are upstream ca815f52c
         # and its compiler and C library packages are the ones the rebuild uses, so QIDI's library is the stock one.
         from installer.runtime import klipper_chelper
         (stock,) = klipper_chelper.BUILDS
-        self.assertEqual(klipper_chelper.stock_sha256(Q2["sha256"]["c_helper.so"]), stock)
+        self.assertEqual(klipper_chelper.stock_sha256(Q2_SHA256["c_helper.so"]), stock)
 
     def test_touchscreen_app_patch_has_the_q2_builds(self) -> None:
         from installer.runtime import qidiclient_firmware_popup as popup
-        self.assertEqual(Q2_APPS[0][0], Q2["sha256"]["qidiclient"])
+        self.assertEqual(Q2_APPS[0][0], Q2_SHA256["qidiclient"])
         for stock, size, count, agent, box_count, (detector, mcu_id), forms in Q2_APPS:
             with self.subTest(stock=stock):
                 build = popup.BUILDS[stock]

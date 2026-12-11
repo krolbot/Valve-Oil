@@ -117,6 +117,11 @@ INSTALL_SUPERSEDED_UPDATE = "Valve Oil {version} is installed."
 
 COULD_NOT_DETECT_FIRMWARE_VERSION = "Could not detect firmware version."
 YOUR_FIRMWARE_VERSION_IS_NOT_SUPPORTED = "Your firmware version is not supported."
+# A printer this release knows, on a QIDI firmware it doesn't list (firmware.unsupported_firmware_message).
+PRINTER_FIRMWARE_NOT_SUPPORTED = "This {printer} runs QIDI firmware {version}. Valve Oil {release} supports {supported} on it."
+UPDATE_QIDI_FIRMWARE_FIRST = ("Update the printer to QIDI firmware {target} with QIDI's update on its touchscreen first, "
+                              "then install Valve Oil again.")
+NEWER_RELEASE_MAY_SUPPORT_FIRMWARE = "A newer Valve Oil release may support {version}."
 COULD_NOT_VALIDATE_PREVIOUS_PACKAGE_VERSION = "Could not validate previous package version."
 CANNOT_CONTINUE_MISSING_THINGS = "Cannot continue because you're missing these things."
 COULD_NOT_DETERMINE_PRINTER_STATE = "Could not determine printer state."

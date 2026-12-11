@@ -73,17 +73,6 @@ jinja2.Environment.compile = _cached_compile
 FIRMWARE = {"max4": "01.01.07.02", "plus5": "01.01.02.02", "smart5": "smart5-01.01.02.01"}
 # The Q2's, which only the flows that name the Q2 run on.
 Q2_FIRMWARE = "q2-01.01.03.04"
-# QIDI's compiled modules that 01.01.03.04 changed from the 01.01.03.02 builds in installer/tests/fixtures/qidi_box/q2.json.
-Q2_0304_BUILDS = {
-    "box2base.so": "cc1988bd7370f6980b9176d321355dbec15e1d97c14a48711feb72a68174f99f",
-    "box485_multicolor.so": "e5c297a63300a181898daad85934ee1f9bd25c7909b871f1674aaa88b326e78c",
-    "box_device.so": "160926f2d87e9ac983fc06d11cf73515189c7bf1474048274415e7066edd3e07",
-    "box_extras.so": "9246a7cd4508660bd1f137afa46835102bbb8116af4eb9f72735ffa1530883ab",
-    "box_protocol.so": "9b5d18ac2b151317b2daed7abe79dc100d522c5fb16892ea41750172140efcf9",
-    "box_stepper.so": "a4605558372251f45408cffb9816ef1d597467cd7c2ec15c2e901d8ec16e2aed",
-    "multi_color_controller.so": "f87e3141e1d4a6cc393b3fd6bc09f185490dd2cc641ac385eac74d91426d40a0",
-}
-
 # Klipper modules loaded from klipper/klippy/extras for their sections, or when another module loads them.
 KLIPPER_MODULES = {
     "gcode_macro", "save_variables", "pause_resume", "exclude_object", "respond", "gcode_arcs",
@@ -138,6 +127,13 @@ VO_NOT_LOADED = {
 }
 
 
+def q2_builds() -> dict:
+    """{file: sha256} of QIDI's files on Q2 firmware 01.01.03.04. The fixture installer/tests/fixtures/qidi_box/q2.json
+    was recorded on a Q2 with QIDI's earlier 01.01.03.02, so the files 01.01.03.04 changed replace those builds."""
+    builds = json.loads((REPO_ROOT / "installer/tests/fixtures/qidi_box/q2.json").read_text(encoding="utf-8"))
+    return {**builds["sha256"], **builds["sha256_01.01.03.04"]}
+
+
 @lru_cache(maxsize=None)
 def qidi_module_builds(firmware: str) -> dict:
     """{path under klippy/: sha256} of QIDI's compiled modules on a firmware, as installer/package.yaml pins them for
@@ -145,10 +141,8 @@ def qidi_module_builds(firmware: str) -> dict:
     from installer.runtime.manifest import load_manifest
 
     if firmware == Q2_FIRMWARE:
-        # package.yaml pins none for the Q2, which isn't offered Valve Oil's Klipper; these are the Q2's own builds,
-        # recorded on 01.01.03.02, with the ones 01.01.03.04 changed.
-        builds = json.loads((REPO_ROOT / "installer/tests/fixtures/qidi_box/q2.json").read_text(encoding="utf-8"))
-        return {"extras/" + name: sha256 for name, sha256 in {**builds["sha256"], **Q2_0304_BUILDS}.items()}
+        # package.yaml pins none for the Q2, which isn't offered Valve Oil's Klipper; these are the Q2's own builds.
+        return {"extras/" + name: sha256 for name, sha256 in q2_builds().items()}
     manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
     for key, files in manifest.system_optimizations.klipper_tree.qidi_modules:
         if key == firmware:

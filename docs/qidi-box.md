@@ -437,7 +437,7 @@ With Valve Oil:
 - **A new Box** gets the lowest free number. While a Box is disconnected, the Boxes after it move up, and they get their numbers back when it returns.
 - **Klipper restarts only while the printer is idle,** and the heaters are never turned off for it. Otherwise a printer warning says `A USB Box was connected or disconnected.`, and Klipper restarts once the printer is idle.
 
-This applies to the touchscreen apps of Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, Smart 5 firmware `01.01.02.01`, and Q2 firmware `01.01.03.02` and `01.01.03.04`, with QIDI's app or the VO screen on the touchscreen. On the Q2, `box.cfg` is written in the layout the Q2's app writes, with the buffer's pin in `[box_extras]`. A `box.cfg` you've edited out of QIDI's layout is left as it is. RS-485 Boxes aren't affected.
+This applies to the touchscreen apps of Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, Smart 5 firmware `01.01.02.01`, and Q2 firmware `01.01.03.04`, with QIDI's app or the VO screen on the touchscreen. On the Q2, `box.cfg` is written in the layout the Q2's app writes, with the buffer's pin in `[box_extras]`. A `box.cfg` you've edited out of QIDI's layout is left as it is. RS-485 Boxes aren't affected.
 
 ## Box disconnects
 
@@ -445,7 +445,7 @@ See [Fixes](fixes.md#qidi-box-disconnects) for what this project changes, and [T
 
 ## RS-485 Boxes
 
-Max 4 firmware `01.01.07.01` and later, Plus 5 and Smart 5 firmware `01.01.02.01` and later, and Q2 firmware `01.01.03.02` and later support Boxes, buffers, and filament racks that connect over RS-485 through a USB adapter. This project hasn't been tested with RS-485 hardware yet, so it watches for it, on the Q2 too:
+Max 4 firmware `01.01.07.01` and later, Plus 5 and Smart 5 firmware `01.01.02.01` and later, and Q2 firmware `01.01.03.04` support Boxes, buffers, and filament racks that connect over RS-485 through a USB adapter. This project hasn't been tested with RS-485 hardware yet, so it watches for it, on the Q2 too:
 
 - **If you have RS-485 hardware,** the console asks you to open a [GitHub issue](https://github.com/thelegendtubaguy/valve-oil/issues) once per Klipper start. Attach `vo_box485_report.json` and `vo_box485.log` from the `logs` folder in Fluidd. Chip ids and USB serial numbers are replaced with codes that can't be traced back to your hardware. Nothing about how the hardware works is changed.
 - **To write the report yourself,** run `VO_RS_BOX_REPORT`.

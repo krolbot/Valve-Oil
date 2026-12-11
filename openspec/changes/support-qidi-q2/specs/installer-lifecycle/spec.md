@@ -28,6 +28,12 @@ The installer SHALL identify the printer from its detected supported firmware, s
 - **THEN** the installer uses that printer's firmware key, baseline, and macro folder
 - **AND** installed state, backups, and source-patch records carry that key
 
+#### Scenario: A known printer on firmware the release doesn't list
+- **WHEN** the firmware manifest's SOC file name carries a printer's model prefix and its version is one that printer doesn't list
+- **THEN** the firmware is treated as unsupported, and the refusal names the printer, the QIDI firmware it runs, and the QIDI firmware the release supports on it
+- **AND** when that firmware is older than the printer's target firmware, the refusal says to update the printer to the target firmware with QIDI's update on its touchscreen first, then install Valve Oil again, and otherwise that a newer release may support it
+- **AND** an automatic update or **Update now** whose installer run stops on it reports that refusal as the reason it failed
+
 #### Scenario: A shared SOC version without a SOC file name is refused
 - **WHEN** the firmware manifest has no SOC file name and its version is declared for more than one printer
 - **THEN** the firmware is treated as unsupported
@@ -44,7 +50,7 @@ The installer SHALL identify the printer from its detected supported firmware, s
 - **AND** vendor-managed, user-specific, and sensitive configuration remains preserved
 
 ### Requirement: Installs bring USB Boxes to the bundled Box firmware
-After the rest of an install or update, including one run with `--yes` and the install an automatic update runs for a new release, the installer SHALL run the `box-firmware.sh install` flow for every configured USB Box without the `FLASH` prompt, on every printer whose Box firmware the release manages. An enrolled printer's update check SHALL run the same flow when a configured USB Box is not on the bundled firmware. Dry runs, uninstall, restore, and update checks on a printer that is not enrolled MUST NOT flash Box firmware.
+After the rest of an install or update, including one run with `--yes` and the install an automatic update runs for a new release, the installer SHALL run the `box-firmware.sh install` flow for every configured USB Box without the `FLASH` prompt. An enrolled printer's update check SHALL run the same flow when a configured USB Box is not on the bundled firmware. Dry runs, uninstall, restore, and update checks on a printer that is not enrolled MUST NOT flash Box firmware.
 
 #### Scenario: Install flashes Boxes that need it
 - **WHEN** an install finishes on an idle printer with zero heater targets and a USB Box on QIDI's stock firmware or an earlier build of this project
@@ -74,7 +80,7 @@ After the rest of an install or update, including one run with `--yes` and the i
 - **AND** an install's dry run says the same when Boxes are configured, and the USB installer's time estimate adds no time for Boxes
 
 ### Requirement: Install from a USB drive on the touchscreen
-Each release SHALL publish one USB drive image that an operator extracts to a USB drive and starts from the touchscreen of any supported printer, without SSH or a network, from QIDI's app's offline update or from the VO screen. It SHALL run the package's install on the touchscreen with the same firmware gate, printer-state checks, backup, rollback, and firmware safeguards as an install started over SSH, and SHALL return the touchscreen to the app the operator chose when the operator quits. It SHALL run on a touchscreen its screens are drawn for: 800x480 upright or turned, or the Q2's 480x272, which shows them shrunk to fit.
+Each release SHALL publish one USB drive image that an operator extracts to a USB drive and starts from the touchscreen of any supported printer, without SSH or a network, from QIDI's app's offline update or from the VO screen. It SHALL run the package's install on the touchscreen with the same firmware gate, printer-state checks, backup, rollback, and firmware safeguards as an install started over SSH, and SHALL return the touchscreen to the app the operator chose when the operator quits.
 
 #### Scenario: First install from USB
 - **WHEN** an operator starts the USB installer on a supported printer without Valve Oil and confirms the summary
@@ -135,6 +141,14 @@ Each release SHALL publish one USB drive image that an operator extracts to a US
 - **WHEN** a new install from USB finds a board the release does not admit
 - **THEN** nothing is installed, and the touchscreen names the board and, on the other printers, shows the printer-support issue link, filled in as an SSH install's is, as a code a phone can scan
 - **AND** on the Q2, which shows no code, it says the link is in the log on the drive
+
+#### Scenario: A touchscreen the screens are drawn for
+- **WHEN** the USB installer starts on a touchscreen of 800x480, upright or turned, or on the Q2's 480x272
+- **THEN** it runs there, and on the Q2's the screens are shrunk to fit
+
+#### Scenario: Older firmware the release doesn't update from
+- **WHEN** the USB installer starts on a printer whose QIDI firmware is older than the printer's target firmware and isn't one the release lists, such as a Q2 on `01.01.03.02`, whether or not QIDI's Offline Update emptied the update folder
+- **THEN** nothing is installed, and the touchscreen names the firmware the printer runs and the firmware the release supports on it, and says to update the printer to the target firmware with QIDI's update first, then run the drive again
 
 ### Requirement: The touchscreen shows the install
 From a non-dry-run install or update's first board read until it ends, the installer SHALL hold QIDI's touchscreen app stopped and show a Valve Oil install screen on the panel, and SHALL start the app again when the install ends unless a board or installer operation needs recovery or a QIDI firmware update it started has taken the app over.
@@ -222,7 +236,7 @@ An install SHALL replace QIDI's boot logo with Valve Oil's in a boot partition o
 
 #### Scenario: Boot images whose logos carry hashes
 - **WHEN** the boot partition's logo entries carry hashes, as on the Q2
-- **THEN** the logo is written only when the partition's sha256 is that of a boot image Valve Oil has checked, the one shipped on a Q2 with QIDI firmware `01.01.03.02`, or the record says Valve Oil wrote the partition as it is
+- **THEN** the logo is written only when the partition's sha256 is that of a boot image Valve Oil has checked, the boot image of Q2s that shipped with QIDI firmware `01.01.03.02`, or the record says Valve Oil wrote the partition as it is
 - **AND** a Q2 whose factory boot image differs keeps QIDI's logo
 - **AND** any other such image is left as it is, and the install says it kept QIDI's boot logo because the boot image isn't one Valve Oil has checked
 
@@ -317,11 +331,11 @@ The package SHALL let the operator install, update, and remove the add-ons pinne
 ## ADDED Requirements
 
 ### Requirement: QIDI Q2 support
-The installer SHALL admit QIDI Q2 firmware `01.01.03.02` and `01.01.03.04` as the Q2, under firmware keys `q2-01.01.03.02` and `q2-01.01.03.04`, each with its own stock snapshot and source-patch expectations, and both with the Q2's guarded-patch variants and macro folder. It SHALL apply firmware and host fixes built for other printers to a Q2 only where that Q2's hardware, firmware image, bootloader, or kernel is recognized for them, and SHALL leave out of its tree the common macro files `installer/package.yaml` lists in its `omit_common_macros`.
+The installer SHALL admit QIDI Q2 firmware `01.01.03.04` as the Q2, under firmware key `q2-01.01.03.04`, with its stock snapshot, source-patch expectations, guarded-patch variants, and macro folder. It SHALL apply firmware and host fixes built for other printers to a Q2 only where that Q2's hardware, firmware image, bootloader, or kernel is recognized for them, and SHALL leave out of its tree the common macro files `installer/package.yaml` lists in its `omit_common_macros`.
 
 #### Scenario: Q2 firmware selects the Q2 baseline
-- **WHEN** installation starts on firmware `01.01.03.02` or `01.01.03.04` whose firmware manifest SOC file starts with `QD_Q2_SOC_`
-- **THEN** that firmware's Q2 stock snapshot, the Q2 variant of every guarded patch, the Q2 `homing.py` source patch, and `installer/klipper/printers/q2/` are used
+- **WHEN** installation starts on firmware `01.01.03.04` whose firmware manifest SOC file starts with `QD_Q2_SOC_`
+- **THEN** the Q2 stock snapshot, the Q2 variant of every guarded patch, the Q2 `homing.py` source patch, and `installer/klipper/printers/q2/` are used
 - **AND** a guarded patch with no Q2 variant leaves the Q2's value unchanged
 - **AND** QIDI's Q2 `RESUME`, `PAUSE`, `CANCEL_PRINT`, `CUT_FILAMENT_1`, `MOVE_TO_TRASH`, `M106`, `M107`, `M84`, `homing_override`, `_lazy_home_inner`, `save_zoffset`, `set_zoffset`, and `SHAPER_CALIBRATE` are removed from `gcode_macro.cfg` by guarded deletions and provided by Valve Oil's macros and the Q2 compatibility file, its `filament_switch_sensor` is removed from `printer.cfg` as on the other printers, and uninstall puts them back
 
@@ -329,10 +343,10 @@ The installer SHALL admit QIDI Q2 firmware `01.01.03.02` and `01.01.03.04` as th
 - **WHEN** Moonraker's camera entry on a Q2 is QIDI's, named `Qidi` where the other printers' is `qidi`, with QIDI's snapshot-polling viewer
 - **THEN** install switches its viewer to the MJPEG stream, and uninstall puts QIDI's viewer back, as on the other printers
 
-#### Scenario: Q2 on older firmware is updated first
-- **WHEN** an install or an automatic update runs on a Q2 on firmware `01.01.03.02`
-- **THEN** it first starts QIDI's update to `01.01.03.04`, which installs Valve Oil for `01.01.03.04` when it finishes
-- **AND** when that update can't start, Valve Oil installs for `01.01.03.02` with its `01.01.03.02` baseline
+#### Scenario: Q2 on older firmware is refused
+- **WHEN** an install over SSH or from a USB drive, or an automatic update, runs on a Q2 on firmware `01.01.03.02`, which the release doesn't list and QIDI's Q2 package mirror doesn't hold
+- **THEN** nothing is installed and QIDI's firmware isn't updated
+- **AND** the installer says the Q2 runs `01.01.03.02`, that the release supports `01.01.03.04` on it, and to update the printer to `01.01.03.04` with QIDI's update on its touchscreen first, then install Valve Oil again
 
 #### Scenario: Q2 stock macro names the other printers' library provides
 - **WHEN** the common macros, the project's Q2 slicer packs, or QIDI's Q2 macros call a stock macro name that the Q2's stock configuration does not define

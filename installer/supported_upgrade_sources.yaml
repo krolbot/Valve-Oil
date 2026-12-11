@@ -262,21 +262,6 @@ source_patches:
   desired_sha256: 24e9fac4539fee710f5e761a046717f275476cc5de23c87df390ae65e7822565
 - id: qidi_homing
   destination: klippy/extras/homing.py
-  firmware: q2-01.01.03.02
-  original_sha256: ff0439f8b9e702537f66c16508f7b0a137b27cff51eb653aa951172d3e5184a0
-  desired_sha256: 32a8545c440a640b67d1f88f0bbc6ed86b0302c96efda3af8a39ebf22e25fda3
-- id: qidi_homing
-  destination: klippy/extras/homing.py
-  firmware: q2-01.01.03.02
-  original_sha256: ff0439f8b9e702537f66c16508f7b0a137b27cff51eb653aa951172d3e5184a0
-  desired_sha256: fa1102164822317f06d3f6564eef7cd5e07c9e262209b1340cf19520f0fbaca7
-- id: qidi_homing
-  destination: klippy/extras/homing.py
-  firmware: q2-01.01.03.02
-  original_sha256: ff0439f8b9e702537f66c16508f7b0a137b27cff51eb653aa951172d3e5184a0
-  desired_sha256: 47e091f4cd1ec52c474e5b7bada1a12959a4dc3507dbdaa6e77e7b2f74ba656c
-- id: qidi_homing
-  destination: klippy/extras/homing.py
   firmware: 01.01.02.02
   original_sha256: 0310d9ed0a838b2a7ecff8cd2ec15488b1ae3d8f165a458addd16d8366a60761
   desired_sha256: 24e9fac4539fee710f5e761a046717f275476cc5de23c87df390ae65e7822565
@@ -320,11 +305,6 @@ source_patches:
   firmware: 01.01.02.02
   original_sha256: 0310d9ed0a838b2a7ecff8cd2ec15488b1ae3d8f165a458addd16d8366a60761
   desired_sha256: e3e8cc72da51717024d83c1c33570b18dca52eb38500653f831ef1761ae33380
-- id: qidi_homing
-  destination: klippy/extras/homing.py
-  firmware: q2-01.01.03.02
-  original_sha256: ff0439f8b9e702537f66c16508f7b0a137b27cff51eb653aa951172d3e5184a0
-  desired_sha256: b6e823c7ae1071487c5fe24046ba5b07a40d9acb7886d49fc5a1b3a8a9e6d2b7
 - id: qidi_homing
   destination: klippy/extras/homing.py
   firmware: q2-01.01.03.04

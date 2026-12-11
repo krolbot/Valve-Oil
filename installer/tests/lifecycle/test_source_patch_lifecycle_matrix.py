@@ -103,7 +103,7 @@ SOURCE_CASES = (
 # Restoring a source writes back the recorded preimage whatever the variant, so restore paths need one case per
 # payload family and firmware config group, not every admitted variant.
 RESTORE_CASES = (SOURCE_CASES[0], SOURCE_CASES[3])
-Q2_FIRMWARES = ("q2-01.01.03.02", "q2-01.01.03.04")
+Q2_FIRMWARES = ("q2-01.01.03.04",)
 
 
 def _klipper_systemctl(saved_variables_path: Path, *, state: str = "active", stop_fails: bool = False):
@@ -482,7 +482,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 printer, firmware = detect_supported_firmware(paths.firmware_manifest_path, self.manifest)
                 self.assertEqual((printer.id, firmware), ("q2", key))
         # Q2 firmware that package.yaml doesn't list (older, or between listed versions) is not supported.
-        for version in ("01.01.02.01", "01.01.03.03", "V1.1.1"):
+        for version in ("01.01.02.01", "01.01.03.02", "01.01.03.03", "V1.1.1"):
             with self.subTest(version=version):
                 (printer_root / "firmware_manifest.json").write_text(
                     json.dumps({"SOC": {"file": f"QD_Q2_SOC_{version}_Release_NA", "version": version}}),
@@ -490,6 +490,63 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 )
                 with self.assertRaises(UnsupportedFirmwareError):
                     detect_supported_firmware(paths.firmware_manifest_path, self.manifest)
+
+    def test_older_firmware_on_a_known_printer_says_to_update_qidis_firmware_first(self):
+        # The installer updates QIDI's firmware only from the versions it lists, and QIDI's Q2 package mirror has no
+        # 01.01.03.02. A Q2 still on it is told, over SSH and through an automatic update, to update with QIDI's own
+        # update first. A printer the release doesn't know gets the plain refusal.
+        version = self.manifest.package.version
+        cases = (
+            ('{"SOC": {"file": "QD_Q2_SOC_01.01.03.02_Release_NA", "version": "01.01.03.02"}}',
+             f"This QIDI Q2 runs QIDI firmware 01.01.03.02. Valve Oil {version} supports 01.01.03.04 on it. Update "
+             "the printer to QIDI firmware 01.01.03.04 with QIDI's update on its touchscreen first, then install "
+             "Valve Oil again."),
+            ('{"SOC": {"file": "QD_Q3_SOC_01.01.01.01_Release_NA", "version": "01.01.01.01"}}',
+             messages.YOUR_FIRMWARE_VERSION_IS_NOT_SUPPORTED),
+        )
+        for manifest_text, message in cases:
+            with self.subTest(manifest=manifest_text):
+                printer_root, paths, _ = self._fixture("q2-01.01.03.04")
+                (printer_root / "firmware_manifest.json").write_text(manifest_text, encoding="utf-8")
+                env = build_env(printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats")
+                before = snapshot_tree(printer_root / "config")
+                outputs = []
+
+                def install(command, **kwargs):
+                    # install.sh, with the environment the update gives it.
+                    output = io.StringIO()
+                    with mock.patch("installer.runtime.cli.ensure_klipper_ready_for_new_install"):
+                        code = main(["install", "--yes", "--plain"], bundle_root=REPO_ROOT, environ=kwargs["env"],
+                                    stream=output)
+                    outputs.append(output.getvalue())
+                    return subprocess.CompletedProcess(command, code)
+
+                # Over SSH.
+                self.assertEqual(install(["install.sh"], env=env).returncode, 1)
+                self.assertIn(message, outputs[-1])
+
+                # Through an automatic update, which reports it in place of "Latest installer failed."
+                bundle = dataclasses.replace(paths, bundle_root=printer_root.parent / BUNDLE_ROOT_NAME)
+                bundle.bundle_root.mkdir()
+
+                def extract(_archive, extract_root):
+                    staged = extract_root / BUNDLE_ROOT_NAME
+                    staged.mkdir(parents=True)
+                    (staged / "install.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+
+                with mock.patch.object(auto_update, "_download_archive",
+                                       lambda _url, path, **_kw: path.write_bytes(b"x")), \
+                        mock.patch.object(auto_update, "_verify_archive_checksum"), \
+                        mock.patch.object(auto_update, "_extract_validated_archive", extract), \
+                        mock.patch.object(auto_update, "_bundle_version", return_value=None), \
+                        self.assertRaises(auto_update.AutoUpdateError) as raised:
+                    auto_update.run_latest_installer(paths=bundle, archive_url="file:///bundle.tar.gz",
+                                                     expected_checksum="a" * 64, urlopen=mock.Mock(), run=install,
+                                                     environ={**env, auto_update.KIND_ENV: "automatic"})
+                self.assertIn(message, outputs[-1])
+                self.assertEqual(raised.exception.message, message)
+                self.assertEqual(snapshot_tree(printer_root / "config"), before)
+                self.assertFalse((printer_root / "config/vo_state.yaml").exists())
 
     def test_every_printers_stock_config_passes_the_shared_preflight(self):
         snapshots = [(firmware, None) for printer in self.manifest.printers for firmware in printer.firmware]
@@ -517,7 +574,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
     def test_install_refuses_a_missing_stock_macro_file_that_its_patches_change(self):
         # The shared preflight doesn't name the macro files, which each firmware splits differently.
         for firmware, name in (("01.01.07.02", "start_end.cfg"), ("01.01.07.02", "kinematics.cfg"),
-                               ("01.01.07.02", "filament.cfg"), ("q2-01.01.03.02", "gcode_macro.cfg")):
+                               ("01.01.07.02", "filament.cfg"), ("q2-01.01.03.04", "gcode_macro.cfg")):
             with self.subTest(firmware=firmware, file=name):
                 printer_root, paths, _ = self._fixture(firmware)
                 (printer_root / "config/klipper-macros-qd" / name).unlink()
@@ -658,7 +715,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual((paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes(), stock_source)
 
     def test_q2_install_where_sudo_refuses_qidi_runs_every_privileged_step_through_the_second_account(self):
-        printer_root, paths, _ = self._fixture("q2-01.01.03.02")
+        printer_root, paths, _ = self._fixture("q2-01.01.03.04")
         # A system change records the boot it was made in.
         (printer_root / "boot-id").write_text("this-boot\n", encoding="utf-8")
         paths = dataclasses.replace(paths, boot_id_path_override=printer_root / "boot-id")
@@ -711,7 +768,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         for section in ("gcode_macro RESUME", "gcode_macro CUT_FILAMENT_1", "gcode_macro MOVE_TO_TRASH",
                         "gcode_macro M106", "homing_override", "gcode_macro save_zoffset", "gcode_macro set_zoffset"):
             with self.subTest(section=section):
-                printer_root, paths, _ = self._fixture("q2-01.01.03.02")
+                printer_root, paths, _ = self._fixture("q2-01.01.03.04")
                 macros = printer_root / "config/klipper-macros-qd/gcode_macro.cfg"
                 text = macros.read_text(encoding="utf-8")
                 body = klipper_cfg.resolve_unique_section(text, section).text
@@ -832,7 +889,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
     def test_q2_probing_speeds_above_500_are_lowered_and_uninstall_puts_them_back(self):
         for high, low in (("z_tilt", "bed_mesh"), ("bed_mesh", "z_tilt")):
             with self.subTest(high=high):
-                printer_root, paths, _ = self._fixture("q2-01.01.03.02")
+                printer_root, paths, _ = self._fixture("q2-01.01.03.04")
                 cfg = printer_root / "config/printer.cfg"
                 text = klipper_cfg.set_option_value(cfg.read_text(encoding="utf-8"), high, "speed", "501")
                 cfg.write_text(klipper_cfg.set_option_value(text, low, "speed", "300"), encoding="utf-8")
@@ -1017,7 +1074,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             ('{"SOC": {"file": "QD_PLUS5_SOC_01.01.09.99_Release_NA", "version": "01.01.09.99"}}', None, "950"),
             ("{not json", None, "950"),
             ("{not json", "01.01.02.02", "950"),
-            ("{not json", "q2-01.01.03.02", None),
+            ("{not json", "q2-01.01.03.04", None),
         )
         for manifest_text, recorded, fast_length in cases:
             with self.subTest(manifest=manifest_text, recorded=recorded):

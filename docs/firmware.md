@@ -78,7 +78,7 @@ cd ~/valve-oil
 
 `install` and `restore` ask you to type `FLASH`. A Box you put back on QIDI's firmware with `restore` stays on it through installs and update checks until you install the next Valve Oil release, or until you run `./box-firmware.sh install` for it.
 
-**On the Q2,** whose QIDI firmware `01.01.03.02` and `01.01.03.04` carry Box firmware `02.03.01.13`, from which no Valve Oil build is made, Valve Oil neither reads nor flashes USB Boxes. They keep QIDI's firmware, the install doesn't stop Klipper for them, and `./box-firmware.sh` stops without touching them. Without the Valve Oil Box firmware, a Q2's Box can't [write spool tags](qidi-box.md#writing-spool-tags) or read other brands' tags.
+**On the Q2,** whose QIDI firmware `01.01.03.04` carries Box firmware `02.03.01.13`, from which no Valve Oil build is made, Valve Oil neither reads nor flashes USB Boxes. They keep QIDI's firmware, the install doesn't stop Klipper for them, and `./box-firmware.sh` stops without touching them. Without the Valve Oil Box firmware, a Q2's Box can't [write spool tags](qidi-box.md#writing-spool-tags) or read other brands' tags.
 
 **If a flash fails:** see [Valve Oil QIDI Box firmware](../firmware/BOX_FIRMWARE.md).
 

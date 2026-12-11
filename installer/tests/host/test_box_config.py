@@ -310,7 +310,7 @@ class BoxConfigTests(unittest.TestCase):
         self.assertEqual([printer.firmware_key_prefix for printer in printers
                           if printer.soc_file_prefix == MONITOR.Q2_SOC_FILE_PREFIX], [MONITOR.Q2_FIRMWARE_KEY_PREFIX])
         printer = Printer("# No Box Config\n")
-        printer.install_state("q2-01.01.03.02")
+        printer.install_state("q2-01.01.03.04")
         for soc_file, extras in (("QD_Q2_SOC_01.01.03.04_20261123_Release_NA", MONITOR.Q2_EXTRAS_TEMPLATE),
                                  ("QD_MAX4_SOC_01.01.07.02_20261123_Release_NA", MONITOR.EXTRAS_TEMPLATE),
                                  ("QD_PLUS5_SOC_01.01.02.02", MONITOR.EXTRAS_TEMPLATE),
@@ -321,7 +321,7 @@ class BoxConfigTests(unittest.TestCase):
         # Without a manifest naming a printer, as while QIDI's Offline Update has emptied the update folder, the
         # install state's firmware key does; with neither, only the Q2's screen size gets the Q2's layout.
         for soc_file in (None, "QD_Q3_SOC_01.01.01.01"):
-            for firmware, extras in (("q2-01.01.03.02", MONITOR.Q2_EXTRAS_TEMPLATE),
+            for firmware, extras in (("q2-01.01.03.04", MONITOR.Q2_EXTRAS_TEMPLATE),
                                      ("01.01.07.02", MONITOR.EXTRAS_TEMPLATE), ("smart5-01.01.02.01", MONITOR.EXTRAS_TEMPLATE)):
                 with self.subTest(soc_file=soc_file, firmware=firmware):
                     printer.name_printer(soc_file)
@@ -385,7 +385,7 @@ class BoxConfigTests(unittest.TestCase):
         # A copy that only points to the record is followed to it; a state that can't be parsed names no printer.
         copy, record = printer.data / "config/vo_state.yaml", printer.data / "config/vo_state.json"
         copy.write_text(json.dumps({"schema_version": 2, "record_file": "config/vo_state.json"}))
-        record.write_text(json.dumps({"schema_version": 2, "runtime": {"firmware": "q2-01.01.03.02"}}))
+        record.write_text(json.dumps({"schema_version": 2, "runtime": {"firmware": "q2-01.01.03.04"}}))
         self.assertIs(MONITOR.extras_template(str(printer.data), str(printer.manifest)), MONITOR.Q2_EXTRAS_TEMPLATE)
         copy.write_text("runtime: {firmware")
         self.assertIs(MONITOR.extras_template(str(printer.data), str(printer.manifest)), MONITOR.EXTRAS_TEMPLATE)
@@ -395,7 +395,7 @@ class BoxConfigTests(unittest.TestCase):
         # The layout is read again on each pass: a manifest back once QIDI's firmware update ends is used.
         pending = printer.data / ".vo_firmware_update_pending.json"
         pending.write_text("{}")
-        printer.at(30, lambda: (printer.name_printer("QD_Q2_SOC_01.01.03.02.deb"), pending.unlink()))
+        printer.at(30, lambda: (printer.name_printer("QD_Q2_SOC_01.01.03.04.deb"), pending.unlink()))
         printer.run()
         self.assertEqual((printer.box_cfg.read_text(), printer.restarts),
                          (MONITOR.generate([printer.box("AAA")], MONITOR.Q2_EXTRAS_TEMPLATE), 1))
@@ -412,7 +412,7 @@ class BoxConfigTests(unittest.TestCase):
         printer = Printer("# [include box1.cfg]\r\n# [include box2.cfg]\r\n# [include box3.cfg]\r\n# [include box4.cfg]")
         for name in [q2_box] + others[1:3]:
             (printer.by_id / name).write_text("")
-        printer.name_printer("QD_Q2_SOC_01.01.03.02.deb")
+        printer.name_printer("QD_Q2_SOC_01.01.03.04.deb")
         paths = type("Paths", (), {"printer_data_root": printer.data, "firmware_manifest_path": printer.manifest})()
         self.assertEqual(box_config.write_for_connected(paths, by_id=str(printer.by_id)), 1)
         written = printer.box_cfg.read_text()

@@ -434,7 +434,7 @@ class BoxFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
     def test_without_a_readable_firmware_manifest_the_recorded_firmware_tells_the_printer(self):
         # The firmware Valve Oil recorded at install tells the printer: a Q2's Box is left alone, and a Max 4's, or one
         # on a printer with no record, gets its Box firmware.
-        for recorded in (None, "01.01.07.02", "q2-01.01.03.02"):
+        for recorded in (None, "01.01.07.02", "q2-01.01.03.04"):
             for case in ("missing", "unreadable"):
                 paths, printer, reporter = self.fixture({"mcu_box1": "stock"})
                 firmware_manifest = paths.printer_data_root / "firmware_manifest.json"
@@ -449,7 +449,7 @@ class BoxFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
                         runtime_firmware=recorded, backup_label="test", installed_at="2026-01-01T00:00:00Z",
                         managed_tree=ManagedTreeState("config/vo-macros", ()), patch_ledger=()))
                 with self.subTest(recorded=recorded, case=case):
-                    if recorded == "q2-01.01.03.02":
+                    if recorded == "q2-01.01.03.04":
                         with self.assertRaisesRegex(box_firmware.BoxFirmwareError, "Q2"):
                             self.execute(paths, printer, reporter, "install")
                         self.assertEqual((printer.transfers, printer.service_changes, printer.states),

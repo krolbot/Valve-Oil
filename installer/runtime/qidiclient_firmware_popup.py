@@ -615,53 +615,6 @@ BUILDS = {
                               "5f00200ad708916bfaa939be5e746d43e39e852db6cf19b2178956f0af94afb6",
                               "02b2659da7c0e98a62147c09ba2a8c55a87b42a7e460ef2540c2af066568bd28"),
     ),
-    # QIDI Q2 firmware 01.01.03.02. The same app generation as Max 4 01.01.07.01 and Plus 5 01.01.02.01: one shared show
-    # and clear check, needUpdate at #0x70, and the Box and external-spool parsers label a slot by its name's first word.
-    # The earlier forms patched only the popup checks and the needUpdate store, then every site but the Box detector and
-    # MCU_ID.cfg upkeep; updates finish them.
-    "c222bb9c77df6fe714e974f915834841be96c291bb75d44cd6f4d371e174f423": Build(
-        model="QD_Q2",
-        size=91597520,
-        sites=_sites(0x227078, 0x227220, 0x2C7CB0, 0x31B950, 0x263F50, 0x231F38,
-                     _p2p_sites(0x4732AC, 0x473144, 0x42E04C, 0x558B044), takeover=(
-        (0x2C51E0, "fd7bb4a9", "c0035fd6", "print_state"),
-        (0x25D0F0, "ff030dd1", "c0035fd6", "mcu_id_cfg"),
-        (0x25CAD0, "fd7bb8a9", "c0035fd6", "box_count"),
-        (0x21D098, "b27f0194", "1f2003d5", "ai_pause"),
-        (0x555D200, "6167656e74000000", "646973706c617900", "agent"),
-        (0x2D5240, "ff430dd1", "c0035fd6", "error_list_push"),
-        (0x19B8D0, "ff830bd1", "c0035fd6", "device_report"),
-        (0x1C9574, "fd7baaa9", "c0035fd6", "device_report"),
-        (0x2EF5DC, "e80316aae50315aae40313aae3430391e20318aae1630291e00314aa060080521595fd97", "c0420091c00200f9df0600f9df4200391f2003d51f2003d51f2003d51f2003d51f2003d5", "device_report"),
-        (0x2DE0AC, "1f1c007257940290f7c20791f9079f1a", "191c0072a0a1ff5457940290f7c20791", "device_report"),
-        (0x1C4C48, "66af0314", "c0035fd6", "update_check"),
-        (0x14427C, "d9b10514", "c0035fd6", "update_check"),
-        (0x1B8BCC, "85df0314", "c0035fd6", "update_check"),
-        (0x2B32E0, "003f0294", "1f2003d5", "p2p"),
-        (0x2FB5A4, "01fcdf08", "c0035fd6", "ssdp"),
-        (0x2FEB00, "ff0309d1", "c0035fd6", "mkswifi"),
-        (0x33B580, "a879ff97", "1f2003d5", "ntpdate"),
-        (0x260D20, "a8f9ff97", "00008052", "usb"),
-        (0x260D6C, "e1031aaa", "01630191", "usb"),
-        (0x260D78, "83fdff97", "92f9ff97", "usb"),
-        (0x260D80, "400d0054", "80030054", "usb"),
-        (0x260E60, "80000054", "04000014", "usb"),
-        (0x260FDC, "f9f8ff97", "00008052", "usb"),
-        (0x2611F4, "e1830291", "61620191", "usb"),
-        (0x2611F8, "63fcff97", "72f8ff97", "usb"),
-        (0x261210, "600b0054", "20040054", "usb"),
-        ))
-        + _type_match_sites(TypeMatch(
-            padding=0x49E90, padding_end=0x4A000, type_key=0x5C29B0, get_string=0x2E57A0, assign=0x48630,
-            dispose=0x49060, box_skip=0x2CB388, box_lookup=0x2B2B70, external_skip=0x2C9520, external_lookup=0x2E1A70,
-            external_info=26, dereference=0x2E17B0)),
-        patched_sha256="f818c211b773b45a0af35fdc6e64930a0df68aaa9fb8f890c416ff80671b842b",
-        blocked_sha256="c166fc703dbd1dabea0a7ccffefd1b54fbe9ab690a466edabfa5a701aed64a65",
-        other_patched_sha256=("efc4f97012ce2ce1f90d54cf7bfec616907a7f48e33fe892b51aa90712bcee76",
-                              "3e1dc9e620365413dd792a0ec57c87b1de14f3b728b9bb99806b8355e041fbc3"),
-        other_blocked_sha256=("555dfab27edcb6767c8d617334a9c61f0114cf8660435fb1624d146a9d103a4f",
-                              "fb26ca73c08987af176b09a7bce27f5bb5ba3514877e50fdc4acf39e5aa11acb"),
-    ),
     # QIDI Q2 firmware 01.01.03.04. The same app generation as Plus 5 01.01.02.02 and Max 4 01.01.07.02; it reads
     # filament_type into the slot label itself, so it has no filament-type sites. The earlier forms left the Box detector
     # and MCU_ID.cfg upkeep QIDI's; updates finish them.

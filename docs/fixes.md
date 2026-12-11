@@ -66,7 +66,7 @@ If Moonraker still doesn't answer, installing, updating, and uninstalling Valve 
 
 With this project's [toolhead board](firmware.md#toolhead-accelerometer-fix) or [mainboard](firmware.md#mainboard-closed-loop-reply-fix) firmware, QIDI's touchscreen showed **New MCU or THR firmware has been detected. Please go to the firmware page to update.** and the firmware page then had nothing to update. The pop-up now accepts Valve Oil's board versions. It still appears when QIDI ships a newer version than the board has.
 
-This and the next three fixes change QIDI's touchscreen app on Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, Smart 5 firmware `01.01.02.01`, and Q2 firmware `01.01.03.02` and `01.01.03.04`. A touchscreen app the installer doesn't recognize is left as it is. The same change [hides QIDI's online firmware updates](install.md#qidis-own-firmware-updates) on the touchscreen.
+This and the next three fixes change QIDI's touchscreen app on Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, Smart 5 firmware `01.01.02.01`, and Q2 firmware `01.01.03.04`. A touchscreen app the installer doesn't recognize is left as it is. The same change [hides QIDI's online firmware updates](install.md#qidis-own-firmware-updates) on the touchscreen.
 
 ## QIDI app connections disabled for security
 

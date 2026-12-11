@@ -618,7 +618,7 @@ class AppDutyTests(unittest.TestCase):
         # an update with no app recorded, QIDI's app is recorded. A switch to the VO screen isn't refused for the
         # printer.
         self.paths.firmware_manifest_path.write_text(
-            json.dumps({"SOC": {"version": "01.01.03.02", "file": "QD_Q2_SOC_01.01.03.02.deb"}}), encoding="utf-8")
+            json.dumps({"SOC": {"version": "01.01.03.04", "file": "QD_Q2_SOC_01.01.03.04.deb"}}), encoding="utf-8")
         with VoScreenProgramTests.screen(480, 272):
             self.apply((vo_services.OPERATION, *VoScreenProgramTests.SCREEN, *self.operations()))
             self.assertTrue(all((self.root / path.lstrip("/")).is_file() for path in VoScreenProgramTests.SCREEN_FILES))

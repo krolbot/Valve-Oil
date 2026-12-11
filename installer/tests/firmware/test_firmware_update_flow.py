@@ -27,9 +27,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from installer.runtime import (board_firmware, box_config, firmware_update, install_flow, install_screen, klipper_tree,
-                               qidi_package, safety, sudo, thr_firmware, touchscreen, update_screen,
-                               valve_oil_status)
-from installer.runtime.auto_update import auto_update_status_lines
+                               qidi_package, safety, sudo, touchscreen, update_screen, valve_oil_status)
 from installer.runtime.host_reboot import recommend_reboot
 from installer.runtime.state_file import state_present
 from installer.runtime.system_optimizations import CARRIED_LEDGER_FILE
@@ -710,28 +708,7 @@ class FirmwareUpdateTests(unittest.TestCase):
         self.assertFalse([item for item in status.pending if item.kind == valve_oil_status.FIRMWARE])
         self.assertEqual(firmware_update.load_result(printer.paths)["state"], firmware_update.SUCCEEDED)
 
-    def test_a_q2_update_names_qidis_versions_not_firmware_keys(self):
-        q2 = MANIFEST.printer_for_firmware("q2-01.01.03.02")
-        plan = firmware_update.FirmwareUpdatePlan(q2, "q2-01.01.03.02", q2.target_firmware.version, True)
-        text = "\n".join(firmware_update.describe_plan(plan))
-        self.assertIn("QIDI firmware 01.01.03.04 is available for this QIDI Q2, which runs 01.01.03.02.", text)
-        self.assertNotIn("q2-", text)
-        # The config carried across the update is marked with QIDI's version too.
-        seen = {}
-
-        def carry(**kwargs):
-            seen.update(kwargs)
-            raise ValueError("stop")
-
-        ctx = SimpleNamespace(paths=SimpleNamespace(installer_root=REPO_ROOT / "installer", config_root=Path("config"),
-                                                    printer_data_root=Path(".")),
-                              printer=q2, record={"from_firmware": "q2-01.01.03.02"}, manifest=MANIFEST,
-                              target=q2.target_firmware)
-        with patch.object(firmware_update.config_carry, "carry", carry):
-            firmware_update._carry_config(ctx, "backup.zip")
-        self.assertEqual(seen["firmware"], "01.01.03.04")
-
-    def q2_runtime(self, soc_file="QD_Q2_SOC_01.01.03.02_Release_NA", version="01.01.03.02"):
+    def q2_runtime(self, soc_file="QD_Q2_SOC_01.01.03.04_Release_NA", version="01.01.03.04"):
         env = build_env(copy_base_runtime(), moonraker_url="http://moonraker.invalid")
         paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env)
         paths.firmware_manifest_path.write_text(json.dumps({"SOC": {"file": soc_file, "version": version}}))
@@ -744,47 +721,23 @@ class FirmwareUpdateTests(unittest.TestCase):
 
     def test_install_rows_name_qidis_versions(self):
         rows = {}
-        for soc_file, version in (("QD_Q2_SOC_01.01.03.02_Release_NA", "01.01.03.02"),
+        for soc_file, version in (("QD_Q2_SOC_01.01.03.04_Release_NA", "01.01.03.04"),
                                   ("QD_PLUS5_SOC_01.01.02.01_Release_NA", "01.01.02.01"),
                                   ("S5_SOC_01.01.02.01_Release_NA", "01.01.02.01")):
             overview = self.overview(*self.q2_runtime(soc_file, version))
             rows[overview.printer_id] = (install_flow.summary_rows(overview, install_flow.Answers())[1],
                                          install_flow.install_steps(overview)[1])
         self.assertEqual(rows, {
-            "q2": (("QIDI firmware", "01.01.03.02 updated to 01.01.03.04 first"), "QIDI firmware 01.01.03.04"),
+            "q2": (("Automatic updates", "Off"), "Back up your configuration"),
             "plus5": (("QIDI firmware", "01.01.02.01 updated to 01.01.02.02 first"), "QIDI firmware 01.01.02.02"),
             "smart5": (("Automatic updates", "Off"), "Back up your configuration"),
         })
-
-    def test_a_waiting_or_running_q2_update_names_qidis_versions(self):
-        paths, env = self.q2_runtime()
-        q2 = MANIFEST.printer_for_firmware("q2-01.01.03.02")
-        firmware_update._publish_waiting(paths, firmware_update.FirmwareUpdatePlan(
-            q2, "q2-01.01.03.02", "q2-01.01.03.04", True), ())
-        valve_oil_status.update_status(paths, lambda status: replace(status, check=replace(status.check, at="now")))
-        self.assertIn("Waiting: QIDI firmware 01.01.03.04.", auto_update_status_lines(paths, env))
-        pending = valve_oil_status.load_status(paths).pending[0]
-        self.assertEqual((pending.version, pending.current), ("01.01.03.04", "01.01.03.02"))
-
-        out = io.StringIO()
-        record = {"schema": firmware_update.SCHEMA, "printer": "q2", "target_firmware": "q2-01.01.03.04", "done": []}
-        with patch.object(firmware_update, "load_record", return_value=record):
-            firmware_update.resume_firmware_update(
-                paths=paths, reporter=create_reporter(stream=out), environ=env, dry_run=True,
-                run=lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "active\n"))
-        self.assertIn("A QIDI firmware update to 01.01.03.04 is running", out.getvalue())
-        self.assertNotIn("q2-", out.getvalue())
-        # The THR waits for the update, and says for which firmware.
-        with self.assertRaises(ThrFirmwareError) as raised:
-            thr_firmware.flash_thr_firmware(paths=paths, reporter=create_reporter(stream=io.StringIO()),
-                                            run=lambda *args, **kwargs: self.fail("nothing runs"))
-        self.assertEqual(str(raised.exception), "The THR will be updated after the QIDI firmware update to 01.01.03.04.")
 
     def test_box_cfg_is_written_for_the_boards_in_the_printers_layout(self):
         # Valve Oil writes the layout the printer's own app writes, the Q2's with buffer_pin in [box_extras].
         monitor = box_config.monitor()
         for printer, soc_file, extras in (("Max 4", "QD_MAX4_SOC_01.01.07.01_Release_NA", monitor.EXTRAS_TEMPLATE),
-                                          ("Q2", "QD_Q2_SOC_01.01.03.02.deb", monitor.Q2_EXTRAS_TEMPLATE)):
+                                          ("Q2", "QD_Q2_SOC_01.01.03.04.deb", monitor.Q2_EXTRAS_TEMPLATE)):
             with self.subTest(printer):
                 root = temp_path("box-cfg-root-")
                 config = root / "printer_data/config"

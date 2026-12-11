@@ -18,7 +18,7 @@ from installer.runtime.runner import run_install
 from installer.tests.helpers import REPO_ROOT, build_env, homing_fixture_bytes, moonraker_urlopen, stock_printer_data
 
 FIRMWARE = "01.01.06.03"
-Q2_FIRMWARE = "q2-01.01.03.02"
+Q2_FIRMWARE = "q2-01.01.03.04"
 SECTION = """
 [shaketune]
 # result_folder: ~/printer_data/config/ShakeTune_results

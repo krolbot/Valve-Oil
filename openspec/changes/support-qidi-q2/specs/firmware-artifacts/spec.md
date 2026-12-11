@@ -10,7 +10,3 @@ The THR fix SHALL be generated from one of QIDI's THR images with that image's o
 #### Scenario: Q2 THR image
 - **WHEN** a Q2 on firmware `01.01.03.04`, whose package carries the same `02.02.01.08` THR image as the Max 4's, has its THR brought to its pinned image
 - **THEN** the pinned image is the `02.02.01.08-valve-oil.1` build from `max4-thr-valve-oil-v1.json`
-
-#### Scenario: Q2 THR on older firmware
-- **WHEN** an install or update runs on a Q2 on firmware `01.01.03.02`, for which no THR image is pinned
-- **THEN** the THR is left unchanged until the printer runs `01.01.03.04`

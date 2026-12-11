@@ -36,7 +36,8 @@ from pathlib import Path
 from . import errors, install_flow, install_screen, printer_disruption, progress, safety, update_folder
 from .progress_screen import ProgressScreen, clock_text as _clock
 from .board_firmware import BoardAdmissionError
-from .errors import ActivePrintError, InstallerError, OperationCancelled, PrinterStateError, RollbackFailedError
+from .errors import (ActivePrintError, InstallerError, OperationCancelled, PrinterStateError, RollbackFailedError,
+                     UnsupportedFirmwareError)
 from .firmware import detect_supported_firmware
 from .naming import REPOSITORY_URL
 from .sudo import popen_sudo, run_sudo
@@ -138,9 +139,10 @@ class Session:
             # the installer reads QIDI's files from the mirror when it can.
             self._restore_missing_update_folder()
             printer, firmware = detect_supported_firmware(self.paths.firmware_manifest_path, self.manifest)
-        except InstallerError:
+        except InstallerError as exc:
             return self._unsupported(emptied=update_folder.manifest_missing(self.paths)
-                                     or any(marker.exists() for marker in self.no_restore_set_markers))
+                                     or any(marker.exists() for marker in self.no_restore_set_markers),
+                                     error=exc if isinstance(exc, UnsupportedFirmwareError) else None)
         self._footer = (f"Valve Oil {self.manifest.package.version} · USB installer · QIDI firmware "
                         f"{firmware}")
         self._where = printer.display_name
@@ -525,27 +527,43 @@ class Session:
                                   rows=rows, note="Nothing has been changed.")
         return QUIT if tapped == "quit" else "again"
 
-    def _unsupported(self, *, emptied: bool = False) -> str:
-        from .firmware import detect_firmware_version_best_effort
+    def _unsupported(self, *, emptied: bool = False, error: UnsupportedFirmwareError | None = None) -> str:
+        from .firmware import detect_firmware_version_best_effort, firmware_not_listed
 
         handoff = self._handoff_status()
         dpkg = update_folder.installed_firmware(self.manifest, run=self.run) if emptied else None
         found = (detect_firmware_version_best_effort(self.paths.firmware_manifest_path)
                  or handoff.get("qidi_version") or (dpkg[1] if dpkg else None) or "unknown")
-        # Whether this release lists the firmware, for the printer the hand-off or QIDI's system package names; the
-        # firmware manifest is the file that's missing.
-        printer = next((item for item in self.manifest.printers if item.id == handoff.get("printer")),
-                       dpkg[0] if dpkg else None)
+        # Whether this release lists the firmware, for the printer the firmware manifest's SOC file names, or else the
+        # hand-off or QIDI's system package, when the firmware manifest is the file that's missing.
+        printer = error.printer if error is not None and error.printer is not None else next(
+            (item for item in self.manifest.printers if item.id == handoff.get("printer")), dpkg[0] if dpkg else None)
         supported_now = emptied and (self._firmware_supported() or (
             printer is not None and printer.firmware_key(found) in printer.firmware))
-        supported = sorted({version for printer in self.manifest.printers for version in printer.firmware})
+        supported = ([printer.soc_version(key) for key in printer.firmware] if printer is not None else
+                     sorted({item.soc_version(key) for item in self.manifest.printers for key in item.firmware}))
         rows = [("This printer", f"QIDI firmware {found}"),
                 (f"Valve Oil {self.manifest.package.version}",
-                 f"Supports {supported[0]} to {supported[-1]}" if supported else "")]
+                 f"Supports {supported[0]}" + (f" to {supported[-1]}" if len(supported) > 1 else "")
+                 if supported else "")]
         text = ("Nothing has been changed. A newer Valve Oil may support it: download the latest USB installer from "
                 "github.com/thelegendtubaguy/valve-oil and try again.")
         emptied_by = ("The printer's update folder has no QIDI files" if self.untouched
                       else "QIDI's Offline Update emptied the printer's update folder")
+        not_listed = (firmware_not_listed(self.manifest, printer, found)
+                      if printer is not None and not supported_now and found != "unknown" else None)
+        if not_listed is not None and not_listed.update_to is not None:
+            # Older than the firmware this release supports, and the installer updates only from that, so QIDI's own
+            # update comes first. It fills an emptied update folder again too.
+            self.reporter.line(not_listed.message)
+            first = (f"Update the printer to QIDI firmware {not_listed.update_to} with QIDI's update on its "
+                     "touchscreen first")
+            text = (f"Nothing else has been changed, but {emptied_by[0].lower()}{emptied_by[1:]}. {first}, which "
+                    "puts its files back, then run the drive again." if emptied
+                    else f"Nothing has been changed. {first}, then run the drive again.")
+            self._ask_screen("unsupported", ("back_to_qidi",), title="Update QIDI's firmware first", rows=rows,
+                             text=text)
+            return QUIT
         if emptied and not supported_now:
             text = (f"Nothing else has been changed, but {emptied_by[0].lower()}{emptied_by[1:]}. To "
                     f"get its files back, download QIDI firmware {found} for this printer from {FIRMWARE_DOWNLOAD_URL} "

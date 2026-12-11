@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Unattended work needs no password
-Valve Oil's automatic updates, the QIDI firmware update continuing after a restart, USB installs, and the actions Valve Oil UI starts (**Update now**, **Uninstall**, add-on changes, and the Wi-Fi scan) SHALL work whatever the `qidi` password is. Valve Oil SHALL NOT store the password anywhere. An install or update the operator runs over SSH as `qidi` SHALL ask for the password when it isn't QIDI's default, as before: the `qidi` password, or, on a printer where `sudo` refuses `qidi`, as on the Q2, the password of QIDI's second account `mks`.
+Valve Oil's automatic updates, the QIDI firmware update continuing after a restart, USB installs, and the actions Valve Oil UI starts (**Update now**, **Uninstall**, add-on changes, and the Wi-Fi scan) SHALL work whatever the `qidi` password is. Valve Oil SHALL NOT store the password anywhere. An install or update the operator runs over SSH as `qidi` SHALL ask for the password when it isn't QIDI's default, as before.
 
 #### Scenario: Password changed
 - **WHEN** an operator has changed the `qidi` password, from Valve Oil UI or over SSH

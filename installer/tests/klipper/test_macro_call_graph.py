@@ -66,7 +66,7 @@ NAME_EXCEPTIONS: dict[str, dict[str, str]] = {
         "M300": "QIDI's stock _km_beep_if_available calls it, and nothing on this printer defines it.",
         "_KM_IDLE_TIMEOUT": "QIDI's stock idle timeout G-code calls it, and nothing on this printer defines it.",
         "EXTRUSION_AND_FLUSH": ("QIDI's multi_color_controller f87e3141 on 01.01.03.04 registers it, which that "
-                                "firmware's stock PRINT_START calls; 01.01.03.02 defines it as a macro."),
+                                "firmware's stock PRINT_START calls."),
     },
 }
 # Klipper's own commands on a printer whose stock config leaves them unwrapped. The other printers' stock macros

@@ -64,7 +64,7 @@ def installed_config_trees() -> tuple[tuple[str, Path, str | None], ...]:
     smart5_root = REPO_ROOT / "installer/stock/qidi-smart5-defaults/firmwares/01.01.02.01"
     q2_roots = REPO_ROOT / "installer/stock/qidi-q2-defaults/firmwares"
     return (("max4", REPO_ROOT, None), ("plus5", plus5_root, "01.01.02.01"), ("smart5", smart5_root, "smart5-01.01.02.01"),
-            ("q2", q2_roots / "01.01.03.02", "q2-01.01.03.02"), ("q2", q2_roots / "01.01.03.04", "q2-01.01.03.04"))
+            ("q2", q2_roots / "01.01.03.04", "q2-01.01.03.04"))
 
 
 def macro_call_graph_errors() -> list[str]:

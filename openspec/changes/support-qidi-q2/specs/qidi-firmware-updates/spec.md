@@ -50,7 +50,7 @@ A firmware update, an install, and an automatic update SHALL bring the THR on ev
 - **AND** its mainboard and its USB Boxes are not read, flashed, or listed among the boards, and keep QIDI's firmware
 
 ### Requirement: Board images follow the printer's board manifests
-Each board's image SHALL come from the one board manifest that pins it for the printer's target firmware, so a printer whose THR image differs gets the build made from its own image. A board that no manifest pins for the printer's target firmware SHALL NOT be read or flashed. Every printer's target firmware SHALL have a THR image pinned; a USB Box image SHALL be pinned for every printer whose target package carries the Box firmware a Box manifest is built from; a mainboard image, and any other USB Box image, MAY be left unpinned.
+Each board's image SHALL come from the one board manifest that pins it for the printer's target firmware, so a printer whose THR image differs gets the build made from its own image. A board that no manifest pins for the printer's target firmware SHALL NOT be read or flashed.
 
 #### Scenario: A board with no manifest for the printer
 - **WHEN** a run finds a printer whose target firmware has no manifest for one of its boards
@@ -61,6 +61,11 @@ Each board's image SHALL come from the one board manifest that pins it for the p
 - **THEN** no USB Box is read, flashed, restored, or rescued, and no Box firmware warning or waiting Box flash is raised for it
 - **AND** a board record written while the Box was managed no longer counts once the release doesn't manage it
 - **AND** `box-firmware.sh` tells the printer from QIDI's firmware manifest, or without a readable one from the firmware recorded at install; with neither it runs as on a printer whose Box is pinned, where a Box image the release doesn't admit is still refused before any write
+
+#### Scenario: Which boards a printer's target firmware pins
+- **WHEN** the release's board manifests are checked against `installer/package.yaml`
+- **THEN** every printer's target firmware has a THR image pinned, and a USB Box image is pinned for every printer whose target package carries the Box firmware a Box manifest is built from
+- **AND** a mainboard image, and any other USB Box image, may be left unpinned, as the Q2's are
 
 ### Requirement: New installs require admitted boards
 A new installation SHALL read the THR, the mainboard where the release manages it, and every configured USB Box where the release manages it, without erasing, and SHALL be refused before any change when a bootloader or firmware is not admitted by the release, or when a board can't be read.
