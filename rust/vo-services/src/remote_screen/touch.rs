@@ -83,6 +83,11 @@ struct Axis {
 }
 
 impl Axis {
+    fn new(low: i64, high: i64, size: i64) -> Axis {
+        let (low, high) = device::touch_range(low, high, size);
+        Axis { low, high, size }
+    }
+
     fn scale(&self, value: i64) -> i32 {
         let value = value.clamp(0, (self.size - 1).max(0));
         let scaled = (value * (self.high - self.low)) as f64 / (self.size - 1).max(1) as f64;
@@ -204,11 +209,7 @@ fn axis(file: &File, path: &Path, code: u16, size: usize) -> Result<Axis, Unavai
     device::ioctl(file, path, EVIOCGABS + u64::from(code), &mut buffer)
         .map_err(|error| Unavailable(format!("cannot read touchscreen axes: {}", device::strerror(&error))))?;
     let field = |index: usize| i64::from(i32::from_ne_bytes(buffer[index * 4..index * 4 + 4].try_into().unwrap()));
-    Ok(Axis {
-        low: field(1),
-        high: field(2),
-        size: size as i64,
-    })
+    Ok(Axis::new(field(1), field(2), size as i64))
 }
 
 #[cfg(test)]
@@ -244,6 +245,38 @@ mod tests {
             .scale(7),
             0
         );
+    }
+
+    #[test]
+    fn a_range_of_qidis_larger_screen_on_a_smaller_panel_sends_pixels() {
+        // The Q2 advertises 800x480 for a controller that reports 480x272.
+        let (x, y) = (Axis::new(0, 799, 480), Axis::new(0, 479, 272));
+        assert_eq!(
+            (x.scale(0), x.scale(240), x.scale(479), x.scale(900)),
+            (0, 240, 479, 479)
+        );
+        assert_eq!((y.scale(0), y.scale(136), y.scale(271)), (0, 136, 271));
+        assert_eq!(
+            (Axis::new(10, 809, 480).scale(479), Axis::new(5, 484, 272).scale(271)),
+            (489, 276)
+        );
+        assert_eq!(x.scale(-5), 0);
+        assert_eq!(y.scale(900), 271);
+        assert_eq!(Axis::new(10, 809, 480).scale(0), 10);
+        // Matching ranges, landscape and portrait, and smaller and finer ranges scale as before.
+        let (x, y) = (Axis::new(0, 799, 800), Axis::new(0, 479, 480));
+        assert_eq!((x.scale(0), x.scale(400), x.scale(799)), (0, 400, 799));
+        assert_eq!((y.scale(0), y.scale(479)), (0, 479));
+        assert_eq!(
+            (Axis::new(0, 479, 480).scale(479), Axis::new(0, 799, 800).scale(799)),
+            (479, 799)
+        );
+        assert_eq!(
+            (Axis::new(0, 399, 800).scale(799), Axis::new(0, 239, 480).scale(479)),
+            (399, 239)
+        );
+        let (x, y) = (Axis::new(0, 4095, 800), Axis::new(0, 4095, 480));
+        assert_eq!((x.scale(0), x.scale(799), y.scale(479)), (0, 4095, 4095));
     }
 
     #[test]

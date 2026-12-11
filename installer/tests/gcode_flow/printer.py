@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import io
+import json
 import logging
 import shutil
 import sys
@@ -27,6 +28,7 @@ from installer.tests.gcode_flow import hardware, qidi, sdcard
 from installer.tests.helpers import (
     REPO_ROOT,
     build_env,
+    homing_fixture_bytes,
     homing_smart5_fixture_bytes,
     homing_sync_reset_fixture_bytes,
     moonraker_urlopen,
@@ -69,7 +71,8 @@ def _cached_compile(env, source, name=None, filename=None, raw=False, defer_init
 jinja2.Environment.compile = _cached_compile
 
 FIRMWARE = {"max4": "01.01.07.02", "plus5": "01.01.02.02", "smart5": "smart5-01.01.02.01"}
-
+# The Q2's, which only the flows that name the Q2 run on.
+Q2_FIRMWARE = "q2-01.01.03.04"
 # Klipper modules loaded from klipper/klippy/extras for their sections, or when another module loads them.
 KLIPPER_MODULES = {
     "gcode_macro", "save_variables", "pause_resume", "exclude_object", "respond", "gcode_arcs",
@@ -88,12 +91,15 @@ IGNORED_SECTIONS = {
     "verify_heater": "heater fault checks",
     "duplicate_pin_override": "pin sharing",
     "lis2dw": "the accelerometer",
-    "resonance_tester": "input shaper calibration",
     "screws_tilt_adjust": "bed screw calibration",
     "bed_screws": "bed screw calibration",
     "d_bus_service_manager": "QIDI's D-Bus link to the touchscreen",
     "cl_interface": "the Max 4's closed-loop driver link, looked up only when present",
     "smart_output_pin": "QIDI's light and camera pins",
+    "motor_constants": "the Q2's stepper motor constants",
+    "box2base": "the Q2's Box base board",
+    "box485": "the Q2's RS-485 Box link",
+    "ai_func_manager": "the Q2's camera detection",
 }
 
 # Valve Oil's modules not loaded, and why. Each runs on the printer; these flows don't depend on what it does.
@@ -121,12 +127,22 @@ VO_NOT_LOADED = {
 }
 
 
+def q2_builds() -> dict:
+    """{file: sha256} of QIDI's files on Q2 firmware 01.01.03.04. The fixture installer/tests/fixtures/qidi_box/q2.json
+    was recorded on a Q2 with QIDI's earlier 01.01.03.02, so the files 01.01.03.04 changed replace those builds."""
+    builds = json.loads((REPO_ROOT / "installer/tests/fixtures/qidi_box/q2.json").read_text(encoding="utf-8"))
+    return {**builds["sha256"], **builds["sha256_01.01.03.04"]}
+
+
 @lru_cache(maxsize=None)
 def qidi_module_builds(firmware: str) -> dict:
     """{path under klippy/: sha256} of QIDI's compiled modules on a firmware, as installer/package.yaml pins them for
     Valve Oil's Klipper; qidi.py's stand-ins pick their behaviour by these builds."""
     from installer.runtime.manifest import load_manifest
 
+    if firmware == Q2_FIRMWARE:
+        # package.yaml pins none for the Q2, which isn't offered Valve Oil's Klipper; these are the Q2's own builds.
+        return {"extras/" + name: sha256 for name, sha256 in q2_builds().items()}
     manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
     for key, files in manifest.system_optimizations.klipper_tree.qidi_modules:
         if key == firmware:
@@ -143,8 +159,11 @@ def installed_printer_data(printer_id: str) -> Path:
     from installer.runtime.runner import run_install
 
     manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
-    firmware = FIRMWARE[printer_id]
-    homing = homing_smart5_fixture_bytes() if printer_id == "smart5" else homing_sync_reset_fixture_bytes()
+    firmware = {**FIRMWARE, "q2": Q2_FIRMWARE}[printer_id]
+    homing = (homing_smart5_fixture_bytes() if printer_id == "smart5"
+              # The Q2 ships the Max 4 01.01.06.04 homing.py.
+              else homing_fixture_bytes("01.01.06.04") if printer_id == "q2"
+              else homing_sync_reset_fixture_bytes())
     root = stock_printer_data(manifest, firmware, homing=homing)
     paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=build_env(
         root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats"))
@@ -215,7 +234,7 @@ class FlowPrinter:
                  filament_detected: bool = True, slow_ready: float = 0., saved_meshes: tuple[str, ...] = ()):
         self.printer_id = printer_id
         # The stock firmware installed into, and its QIDI module builds, which pick the stand-ins' behaviour.
-        self.firmware = FIRMWARE[printer_id]
+        self.firmware = {**FIRMWARE, "q2": Q2_FIRMWARE}[printer_id]
         self.qidi_builds = qidi_module_builds(self.firmware)
         hardware.GAPS.clear()
         self.root = temp_path(f"gcode-flow-{printer_id}-") / "printer_data"
@@ -353,6 +372,9 @@ class FlowPrinter:
         self.add_object("virtual_sdcard", sdcard.load(self, config))
         self.add_object("motion_report", hardware.StatusOnly({"live_position": None, "live_velocity": 0.}))
         self.vendor = qidi.Vendor(self, config)
+        if self.printer_id == "q2":
+            # QIDI's Q2 Klipper's; QIDI's Q2 PRINT_END sends it to forget the last file printed, which no flow reads.
+            gcode.register_command("CLEAR_LAST_FILE", lambda gcmd: None)
         for section_config in config.get_prefix_sections(""):
             self._load_section(config, section_config.get_name())
         self._build_settings(pconfig, config)
@@ -453,6 +475,9 @@ class FlowPrinter:
             self.add_object(section, hardware.ZTilt(self, config.getsection(section)))
         elif module == "force_move":
             self.add_object(section, hardware.ForceMove(self))
+        elif module == "resonance_tester":
+            # Input shaper calibration, which these flows don't run; the Q2's SHAPER_CALIBRATE macro renames its command.
+            self.gcode.register_command("SHAPER_CALIBRATE", lambda gcmd: None)
         elif module in IGNORED_SECTIONS:
             pass
         else:

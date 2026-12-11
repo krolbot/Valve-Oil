@@ -32,6 +32,8 @@ BY_ID_SERIAL = re.compile(r"^\s*serial\s*[:=]\s*(/dev/serial/by-id/\S+)")
 VO_NAME = re.compile(r"^_?vo_", re.IGNORECASE)
 MACRO = re.compile(r"^\[gcode_macro ([^\]\s]+)\]", re.MULTILINE)
 REGISTERED = re.compile(r"register_command\(\s*[\"']([A-Za-z0-9_.]+)[\"']")
+# A name QIDI's macros give the command they replace, such as the Q2's BASE_RESUME, which QIDI's RESUME_PRINT calls.
+RENAMED = re.compile(r"^rename_existing\s*[:=]\s*(\S+)", re.MULTILINE)
 SAVED = re.compile(r"\bSAVE_VARIABLE VARIABLE=([A-Za-z_]\w*)\b")
 UNIT = re.compile(r"(?<![\w.{}%-])([a-z][\w@-]*(?:\.\d+)?)\.(?:service|timer)\b")
 STRING = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'")
@@ -75,7 +77,8 @@ def naming_failures(paths: list[str]) -> list[str]:
                                                        "config/")) and p.endswith((".py", ".cfg"))])
     existing = set(QIDI_COMPILED_COMMANDS)
     for text in upstream.values():
-        existing |= {name.upper() for name in MACRO.findall(text)} | set(REGISTERED.findall(text))
+        existing |= {name.upper() for name in (*MACRO.findall(text), *RENAMED.findall(text))}
+        existing |= set(REGISTERED.findall(text))
     qidi_text = "\n".join(text for path, text in upstream.items() if not path.startswith("klipper/"))
     ours = read([p for p in paths if p.startswith("installer/klipper/") and not p.startswith("installer/klipper/qidi/")
                  and p.endswith((".py", ".cfg"))])

@@ -46,7 +46,8 @@ class PowerLossResumeTests(checks.FlowTestCase):
         part again once QIDI has put the toolhead back."""
         lines = two_parts()
         lost_at = sum(len(line) + 1 for line in lines[:5 + WALL_LINES - 20])
-        for printer_id in FIRMWARE:
+        # The Q2's QIDI virtual_sdcard resumes with the same code (01.01.03.04).
+        for printer_id in (*FIRMWARE, "q2"):
             with self.subTest(printer=printer_id):
                 printer = FlowPrinter(printer_id, box=BoxSetup())
                 (printer.root / ".cache/job.gcode").write_text("\n".join(lines), encoding="utf-8")

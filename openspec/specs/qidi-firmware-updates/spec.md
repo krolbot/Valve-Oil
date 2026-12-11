@@ -121,7 +121,7 @@ A firmware update SHALL run independently of the session that started it, SHALL 
 - **THEN** the update ends, every service is started again, and the installer's own recovery and the next install or automatic update apply
 
 ### Requirement: Boards receive this project's firmware
-A firmware update, an install, and an automatic update SHALL bring the THR and every USB Box on every printer, and the mainboard on the Max 4, to this project's build for the target firmware, without a question and without a per-run option. A board with no build of this project SHALL receive QIDI's image for the target firmware when its version changes. A board already on its pinned image MUST NOT be flashed.
+A firmware update, an install, and an automatic update SHALL bring the THR on every printer, every USB Box on a printer whose target firmware a Box manifest pins, and the mainboard on the Max 4, to this project's build for the target firmware, without a question and without a per-run option. A board with no build of this project SHALL receive QIDI's image for the target firmware when its version changes. A board already on its pinned image MUST NOT be flashed.
 
 #### Scenario: Board on QIDI's firmware or an earlier build
 - **WHEN** a run finds an admitted board on QIDI's firmware or an earlier build of this project
@@ -137,7 +137,7 @@ A firmware update, an install, and an automatic update SHALL bring the THR and e
 
 #### Scenario: USB Boxes during a firmware update
 - **WHEN** a firmware update's board step runs after QIDI's package has reset `box.cfg`
-- **THEN** the update has written `box.cfg` for the USB Boxes connected, and the board step flashes and verifies each of them like the THR and the mainboard
+- **THEN** the update has written `box.cfg` for the USB Boxes connected, in the Q2's layout on a Q2, and the board step flashes and verifies each of them like the THR and the mainboard
 
 #### Scenario: Automatic update
 - **WHEN** an enrolled printer's automatic update finds boards that need their pinned image and the printer passes the update checks
@@ -168,6 +168,11 @@ A firmware update, an install, and an automatic update SHALL bring the THR and e
 - **THEN** its THR is read and brought to the build made from QIDI's `02.02.01.09` image, and each USB Box to the same Box build as on the other printers
 - **AND** its i.MX RT mainboard is not read, flashed, or listed among the boards, and the mainboard firmware tool stops on it without touching it
 
+#### Scenario: Q2 boards
+- **WHEN** an install runs on a Q2 on its target firmware
+- **THEN** its THR is read and brought to the build made from QIDI's `02.02.01.08` image, the same build as on the Max 4 and Plus 5
+- **AND** its mainboard and its USB Boxes are not read, flashed, or listed among the boards, and keep QIDI's firmware
+
 ### Requirement: Board images follow the printer's board manifests
 Each board's image SHALL come from the one board manifest that pins it for the printer's target firmware, so a printer whose THR image differs gets the build made from its own image. A board that no manifest pins for the printer's target firmware SHALL NOT be read or flashed.
 
@@ -175,8 +180,19 @@ Each board's image SHALL come from the one board manifest that pins it for the p
 - **WHEN** a run finds a printer whose target firmware has no manifest for one of its boards
 - **THEN** that board is neither read nor flashed, and the other boards are handled as usual
 
+#### Scenario: A printer whose Box no manifest pins
+- **WHEN** install, an update check, a firmware update, or `box-firmware.sh` runs on a printer whose target firmware no Box manifest pins, including one whose installed firmware the release doesn't list
+- **THEN** no USB Box is read, flashed, restored, or rescued, and no Box firmware warning or waiting Box flash is raised for it
+- **AND** a board record written while the Box was managed no longer counts once the release doesn't manage it
+- **AND** `box-firmware.sh` tells the printer from QIDI's firmware manifest, or without a readable one from the firmware recorded at install; with neither it runs as on a printer whose Box is pinned, where a Box image the release doesn't admit is still refused before any write
+
+#### Scenario: Which boards a printer's target firmware pins
+- **WHEN** the release's board manifests are checked against `installer/package.yaml`
+- **THEN** every printer's target firmware has a THR image pinned, and a USB Box image is pinned for every printer whose target package carries the Box firmware a Box manifest is built from
+- **AND** a mainboard image, and any other USB Box image, may be left unpinned, as the Q2's are
+
 ### Requirement: New installs require admitted boards
-A new installation SHALL read the THR, the mainboard where the release manages it, and every configured USB Box without erasing, and SHALL be refused before any change when a bootloader or firmware is not admitted by the release, or when a board can't be read.
+A new installation SHALL read the THR, the mainboard where the release manages it, and every configured USB Box where the release manages it, without erasing, and SHALL be refused before any change when a bootloader or firmware is not admitted by the release, or when a board can't be read.
 
 #### Scenario: A board is not admitted on a new install
 - **WHEN** a new install finds a board whose bootloader or firmware the release does not admit

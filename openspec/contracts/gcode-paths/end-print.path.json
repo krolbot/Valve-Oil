@@ -119,6 +119,43 @@
         "complete_print_exhaust_fan_speed",
         "VO_END_FAN_COOLDOWN"
       ]
+    },
+    {
+      "name": "OrcaSlicer end (Q2)",
+      "path": "orcaslicer_gcode/q2/end.gcode",
+      "must_include_order": [
+        "G0 Z{min(max_print_height, max_layer_z + 3)} F600",
+        "OPTIMIZED_MOVE_TO_TRASH",
+        "OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]",
+        "{if activate_air_filtration[current_extruder] and activate_air_filtration_on_completion[current_extruder]}",
+        "OPTIMIZED_END_NOZZLE_COOLDOWN_START EXHAUST_SPEED={complete_print_exhaust_fan_speed[current_extruder] * 255 / 100}",
+        "{else}",
+        "OPTIMIZED_END_NOZZLE_COOLDOWN_START EXHAUST_SPEED=0",
+        "G1 Z{min(max_print_height, max_print_height / 2 + 10)} F600",
+        "OPTIMIZED_END_STAGED_NOZZLE_WIPE",
+        "PRINT_END"
+      ],
+      "must_not_include": [
+        "VO_END_FAN_COOLDOWN"
+      ]
+    },
+    {
+      "name": "QIDI Studio end (Q2)",
+      "path": "qidistudio_gcode/q2/end.gcode",
+      "must_include_order": [
+        "G0 Z{min(max_print_height, max_layer_z + 3)} F600",
+        "OPTIMIZED_MOVE_TO_TRASH",
+        "OPTIMIZED_END_PRINT_FILAMENT_PREP T=[current_extruder]",
+        "OPTIMIZED_END_NOZZLE_COOLDOWN_START EXHAUST_SPEED=0",
+        "G1 Z{min(max_print_height, max_print_height / 2 + 10)} F600",
+        "OPTIMIZED_END_STAGED_NOZZLE_WIPE",
+        "PRINT_END"
+      ],
+      "must_not_include": [
+        "activate_air_filtration_on_completion",
+        "complete_print_exhaust_fan_speed",
+        "VO_END_FAN_COOLDOWN"
+      ]
     }
   ],
   "macro_files": [
@@ -373,6 +410,7 @@
         "M141 S0",
         "VO_DISABLE_BOX_HEATER",
         "M106 P4 S0",
+        "RESTORE_GCODE_STATE NAME={printer[\"gcode_macro _vo_printer\"].pause_state|default(\"_KM_PAUSE_OVERRIDE_STATE\")} MOVE=0",
         "{% if 'z' in th.homed_axes and drop > 0 %}",
         "G91",
         "G1 Z{drop} F600",

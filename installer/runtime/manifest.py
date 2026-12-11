@@ -311,6 +311,8 @@ def parse_manifest(raw: Any) -> Manifest:
 
 # Releases may ship without being tested on community printers (PrinterSpec.support).
 PRINTER_SUPPORT_LEVELS = ("official", "community")
+# The touchscreen apps a printer may record when none is chosen (PrinterSpec.vo_screen_default, touchscreen.CHOICES).
+VO_SCREEN_DEFAULTS = ("valve_oil", "qidi")
 
 
 # Firmware keys identify the printer, so no key may belong to two printers. A printer whose SOC versions repeat
@@ -347,6 +349,11 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
             raise ManifestValidationError(
                 f"Printer {printer_id} support must be one of {', '.join(PRINTER_SUPPORT_LEVELS)}."
             )
+        vo_screen_default = _require_str(item, "vo_screen_default") if "vo_screen_default" in item else "valve_oil"
+        if vo_screen_default not in VO_SCREEN_DEFAULTS:
+            raise ManifestValidationError(
+                f"Printer {printer_id} vo_screen_default must be one of {', '.join(VO_SCREEN_DEFAULTS)}."
+            )
         target_firmware = _parse_target_firmware(item, printer_id, soc_file_prefix, firmware, key_prefix)
         printer = PrinterSpec(
             id=printer_id,
@@ -363,6 +370,7 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
                                              target_firmware),
             support=support,
             ethernet_port=_require_bool(item, "ethernet_port") if "ethernet_port" in item else True,
+            vo_screen_default=vo_screen_default,
         )
         ids.add(printer.id)
         prefixes.add(printer.soc_file_prefix)
@@ -374,7 +382,12 @@ def _parse_printers(raw: dict[str, Any]) -> tuple[PrinterSpec, ...]:
 
 
 # QIDI packages come only from this project's mirrors of QIDI's releases.
-QIDI_PACKAGE_MIRRORS = frozenset({
+# A printer's QIDI packages come from the project's mirror of its defaults.
+QIDI_PACKAGE_MIRROR = re.compile(r"thelegendtubaguy/Qidi-[A-Za-z0-9]+-Defaults")
+# Releases up to 26.12.03.2 accept only these as target_firmware.mirror, and their updaters read every printer's entry
+# after an update installs this one. A printer whose mirror isn't one of them names it as target_firmware.repository
+# and gives one of these as mirror, for those parsers only.
+EARLIER_RELEASES_MIRRORS = frozenset({
     "thelegendtubaguy/Qidi-Max4-Defaults",
     "thelegendtubaguy/Qidi-Plus5-Defaults",
     "thelegendtubaguy/Qidi-Smart5-Defaults",
@@ -407,7 +420,14 @@ def _parse_target_firmware(
             f"Printer {printer_id} target firmware must be its newest listed firmware."
         )
     mirror = _require_str(raw, "mirror")
-    if mirror not in QIDI_PACKAGE_MIRRORS:
+    if "repository" in raw:
+        if mirror not in EARLIER_RELEASES_MIRRORS:
+            raise ManifestValidationError(
+                f"Printer {printer_id} target firmware names a repository, so its mirror must be one earlier releases "
+                f"accept: {', '.join(sorted(EARLIER_RELEASES_MIRRORS))}."
+            )
+        mirror = _require_str(raw, "repository")
+    if not QIDI_PACKAGE_MIRROR.fullmatch(mirror):
         raise ManifestValidationError(f"Printer {printer_id} target firmware must come from a project mirror.")
     sha256 = _require_sha256(raw, "sha256")
     release = _require_str(raw, "release")
@@ -706,10 +726,21 @@ def _parse_addons(raw: dict[str, Any], *, zram_swap: SystemZramSwapSpec | None =
             for module in (_require_list_of_mapping(item, "kernel_modules") if "kernel_modules" in item else ())
         )
         names = [module.name for module in kernel_modules]
+        # Kernels a module was rebuilt and checked against that zram cannot use, such as the Q2's, which has no swap.
+        extra_kernel_versions = tuple(
+            _require_list_of_str(item, "extra_kernel_versions") if "extra_kernel_versions" in item else ()
+        )
+        if extra_kernel_versions and not kernel_modules:
+            raise ManifestValidationError(f"addons.catalog.{addon_id}.extra_kernel_versions needs kernel_modules.")
         if len(set(names)) != len(names):
             raise ManifestValidationError(f"addons.catalog.{addon_id}.kernel_modules must name each module once.")
         if kernel_modules and zram_swap is None:
             raise ManifestValidationError(f"addons.catalog.{addon_id}.kernel_modules needs system_optimizations.zram_swap's kernel builds.")
+        if kernel_modules and (
+            len(set(zram_swap.kernel_versions + extra_kernel_versions)) != len(zram_swap.kernel_versions) + len(extra_kernel_versions)
+            or not all(re.fullmatch(r"[A-Za-z0-9#:._+ -]+", version) for version in extra_kernel_versions)
+        ):
+            raise ManifestValidationError(f"addons.catalog.{addon_id}.extra_kernel_versions repeats a build or contains unsupported characters.")
         catalog.append(
             AddonSpec(
                 id=addon_id,
@@ -723,7 +754,8 @@ def _parse_addons(raw: dict[str, Any], *, zram_swap: SystemZramSwapSpec | None =
                 download=download,
                 kernel_modules=kernel_modules,
                 kernel_release=zram_swap.kernel_release if kernel_modules else "",
-                kernel_versions=zram_swap.kernel_versions if kernel_modules else (),
+                kernel_versions=zram_swap.kernel_versions + extra_kernel_versions if kernel_modules else (),
+                extra_kernel_versions=extra_kernel_versions,
             )
         )
     return AddonsSpec(

@@ -109,6 +109,7 @@ Input shaper calibration, from `SHAPER_CALIBRATE` in the console or the printer'
 - The console says which test ran.
 - With [Valve Oil's Klipper](klipper.md), the console names the fans running when the test starts, for example `Fans running: cooling_fan, hotend_fan.` Their vibration can show up in the result. Turn them off, or let the nozzle cool for the hotend fan, and run the test again. Fans that run whenever the motors are on, such as the mainboard fan, aren't named.
 - On the Plus 5 and Smart 5 the newer test shakes a little less hard, to stay within what the printer's motors can do. The console says `ACCEL_PER_HZ lowered from 150 to 147` on the Plus 5 or `ACCEL_PER_HZ lowered from 150 to 94` on the Smart 5.
+- On the Q2, `SHAPER_CALIBRATE` keeps QIDI's 20 to 150 Hz range and shakes at 130 mm/s² per Hz instead of QIDI's 150, with either test, so the newer test stays within the Q2's `max_accel` of 20000: at 150 it would need 22900 mm/s². A `FREQ_END=` or `ACCEL_PER_HZ=` you add applies instead, and a newer test it takes above `max_accel` stops before the toolhead moves, as on the other printers. `TEST_RESONANCES` lowers it to 147, as on the Plus 5.
 
 To run QIDI's test instead, for example to compare the two:
 
@@ -124,7 +125,7 @@ For a single run, add these to `SHAPER_CALIBRATE` or `TEST_RESONANCES`:
 |---|---|---|
 | `SWEEPING_PERIOD=` | `1.2`, or `0` while `vo_resonance_sweep` is `0` | Seconds for each slow back-and-forth. `0` runs QIDI's test. |
 | `SWEEPING_ACCEL=` | `400` | Acceleration of the slow back-and-forth, in mm/s². |
-| `ACCEL_PER_HZ=` | `accel_per_hz` in `printer.cfg`, `150` on the Max 4 and Plus 5, lowered for the newer test on the Plus 5 and Smart 5 | How hard the toolhead shakes, in mm/s² per Hz tested. Applies to both tests. |
+| `ACCEL_PER_HZ=` | `accel_per_hz` in `printer.cfg`, `150` on the Max 4, Plus 5, and Q2, lowered for the newer test on the Plus 5, Smart 5, and Q2; the Q2's `SHAPER_CALIBRATE` uses `130` with either test | How hard the toolhead shakes, in mm/s² per Hz tested. Applies to both tests. |
 
 If you set `ACCEL_PER_HZ`, `SWEEPING_ACCEL`, or `FREQ_END` so high that the test would go over the printer's `max_accel`, it stops before the toolhead moves and says so. Lower one of them.
 
@@ -141,7 +142,7 @@ Valve Oil includes [Shake&Tune](https://github.com/Frix-x/klippain-shaketune)'s 
 | `EXCITATE_AXIS_AT_FREQ FREQUENCY= [AXIS=x\|y\|a\|b] [DURATION=30]` | Shakes at one frequency, to find what rattles. | as long as `DURATION` |
 | `VO_SHAKETUNE_HOLD AXIS=x\|y FREQUENCY= [DURATION=120]` | Shakes X or Y at one frequency from 5 Hz up to the resonance test's highest, at its acceleration per Hz. Valve Oil UI's Motion tab starts it as **Shake** and changes the frequency while it runs. It refuses during a print, and stops at `DURATION`, 2 minutes at most. | as long as `DURATION` |
 
-They take Shake&Tune's other parameters too, such as `FREQ_START`, `FREQ_END`, `HZ_PER_SEC`, `ACCEL_PER_HZ`, `Z_HEIGHT`, `TRAVEL_SPEED`, `MAX_SMOOTHING`, `SCV`, `MIN_SPEED` for the vibrations profile, and `X_POS` and `Y_POS` for `EXCITATE_AXIS_AT_FREQ`. The belt comparison and input shaper tests shake with [the same resonance test as input shaper calibration](#input-shaper-calibration), and lower `ACCEL_PER_HZ` the same way on the Plus 5 and Smart 5.
+They take Shake&Tune's other parameters too, such as `FREQ_START`, `FREQ_END`, `HZ_PER_SEC`, `ACCEL_PER_HZ`, `Z_HEIGHT`, `TRAVEL_SPEED`, `MAX_SMOOTHING`, `SCV`, `MIN_SPEED` for the vibrations profile, and `X_POS` and `Y_POS` for `EXCITATE_AXIS_AT_FREQ`. The belt comparison and input shaper tests shake with [the same resonance test as input shaper calibration](#input-shaper-calibration), and lower `ACCEL_PER_HZ` the same way on the Plus 5, Smart 5, and Q2, to 147 on the Q2 as on the Plus 5.
 
 **Results** are saved in `config/vo_shaketune/`, in a folder per tool, as data Valve Oil UI draws rather than images. The newest 10 of each tool are kept. A result opens under Motion's panel, with any warning the analysis gave. An input shaper result has an **Apply** button that sets the recommended shaper for its axis. The pending-changes notice then saves it to `printer.cfg`, as after `SHAPER_CALIBRATE`.
 
@@ -245,7 +246,7 @@ VO_BED_SOAK BED=100 CHAMBER=60
 | Parameter | Default | What it does |
 |---|---|---|
 | `BED=` | required | Bed temperature. |
-| `CHAMBER=` | off | Chamber temperature, on a printer with a chamber heater. |
+| `CHAMBER=` | off | Chamber temperature, on a printer with a chamber heater. On the Q2, a value above 65 °C heats to 65 °C, QIDI's Q2 chamber limit. |
 | `PROBE_COUNT=` | `5` | Mesh size, 3 to 11 points a side. A 5×5 mesh takes about 2 minutes on the Max 4, a 9×9 about 6½. |
 | `TIME_LIMIT=` | `90` | Minutes after the heaters turn on before the test ends, at most 240. |
 | `STOP_WHEN_SETTLED=` | `1` | `1` ends the test once the bed has stopped moving and the chamber is at temperature or stopped warming. `0` runs to the time limit. |

@@ -24,3 +24,5 @@ rules:
     - State shared behavior once instead of repeating it for each firmware, slicer, entrypoint, or operation.
     - Reference installer/package.yaml and openspec/contracts for exhaustive values, hashes, variants, command order, and forbidden patterns.
     - Use the fewest scenarios that distinguish materially different success, safety, ownership, or failure outcomes.
+  tasks:
+    - Add no task that has to be run or checked on a real printer to a change for a community-supported printer (`support` is `community` in installer/package.yaml, as for the Q2). The maintainer doesn't own one, and its owners report what they find.

@@ -17,12 +17,16 @@ from unittest import mock
 
 from installer.runtime import (
     addons_service,
+    box_config,
+    install_flow,
     qidi_agent,
     remote_screen,
+    screen_switch,
     ssh_console,
     status_service,
     system_optimizations,
     touchscreen,
+    update_screen,
     vo_screen_service,
     vo_services,
 )
@@ -389,12 +393,21 @@ class VoScreenProgramTests(unittest.TestCase):
         self.commands.append(actual)
         return fake_host_run(self.root)(command, **kwargs)
 
-    def apply(self, operations) -> None:
+    def apply(self, operations) -> str:
+        output = io.StringIO()
         with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=operations):
             self.ledger = apply_system_optimizations(
                 paths=self.paths, spec=self.manifest.system_optimizations, ledger=self.ledger,
-                reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(), environ=self.env, source="test",
+                reporter=PlainReporter(output), input_stream=io.StringIO(), environ=self.env, source="test",
                 block_qidi_updates=True, run=self.run_host, urlopen=moonraker_urlopen())
+        return output.getvalue()
+
+    def uninstall(self) -> None:
+        state = types.SimpleNamespace(system_ledger=self.ledger)
+        system_optimizations.restore_system_optimizations(
+            paths=self.paths, manifest=self.manifest, state=state, reporter=PlainReporter(io.StringIO()),
+            input_stream=io.StringIO(), environ=self.env, include_optional=True, run=self.run_host,
+            urlopen=moonraker_urlopen())
 
     def test_the_unit_goes_in_with_the_program_and_a_new_program_restarts_the_vo_screen(self) -> None:
         screen = (vo_screen_service.CHECK_OPERATION, vo_screen_service.FALLBACK_UNIT_OPERATION,
@@ -414,6 +427,217 @@ class VoScreenProgramTests(unittest.TestCase):
         restarted = [command[-1] for command in self.commands if command[:2] == ["systemctl", "restart"]]
         self.assertIn(touchscreen.VO_SCREEN, restarted)
         self.assertNotIn(touchscreen.QIDI_APP, restarted)
+
+
+    SCREEN = (vo_screen_service.CHECK_OPERATION, vo_screen_service.FALLBACK_UNIT_OPERATION,
+              vo_screen_service.UNIT_OPERATION, vo_screen_service.QIDI_DROPIN_OPERATION,
+              vo_screen_service.BACKLIGHT_RULE_OPERATION)
+    SCREEN_FILES = (vo_screen_service.CHECK_FILE, vo_screen_service.FALLBACK_UNIT_FILE, vo_screen_service.UNIT_FILE,
+                    vo_screen_service.QIDI_DROPIN_FILE, vo_screen_service.BACKLIGHT_RULE_FILE)
+
+    @staticmethod
+    def screen(width: int, height: int):
+        return mock.patch.object(update_screen, "read_geometry", return_value=update_screen.Geometry(
+            width, height, 4, ((16, 8), (8, 8), (0, 8)), width * 4, 0))
+
+    def screen_files(self) -> list[bool]:
+        return [(self.root / path.lstrip("/")).is_file() for path in self.SCREEN_FILES]
+
+    def test_a_touchscreen_the_vo_screen_cant_draw_on_gets_none_of_its_files(self) -> None:
+        unreadable = mock.patch.object(update_screen, "read_geometry", side_effect=OSError(2, "No such file"))
+        for size, screen in (("1024x600", self.screen(1024, 600)), ("800x480", self.screen(800, 480)),
+                             ("480x800", self.screen(480, 800)), ("480x272", self.screen(480, 272)),
+                             ("unreadable", unreadable)):
+            fits = size != "1024x600"
+            with self.subTest(size), screen:
+                self.setUp()
+                self.apply((vo_services.OPERATION, *self.SCREEN))
+                self.assertEqual(self.screen_files(), [fits] * 5)
+                self.assertEqual([operation in self.ledger["restore_preimages"] for operation in self.SCREEN],
+                                 [fits] * 5)
+                # Without its unit, the switch and the status offer only QIDI's app (touchscreen.installed), and
+                # QIDI's app unit gets no drop-in.
+                self.assertEqual(touchscreen.installed(self.root), fits)
+                self.assertEqual((self.root / vo_screen_service.QIDI_DROPIN_FILE.lstrip("/")).parent.exists(), fits)
+
+    def test_the_vo_screen_files_an_earlier_install_put_on_such_a_touchscreen_go(self) -> None:
+        operations = (vo_services.OPERATION, *self.SCREEN)
+        self.apply(operations)
+        self.assertEqual(self.screen_files(), [True] * 5)
+        with self.screen(1024, 600):
+            for run in ("update", "reconcile"):
+                with self.subTest(run):
+                    self.commands.clear()
+                    output = self.apply(operations)
+                    self.assertNotIn("preserved", output)
+                    self.assertEqual(self.screen_files(), [False] * 5)
+                    for operation in self.SCREEN:
+                        self.assertNotIn(operation, self.ledger["restore_preimages"])
+                    self.assertEqual(["systemctl", "disable", "--now", "--no-reload", touchscreen.VO_SCREEN]
+                                     in self.commands, run == "update")
+                    self.assertNotIn(touchscreen.VO_SCREEN, [command[-1] for command in self.commands
+                                                             if command[:2] == ["systemctl", "restart"]])
+            self.uninstall()
+        self.assertEqual(self.screen_files(), [False] * 5)
+        self.assertFalse(touchscreen.installed(self.root))
+
+    def test_vo_screen_files_edited_after_install_stay_and_its_unit_stops_on_such_a_touchscreen(self) -> None:
+        operations = (vo_services.OPERATION, *self.SCREEN)
+        self.apply(operations)
+        edited = {}
+        for path in (vo_screen_service.UNIT_FILE, vo_screen_service.QIDI_DROPIN_FILE):
+            file = self.root / path.lstrip("/")
+            file.write_text(file.read_text(encoding="utf-8") + "# the operator's own line\n", encoding="utf-8")
+            edited[path] = file.read_bytes()
+        touchscreen.write_choice(self.paths.printer_data_root, touchscreen.VALVE_OIL, "install")
+
+        def dry_run() -> str:
+            output = io.StringIO()
+            with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=operations):
+                system_optimizations.maybe_emit_system_dry_run(
+                    paths=self.paths, manifest=self.manifest, reporter=PlainReporter(output),
+                    prior_state=types.SimpleNamespace(system_ledger=self.ledger),
+                    cli_options=system_optimizations.SystemOptimizationCliOptions(), environ=self.env,
+                    block_qidi_updates=True, run=self.run_host)
+            return output.getvalue()
+
+        with self.screen(1024, 600):
+            planned = dry_run()
+            label = system_optimizations.GUARDED_FILE_PATCHES[vo_screen_service.UNIT_OPERATION].label
+            self.assertIn(f"would preserve modified {label} and stop and disable {touchscreen.VO_SCREEN}, since the VO "
+                          "screen draws only on 800x480 and 480x272 touchscreens", planned)
+            self.assertIn(f"would restore {vo_screen_service.CHECK_OPERATION} as it was before Valve Oil, since",
+                          planned)
+            for run in ("update", "reconcile"):
+                with self.subTest(run):
+                    self.commands.clear()
+                    output = self.apply(operations)
+                    # The kept unit can still start, so QIDI's app is the one chosen.
+                    self.assertEqual(touchscreen.read_choice(self.paths.printer_data_root), touchscreen.QIDI)
+                    # Once it is stopped, a dry run no longer says it would stop it.
+                    self.assertNotIn("and stop and disable", dry_run())
+                    for operation in (vo_screen_service.UNIT_OPERATION, vo_screen_service.QIDI_DROPIN_OPERATION):
+                        label = system_optimizations.GUARDED_FILE_PATCHES[operation].label
+                        self.assertIn(f"{label} was modified after install and was preserved.", output)
+                        self.assertIn(operation, self.ledger["restore_preimages"])
+                    self.assertEqual(["systemctl", "disable", "--now", "--no-reload", touchscreen.VO_SCREEN]
+                                     in self.commands, run == "update")
+                    self.assertNotIn(touchscreen.VO_SCREEN, [command[-1] for command in self.commands
+                                                             if command[:2] == ["systemctl", "restart"]])
+                    self.assertEqual(self.screen_files(), [path in edited for path in self.SCREEN_FILES])
+            self.uninstall()
+        for path, data in edited.items():
+            self.assertEqual((self.root / path.lstrip("/")).read_bytes(), data)
+
+    def test_systemd_reads_its_units_again_once_an_edited_vo_screen_unit_stops_on_such_a_touchscreen(self) -> None:
+        self.apply((vo_services.OPERATION, *self.SCREEN))
+        unit = self.root / vo_screen_service.UNIT_FILE.lstrip("/")
+        unit.write_text(unit.read_text(encoding="utf-8") + "# the operator's own line\n", encoding="utf-8")
+        disable = ["systemctl", "disable", "--now", "--no-reload", touchscreen.VO_SCREEN]
+        with self.screen(1024, 600):
+            self.commands.clear()
+            self.apply((vo_screen_service.UNIT_OPERATION,))
+            self.assertIn(["systemctl", "daemon-reload"], self.commands[self.commands.index(disable):])
+            self.commands.clear()
+            self.apply((vo_screen_service.UNIT_OPERATION,))
+            self.assertNotIn(["systemctl", "daemon-reload"], self.commands)
+
+
+DUTY_FILES = (box_config.MONITOR_FILE, box_config.UNIT_FILE, box_config.RULE_FILE, qidi_agent.UNIT_FILE,
+              qidi_agent.USB_MOUNT.file, qidi_agent.USB_UNIT_FILE, qidi_agent.USB_RULE_FILE,
+              qidi_agent.MAKERBASE_RULE_FILE)
+
+
+class AppDutyTests(unittest.TestCase):
+    """The services that do the touchscreen app's duties: the agent, the USB mounter with QIDI's automount switched
+    off, and the Box monitor, beside the block of QIDI's servers."""
+
+    def setUp(self) -> None:
+        printer_root = copy_base_runtime(homing_patched=True)
+        self.root = fake_system_root()
+        self.env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        self.env[SYSTEM_ROOT_ENV] = str(self.root)
+        boot = printer_root / "boot-id"
+        boot.write_text("test-boot\n", encoding="utf-8")
+        self.env["VO_BOOT_ID_PATH"] = str(boot)
+        self.paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=self.env)
+        self.manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        self.commands: list[list[str]] = []
+        self.ledger = {"policy": {"system_optimizations": "disabled", "ai_detection": "unset"}, "restore_preimages": {}, "actions": []}
+
+    def run_host(self, command, **kwargs):
+        actual = list(command[4:] if list(command[:4]) == ["sudo", "-S", "-p", ""] else command)
+        self.commands.append(actual)
+        return fake_host_run(self.root)(command, **kwargs)
+
+    @staticmethod
+    def operations() -> tuple[str, ...]:
+        return (vo_services.OPERATION, box_config.MONITOR_OPERATION, box_config.UNIT_OPERATION,
+                box_config.RULE_OPERATION, *qidi_agent.OPERATIONS)
+
+    def apply(self, operations=None) -> str:
+        output = io.StringIO()
+        with mock.patch.object(system_optimizations, "_selected_operation_ids",
+                               return_value=operations or self.operations()):
+            self.ledger = apply_system_optimizations(
+                paths=self.paths, spec=self.manifest.system_optimizations, ledger=self.ledger,
+                reporter=PlainReporter(output), input_stream=io.StringIO(), environ=self.env, source="test",
+                block_qidi_updates=True, run=self.run_host, urlopen=moonraker_urlopen())
+        return output.getvalue()
+
+    def uninstall(self) -> None:
+        state = types.SimpleNamespace(system_ledger=self.ledger)
+        system_optimizations.restore_system_optimizations(
+            paths=self.paths, manifest=self.manifest, state=state, reporter=PlainReporter(io.StringIO()),
+            input_stream=io.StringIO(), environ=self.env, include_optional=True, run=self.run_host,
+            urlopen=moonraker_urlopen())
+
+    def restarted(self) -> list[str]:
+        return [command[-1] for command in self.commands if command[:2] == ["systemctl", "restart"]]
+
+    def assert_files(self, present: bool) -> None:
+        for path in DUTY_FILES:
+            self.assertEqual((self.root / path.lstrip("/")).is_file(), present, path)
+
+    def test_the_box_monitor_agent_and_usb_mounter_go_in_and_come_out_with_valve_oil(self) -> None:
+        for run in ("install", "update"):
+            with self.subTest(run):
+                self.commands.clear()
+                self.apply()
+                self.assert_files(True)
+                self.assertEqual((self.root / qidi_agent.BLOCK_UNIT_FILE.lstrip("/")).read_text(),
+                                 qidi_agent.BLOCK_UNIT_CONTENT)
+                self.assertEqual(qidi_agent.UNIT in self.restarted(), run == "install")
+                self.assertEqual(box_config.UNIT in self.restarted(), run == "install")
+        self.uninstall()
+        for path in (*DUTY_FILES, qidi_agent.BLOCK_UNIT_FILE, vo_services.PROGRAM_FILE):
+            self.assertFalse((self.root / path.lstrip("/")).exists(), path)
+
+    def test_a_q2_offers_the_vo_screen_with_qidis_app_as_the_default(self) -> None:
+        # The VO screen's files go in on the Q2's 480x272 touchscreen; the question is asked, and left unanswered, or on
+        # an update with no app recorded, QIDI's app is recorded. A switch to the VO screen isn't refused for the
+        # printer.
+        self.paths.firmware_manifest_path.write_text(
+            json.dumps({"SOC": {"version": "01.01.03.04", "file": "QD_Q2_SOC_01.01.03.04.deb"}}), encoding="utf-8")
+        with VoScreenProgramTests.screen(480, 272):
+            self.apply((vo_services.OPERATION, *VoScreenProgramTests.SCREEN, *self.operations()))
+            self.assertTrue(all((self.root / path.lstrip("/")).is_file() for path in VoScreenProgramTests.SCREEN_FILES))
+            self.assertTrue(touchscreen.installed(self.root))
+            for new_install in (True, False):
+                with self.subTest(new_install=new_install), mock.patch(
+                        "installer.runtime.board_firmware.existing_installation", return_value=not new_install):
+                    overview = install_flow.plan_install(
+                        self.paths, self.manifest, environ=self.env, urlopen=moonraker_urlopen(),
+                        run=lambda command, **kwargs: CompletedProcess(command, 3, "inactive\n"))
+                    self.assertEqual(overview.printer_id, "q2")
+                    self.assertEqual(install_flow.VO_SCREEN in [question.id for question in overview.questions],
+                                     new_install)
+                    self.assertEqual(install_flow.screen_choice(overview, install_flow.Answers()), touchscreen.QIDI)
+                    self.assertEqual(install_flow.screen_choice(overview, install_flow.Answers(vo_screen=True)),
+                                     touchscreen.VALVE_OIL)
+            codes = screen_switch.blockers(self.paths, touchscreen.VALVE_OIL, root=self.root)
+            self.assertNotIn("vo_screen_unavailable", codes)
+            self.assertNotIn("vo_screen_unsupported_panel", codes)
 
 
 class SshConsoleTests(unittest.TestCase):

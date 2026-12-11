@@ -21,6 +21,8 @@ Automatic updates and **Update now** don't install anything while Klipper isn't 
 
 **`This release of Valve Oil doesn't support a board on this printer yet, so nothing was installed.`** Open the prefilled support issue link the installer printed above that line, and submit it. See [Boards Valve Oil doesn't support yet](install.md#boards-valve-oil-doesnt-support-yet). If it says a Box `is listed in box.cfg but is not connected`, connect that Box, or remove it in the touchscreen's Box setup, and run the installer again.
 
+**`sudo authentication through the mks account failed.`** on the Q2: the installer asked for the password of QIDI's `mks` account, through which it reaches root there, and the one entered was wrong. Run it again and enter the `mks` password. See [The `qidi` password](install.md#the-qidi-password).
+
 **The install or uninstall was cut off** by a power cut or the printer restarting. Run the same command again. It finishes from wherever the stopped run got to. If an uninstall says `An earlier install stopped before it finished`, run the installer again first, then uninstall. If the next run says an earlier run left system changes it couldn't roll back, attach `~/printer_data/.vo_system_journal.json.set-aside-<time>` when you [report a problem](#reporting-a-problem).
 
 **`A QIDI firmware update is in progress or did not finish; run ./install.sh to follow or finish it before anything else`:** run `~/valve-oil/install.sh`. See [A QIDI firmware update stopped part way](#a-qidi-firmware-update-stopped-part-way).
@@ -31,7 +33,7 @@ Automatic updates and **Update now** don't install anything while Klipper isn't 
 
 ## The USB installer
 
-**The Valve Oil package isn't listed under Firmware → Offline Update.** The drive must be formatted FAT32, with the `QD_Update` folder at its top level as the zip has it. Each printer lists only its own package, named `QD_MAX4_…` on the Max 4, `QD_PLUS5_…` on the Plus 5, and `S5_…` on the Smart 5.
+**The Valve Oil package isn't listed under Firmware → Offline Update.** The drive must be formatted FAT32, with the `QD_Update` folder at its top level as the zip has it. Each printer lists only its own package, named `QD_MAX4_…` on the Max 4, `QD_PLUS5_…` on the Plus 5, `S5_…` on the Smart 5, and `QD_Q2_…` on the Q2.
 
 **QIDI's app came back after the package installed, and Valve Oil's installer never appeared.** The installer can take several minutes to appear while the touchscreen app restarts and Klipper gets ready. If it never does, the drive has a log of why in `valve-oil/logs`, and the printer has one in `~/printer_data/logs`.
 
@@ -56,6 +58,8 @@ The installer, the printer warning, and the **Valve Oil** section in Fluidd and 
 | `The firmware package could not be downloaded from this project's mirror` or `the firmware download couldn't be reached` | Check that the printer is online and can reach `github.com`. A partial download resumes next time. |
 | `The downloaded firmware package does not match its pinned size and SHA-256.` | Try again. The bad download is deleted. If it keeps happening, [report it](#reporting-a-problem). |
 | `sudo needs the qidi password, which isn't QIDI's default; run ./install.sh over SSH and enter it` | An install that couldn't ask for the [`qidi` password](install.md#the-qidi-password), such as `./install.sh --yes`, started the update. Run `./install.sh` over SSH and enter the password when asked, or run it with `sudo`. |
+| `sudo needs the mks account's password, which isn't QIDI's default; run ./install.sh over SSH and enter it` | On the Q2, an install run over SSH as `qidi` reaches root through QIDI's `mks` account, and one that couldn't ask for its [password](install.md#the-qidi-password), such as `./install.sh --yes`, started the update. Run `./install.sh` over SSH and enter the `mks` password when asked. |
+| `sudo authentication failed: neither the printer's user nor the mks account may run sudo` or `sudo authentication failed: the printer's user may not run sudo, and the mks account's login shell, <shell>, can't run Valve Oil's commands` | Valve Oil has no way to reach root on this printer: QIDI's `sudo` refuses `qidi`, and `mks` can't be used instead. No password fixes it. [Report it](#reporting-a-problem) with the [printer details](#printer-details). |
 | `a board's bootloader or firmware isn't supported yet`, or `the THR firmware can't be updated for QIDI firmware … by this release` | Report the board with the link in its printer warning. |
 | What to run first, such as `a mainboard firmware write wasn't verified; run ./mainboard-firmware.sh rescue first`, or `an earlier installer or firmware operation needs recovery first; run the Valve Oil installer to see what is needed` | Finish that first. See the board's [rescue](#a-board-flash-couldnt-be-verified), or [Restore a backup](#restore-a-backup). |
 | `the printer's firmware is now …` | The QIDI firmware changed between the check and the start. Run the installer again. |
@@ -119,7 +123,7 @@ Then press **Restart Firmware** on the touchscreen, or run `FIRMWARE_RESTART` fr
 
 ## The toolhead is stuck in the filament cutter
 
-If a cut stopped with the toolhead pressed against the cutter, homing Y can catch on it. Turn the motors off with `M84`, or turn the printer off, slide the toolhead away from the cutter by hand, then home. On the Max 4 and Plus 5 the cutter is at the front left, so slide the toolhead right. On the Smart 5 it's at the front right, so slide it left.
+If a cut stopped with the toolhead pressed against the cutter, homing Y can catch on it. Turn the motors off with `M84`, or turn the printer off, slide the toolhead away from the cutter by hand, then home. On the Max 4, Plus 5, and Q2 the cutter is at the front left, so slide the toolhead right. On the Smart 5 it's at the front right, so slide it left.
 
 ## A filament change without a QIDI Box doesn't stop for a new spool
 
@@ -207,7 +211,7 @@ A filament change ran inside a part you'd cancelled, and its moves were dropped,
 
 The Box's slot motor timing got out of step with Klipper's, so an unload pulled that slot back late or in bursts and the toolhead sensor never cleared. Diagnostics names the slot and how far off it was. It also shows **A slot's step clock was reset during a Box feed** when a load or unload homed another slot while the Box was feeding.
 
-The current release lines the timing back up before each unload, so this needs nothing from you. If Diagnostics says it needs attention, update Valve Oil. Until then, restarting Klipper clears it until the next print start.
+The current release lines the timing back up before each unload, so this needs nothing from you. If Diagnostics says it needs attention, update Valve Oil. Until then, restarting Klipper clears it until the next print start. On the Q2, which has no QIDI Box auto-feed, nothing lines the timing up before an unload.
 
 ### The Box switched off a slot motor Klipper had on
 
@@ -308,7 +312,10 @@ except OSError:
     print("USB Boxes in box.cfg: no box.cfg")
 print("Kernel:", run("uname", "-rv"))
 print("Auto-updates:", "on" if os.path.isfile(os.path.join(home, "printer_data/.vo_auto_update_enrolled")) else "off")
-print("zram:", "on" if "zram" in open("/proc/swaps").read() else "off")
+try:
+    print("zram:", "on" if "zram" in open("/proc/swaps").read() else "off")
+except OSError:
+    print("zram: unknown")
 print("AI detection:", run("systemctl", "is-active", "algo_app.service") or "unknown")
 print("THR fix backups:", "yes" if os.path.isdir(os.path.join(home, "printer_data/.vo_thr_firmware_backups")) else "no")
 try:

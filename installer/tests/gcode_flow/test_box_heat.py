@@ -44,15 +44,18 @@ class BoxHeatTests(checks.FlowTestCase):
         return printer.status("vo_box_heat")["end_times"]
 
     def assert_timed_heat_kept(self, printer, end):
-        """Box 1 still heats at 50 °C on its timer, Box 2's plain heat is off, and QIDI's drying never ran."""
-        self.assertEqual((self.target(printer, 1), self.target(printer, 2)), (50., 0.))
+        """Box 1 still heats at 50 °C on its timer, Box 2's plain heat is off (on, on the Q2), and QIDI's drying
+        never ran."""
+        # QIDI's Q2 print end turns off only the Boxes a print heated, so Box 2's plain heat stays on there.
+        plain = 45. if printer.printer_id == "q2" else 0.
+        self.assertEqual((self.target(printer, 1), self.target(printer, 2)), (50., plain))
         self.assertEqual(self.end_times(printer), [end, None])
         self.assertEqual(printer.vendor.qidi_drying, [])
 
     def test_the_installer_lock_still_refuses_a_drying_start_and_valve_oil_runs_it_otherwise(self):
         """vo_print_guard wraps whatever handles the drying commands at klippy:ready, so it has to come after
         vo_box_heat takes them from QIDI: vo-macros/*.cfg loads box_heat.cfg before print_guard.cfg."""
-        for printer_id in FIRMWARE:
+        for printer_id in (*FIRMWARE, "q2"):
             with self.subTest(printer=printer_id):
                 printer = self.printer(printer_id)
                 with acquire(printer.root / ".vo_installer.lock"), \
@@ -65,8 +68,9 @@ class BoxHeatTests(checks.FlowTestCase):
                 self.assertEqual(printer.vendor.qidi_drying, [])
 
     def test_a_print_starts_and_ends_while_a_box_heats_on_a_timer(self):
-        """The print runs whole, and its end leaves Box 1's timed heat alone and turns Box 2's plain heat off."""
-        for printer_id in FIRMWARE:
+        """The print runs whole, and its end leaves Box 1's timed heat alone and turns Box 2's plain heat off, except
+        on the Q2, where the print didn't heat Box 2 and its plain heat stays on."""
+        for printer_id in (*FIRMWARE, "q2"):
             with self.subTest(printer=printer_id):
                 printer = self.printer(printer_id)
                 printer.run(f"BOX_START_DRYING BOX=1 TEMP=50 TIME=8\n{PLAIN_HEAT}")
@@ -78,7 +82,7 @@ class BoxHeatTests(checks.FlowTestCase):
                 self.assert_timed_heat_kept(printer, end)
 
     def test_a_timed_heat_started_during_a_print_runs_its_time_after_the_print(self):
-        for printer_id in FIRMWARE:
+        for printer_id in (*FIRMWARE, "q2"):
             with self.subTest(printer=printer_id):
                 printer = self.printer(printer_id)
                 printer.print_file(self.job(printer, middle=[
@@ -93,7 +97,7 @@ class BoxHeatTests(checks.FlowTestCase):
                 self.assertEqual((self.target(printer, 1), self.end_times(printer)), (0., [None, None]))
 
     def test_a_cancel_leaves_a_box_heating_on_its_timer(self):
-        for printer_id in FIRMWARE:
+        for printer_id in (*FIRMWARE, "q2"):
             with self.subTest(printer=printer_id):
                 printer = self.printer(printer_id)
                 printer.run(f"BOX_START_DRYING BOX=1 TEMP=50 TIME=8\n{PLAIN_HEAT}")
@@ -105,7 +109,7 @@ class BoxHeatTests(checks.FlowTestCase):
 
     def test_the_idle_timeout_leaves_a_box_heating_on_its_timer(self):
         """Klipper's 12-hour idle timeout runs _KM_IDLE_TIMEOUT, whose TURN_OFF_HEATERS turns every heater off."""
-        for printer_id in FIRMWARE:
+        for printer_id in FIRMWARE:  # nothing defines _KM_IDLE_TIMEOUT on the Q2
             with self.subTest(printer=printer_id):
                 printer = self.printer(printer_id)
                 printer.run(f"BOX_START_DRYING BOX=1 TEMP=50 TIME=24\n{PLAIN_HEAT}")

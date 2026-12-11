@@ -1,13 +1,14 @@
 //! The framebuffer, mapped into memory. The Max 4's is 800x480 landscape; the Plus 5's and Smart 5's are 480x800
 //! with the panel mounted turned, so the upright screen is turned as it's copied in: upright (x, y) shows at
-//! framebuffer (y, height - 1 - x), as QIDI's app draws it (`installer/runtime/update_screen.py`).
+//! framebuffer (y, height - 1 - x), as QIDI's app draws it (`installer/runtime/update_screen.py`). The Q2's is 480x272
+//! landscape, which the screen is scaled down to ([`Scale::for_panel`]).
 //!
 //! Rockchip's kernel keeps the bootloader's logo on the display until a program sets the framebuffer's mode, so the VO
 //! screen sets it as it is once its first frame is in ([`Framebuffer::show`]), as QIDI's app and the boot animation
 //! (`installer/system/vo_boot_animation.py`) do. Without that, a boot the animation doesn't play leaves the logo showing
 //! over everything the VO screen draws.
 
-use crate::gfx::geom::IRect;
+use crate::gfx::geom::{IRect, Scale};
 use crate::ui::frame::Panel;
 use std::fs::{File, OpenOptions};
 use std::os::unix::io::AsRawFd;
@@ -20,6 +21,9 @@ const FBIOGET_FSCREENINFO: u64 = 0x4602;
 /// `fb_var_screeninfo.activate`, as u32s in, and the flag that sets the mode now even when it is unchanged.
 const ACTIVATE: usize = 21;
 const FB_ACTIVATE_FORCE: u32 = 128;
+
+/// The upright screen sizes the VO screen draws on, each with a [`Scale::for_panel`].
+const UPRIGHT: [(usize, usize); 2] = [(800, 480), (480, 272)];
 
 /// Where a framebuffer's pixels are and how they're laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,11 +55,13 @@ impl Geometry {
         }
     }
 
-    /// Whether the VO screen can draw on this framebuffer: an 800x480 screen either way round in 16, 24, or 32 bits.
-    pub fn supported(&self) -> Result<(), String> {
-        if self.upright() != (800, 480) {
-            return Err(format!("the screen is {}x{}, not 800x480", self.width, self.height));
-        }
+    /// Whether the VO screen can draw on this framebuffer: a screen of an [`UPRIGHT`] size either way round in 16, 24,
+    /// or 32 bits. Ok with how the logical screen sits on it.
+    pub fn supported(&self) -> Result<Scale, String> {
+        let (w, h) = self.upright();
+        let Some(scale) = UPRIGHT.contains(&(w, h)).then(|| Scale::for_panel(w as i32, h as i32)).flatten() else {
+            return Err(format!("the screen is {}x{}, not 800x480 or 480x272", self.width, self.height));
+        };
         if !matches!(self.pixel_bytes, 2..=4)
             || self.channels.iter().any(|(o, l)| *l == 0 || *l > 8 || o + l > self.pixel_bytes as u32 * 8)
         {
@@ -64,7 +70,7 @@ impl Geometry {
         if self.stride < self.width * self.pixel_bytes {
             return Err(format!("row stride {} is shorter than a row", self.stride));
         }
-        Ok(())
+        Ok(scale)
     }
 
     /// The framebuffer pixel an upright (x, y) shows at.
@@ -123,6 +129,8 @@ pub fn parse(var: &[u32; 40], fix: &[u8; 80]) -> Result<Geometry, String> {
 /// The framebuffer as a panel the renderer draws on.
 pub struct Framebuffer {
     pub geometry: Geometry,
+    /// How the logical screen sits on it, for the renderer and the touchscreen.
+    pub scale: Scale,
     map: *mut u8,
     len: usize,
     file: File,
@@ -137,7 +145,7 @@ impl Framebuffer {
         let file =
             OpenOptions::new().read(true).write(true).open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let geometry = geometry(&file, path)?;
-        geometry.supported()?;
+        let scale = geometry.supported()?;
         let len = geometry.start + geometry.stride * geometry.height;
         // SAFETY: a shared mapping of the device's first `len` bytes, which the kernel checks against its memory.
         let map = unsafe {
@@ -153,7 +161,7 @@ impl Framebuffer {
         if map == libc::MAP_FAILED {
             return Err(format!("mmap {}: {}", path.display(), std::io::Error::last_os_error()));
         }
-        Ok(Framebuffer { geometry, map: map as *mut u8, len, file, path: path.to_path_buf(), lines: Vec::new() })
+        Ok(Framebuffer { geometry, scale, map: map as *mut u8, len, file, path: path.to_path_buf(), lines: Vec::new() })
     }
 
     fn memory(&mut self) -> &mut [u8] {
@@ -218,6 +226,11 @@ pub fn blit(g: &Geometry, memory: &mut [u8], region: IRect, bgra: &[u8]) {
 
 /// [`blit`], with the turned copy's lines in `lines`, kept by the caller between writes.
 fn blit_with(g: &Geometry, memory: &mut [u8], region: IRect, bgra: &[u8], lines: &mut Vec<u32>) {
+    let (uw, uh) = g.upright();
+    if !IRect::new(0, 0, uw as i32, uh as i32).contains_rect(&region) || bgra.len() < region.area() as usize * 4 {
+        debug_assert!(false, "{region:?} is not inside the {uw}x{uh} screen");
+        return;
+    }
     let (rw, rh) = (region.w as usize, region.h as usize);
     let pb = g.pixel_bytes;
     let bgrx = pb == 4 && g.channels == BGRX;
@@ -335,6 +348,39 @@ mod tests {
         assert!(plus5.turned() && plus5.supported().is_ok());
         assert_eq!(plus5.upright(), (800, 480));
         assert!(parse(&var(1024, 600), &fix(4096)).unwrap().supported().is_err(), "another size isn't supported");
+    }
+
+    #[test]
+    fn the_screens_drawn_on_are_unscaled() {
+        assert_eq!(parse(&var(800, 480), &fix(3200)).unwrap().supported(), Ok(Scale::of_800x480()));
+        assert_eq!(parse(&var(480, 800), &fix(1920)).unwrap().supported(), Ok(Scale::of_800x480()));
+    }
+
+    #[test]
+    fn a_480x272_screen_is_drawn_at_9_16() {
+        let q2 = parse(&var(480, 272), &fix(1920)).unwrap();
+        assert_eq!(q2.supported(), Ok(Scale::of_480x272()));
+    }
+
+    #[test]
+    fn another_size_is_refused() {
+        let other = parse(&var(1024, 600), &fix(4096)).unwrap();
+        assert_eq!(other.supported(), Err("the screen is 1024x600, not 800x480 or 480x272".to_string()));
+    }
+
+    /// A region not inside the upright screen writes nothing, rather than past the mapping.
+    #[test]
+    #[cfg_attr(debug_assertions, should_panic)]
+    fn regions_off_the_screen_are_refused() {
+        for (w, h, stride) in [(800, 480, 3200), (480, 800, 1920)] {
+            let g = parse(&var(w, h), &fix(stride)).unwrap();
+            for region in [IRect::new(790, 470, 20, 20), IRect::new(-1, 0, 4, 4), IRect::new(0, 479, 800, 2)] {
+                let bgra = vec![255u8; (region.w * region.h * 4) as usize];
+                let mut memory = vec![0u8; stride as usize * h as usize];
+                blit(&g, &mut memory, region, &bgra);
+                assert!(memory.iter().all(|b| *b == 0), "{region:?}");
+            }
+        }
     }
 
     #[test]

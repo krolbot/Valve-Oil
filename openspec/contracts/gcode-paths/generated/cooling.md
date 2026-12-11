@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/cooling.path.json`
 
 Condition: `any fan command; the exhaust fan is P3`
 
-Source: `installer/klipper/macros/cooling.cfg:29-50`
+Source: `installer/klipper/macros/cooling.cfg:29-53`
 
 Direct visible macro calls in branch slice:
 
@@ -32,7 +32,7 @@ Forbidden patterns:
 
 Condition: `P4 on a printer with the polar cooler pin; the polar cooler was turned off for this print in Valve Oil UI's print dialog, so the print file's M106 P4 S255 leaves it off and M106 P4 S0 still turns it off`
 
-Source: `installer/klipper/macros/cooling.cfg:42-50`
+Source: `installer/klipper/macros/cooling.cfg:45-53`
 
 Direct visible macro calls in branch slice:
 
@@ -53,7 +53,7 @@ Forbidden patterns:
 
 Condition: `the Box flush's polar cooler step: the choice made for this print, else enable_polar_cooler`
 
-Source: `installer/klipper/macros/cooling.cfg:54-57`
+Source: `installer/klipper/macros/cooling.cfg:57-60`
 
 Direct visible macro calls in branch slice:
 

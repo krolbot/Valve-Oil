@@ -43,7 +43,7 @@ Every install and update, including one run with `--yes` and each release an aut
 
 The hourly update check also notices a USB Box that isn't on this firmware, such as one connected since the last install, from the version Klipper reports, without stopping anything. With automatic updates on and the printer idle, it reads that Box, which stops Klipper and the touchscreen, and flashes it in the same run. With them off, a printer warning says new firmware is waiting for it. A Box the check tried and couldn't flash isn't tried again by later checks until it reports another version; the next install tries again. A QIDI firmware update the installer runs doesn't flash Boxes: QIDI's package resets the Box list in `box.cfg`, and the next install or update check flashes them once the touchscreen has found them again.
 
-The manifest's `targets` pin this image for the Max 4 `01.01.07.02`, the Plus 5 `01.01.02.02`, and the Smart 5 `01.01.02.01`; the Box is the same on every printer.
+The manifest's `targets` pin this image for the Max 4 `01.01.07.02`, the Plus 5 `01.01.02.02`, and the Smart 5 `01.01.02.01`; the Box is the same on those printers. No image is pinned for Q2 `01.01.03.04`, whose package carries Box firmware `02.03.01.13`, so on a Q2 the installer neither reads nor flashes USB Boxes, and every `box-firmware.sh` action stops before touching a Box. Without a readable QIDI firmware manifest it tells the printer by the firmware Valve Oil recorded when it installed; on a printer with neither, it runs as on the other printers.
 
 Run these from the unpacked installer folder (`~/valve-oil`) over SSH:
 

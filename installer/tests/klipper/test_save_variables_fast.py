@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from installer.tests.helpers import load_source
 from installer.tests.klipper_fakes import CommandError, Reactor, load_extra
 
 
@@ -205,6 +206,89 @@ class SaveVariableCommandTest(unittest.TestCase):
             fast.cmd_SAVE_VARIABLE(Command({"VARIABLE": name, "VALUE": value}))
             BoxExtras(qidi_vars).save_variable(name, ast.literal_eval(value))
             self.assertEqual(state(save_vars), state(qidi_vars))
+
+
+QIDI_SAVE_VARIABLES = os.environ.get("VO_QIDI_SAVE_VARIABLES", "")
+
+
+@unittest.skipUnless(os.path.isfile(QIDI_SAVE_VARIABLES),
+                     "set VO_QIDI_SAVE_VARIABLES to a copy of QIDI's klippy/extras/save_variables.py")
+class QidiSaveVariablesTest(unittest.TestCase):
+    """The same saves through QIDI's own save_variables.py, which is never part of this repository, and through the
+    faster save leave byte-identical files and the same values. The Q2 01.01.03.02 file has SHA-256
+    4b7f1c7a0548d33ab59083a678a68bcfe7464ffbcb3ecb5eb93592d430f88160."""
+
+    SAVES = (
+        ("last_load_slot", "'slot1'"), ("last_load_slot", "'slot1'"), ("z_offset", "0.05"), ("box_count", "1"),
+        ("slot_sync", "'slot0'"), ("retry_step", "None"), ("New_Key", "5"), ("new_key", "6"), ("pct", "'50%'"),
+        ("nested", "{'a': [1, (2, 3)], 4: None}"), ("quote", "\"it's \\\"q\\\"\""), ("diff_mv", "0.07"),
+        ("filament_slot3", "2"), ("vo_spoolman_spools", "{'slot0': 3}"),
+    )
+    BOX_SAVES = (("last_load_slot", "slot2"), ("BOX_DRYING_ROLL_ENABLE", 0), ("value_t1", "slot1"), ("slot3", -2))
+
+    def setUp(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: [p.unlink() for p in root.iterdir()] and root.rmdir())
+        self.root = root
+        self.qidi = load_source("qidi_save_variables", Path(QIDI_SAVE_VARIABLES),
+                                stand_ins={"requests": types.ModuleType("requests")})
+
+    def load(self, name):
+        path = self.root / name
+        path.write_text(INITIAL, encoding="utf-8")
+        printer = types.SimpleNamespace(
+            command_error=CommandError,
+            lookup_object=lambda name: types.SimpleNamespace(register_command=lambda *a, **k: None))
+        config = types.SimpleNamespace(get_printer=lambda: printer, get=lambda name: str(path), error=Exception)
+        return self.qidi.load_config(config)
+
+    def fast(self, save_vars):
+        fast = object.__new__(save_variables_fast.SaveVariablesFast)
+        fast.save_vars = save_vars
+        fast.original = save_vars.cmd_SAVE_VARIABLE
+        fast.gcode = Gcode()
+        fast.printer = Printer({"box_extras": BoxExtras(save_vars)})
+        return fast
+
+    def test_save_variable_matches_qidi(self) -> None:
+        qidi, fast_vars = self.load("qidi.cfg"), self.load("fast.cfg")
+        fast = self.fast(fast_vars)
+
+        class Command:
+            error = CommandError
+
+            def __init__(self, params):
+                self.params = params
+
+            def get(self, name):
+                return self.params[name]
+
+        for name, value in self.SAVES:
+            with self.subTest(save=(name, value)):
+                command = Command({"VARIABLE": name, "VALUE": value})
+                errors = []
+                for save in (qidi.cmd_SAVE_VARIABLE, fast.cmd_SAVE_VARIABLE):
+                    try:
+                        save(command)
+                    except Exception as error:  # QIDI's own refusals, such as a "%" in the value
+                        errors.append(type(error))
+                    else:
+                        errors.append(None)
+                self.assertEqual(errors[1], errors[0])
+                self.assertEqual(state(fast_vars), state(qidi))
+
+    def test_box_saves_match_qidi(self) -> None:
+        qidi, fast_vars = self.load("qidi.cfg"), self.load("fast.cfg")
+        qidi_box = BoxExtras(qidi)
+        fast = self.fast(fast_vars)
+        fast._patch_vendor_saves()
+        fast_box = fast.printer.lookup_object("box_extras")
+        for name, value in self.BOX_SAVES:
+            with self.subTest(save=(name, value)):
+                qidi_box.save_variable(name, value)
+                fast_box.save_variable(name, value)
+                self.assertEqual(state(fast_vars), state(qidi))
+        self.assertEqual(fast_box.saves, 0)
 
 
 class RandomSavesTest(unittest.TestCase):

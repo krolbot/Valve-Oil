@@ -17,6 +17,10 @@ Valve Oil's automatic updates, the QIDI firmware update continuing after a resta
 - **WHEN** an operator runs an install or update over SSH as `qidi` and the password isn't QIDI's default
 - **THEN** the installer asks for the password for its own steps, as before, and the restart it schedules asks for nothing
 
+#### Scenario: A Q2 whose mks password was changed
+- **WHEN** an operator runs an install or update over SSH as `qidi` on a Q2 whose `mks` password isn't QIDI's default
+- **THEN** it asks for the `mks` password once for its own steps, a run that can't ask stops where it needs root, and the restart it schedules asks for nothing
+
 ### Requirement: The operator changes the password from Valve Oil UI
 Valve Oil UI SHALL let the operator change the `qidi` password after entering the current one. It SHALL refuse an empty or weak new password, and the password SHALL never appear in logs, status, or support bundles.
 
@@ -26,4 +30,4 @@ Valve Oil UI SHALL let the operator change the `qidi` password after entering th
 
 #### Scenario: Password changed from Valve Oil UI
 - **WHEN** an operator enters the current password and an acceptable new one
-- **THEN** the `qidi` password is the new one, for SSH logins and sudo
+- **THEN** the `qidi` password is the new one, for SSH logins and, where `qidi` may use `sudo`, for sudo

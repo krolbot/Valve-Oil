@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import fcntl
+import fnmatch
 import json
+import struct
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -23,9 +25,23 @@ class Printer:
         self.box_cfg.write_text(box_cfg, encoding="utf-8")
         self.by_id = root / "by-id"
         self.by_id.mkdir()
+        # QIDI's firmware manifest names the printer; a Max 4 unless a test says otherwise.
+        self.manifest = root / "firmware_manifest.json"
+        self.name_printer("QD_MAX4_SOC_01.01.07.02_20261123_Release_NA")
         (self.by_id / "usb-Klipper_QIDI_MAIN_V2_1.0.12_M41N-if00").write_text("")
         self.now, self.events, self.restarts, self.busy = 0.0, [], 0, None
         self.print_started = False  # a print that started after the monitor's idle check
+
+    def name_printer(self, soc_file: str | None) -> None:
+        if soc_file is None:
+            self.manifest.unlink(missing_ok=True)
+        else:
+            self.manifest.write_text(json.dumps({"SOC": {"version": "1", "file": soc_file}}), encoding="utf-8")
+
+    def install_state(self, firmware: str) -> None:
+        # The installer writes the same JSON to the record and its copy.
+        for name in ("vo_state.json", "vo_state.yaml"):
+            (self.data / "config" / name).write_text(json.dumps({"schema_version": 1, "runtime": {"firmware": firmware}}))
 
     def box(self, serial: str) -> str:
         return str(self.by_id / f"usb-Klipper_QIDI_BOX_V2_1.2.1_{serial}-if00")
@@ -56,7 +72,7 @@ class Printer:
         return MONITOR.run(str(self.data), boxes_now=lambda: MONITOR.connected(str(self.by_id)),
                            busy=lambda: self.busy, restart=restart,
                            clock=lambda: self.now, sleep=self.sleep, say=lambda message: None,
-                           by_id=str(self.by_id))
+                           by_id=str(self.by_id), manifest=str(self.manifest))
 
     def record(self) -> dict:
         return json.loads((self.data / MONITOR.RECORD).read_text())["boxes"]
@@ -255,6 +271,158 @@ class BoxConfigTests(unittest.TestCase):
         printer.unplug("AAA")
         printer.run()
         self.assertEqual((printer.box_cfg.read_text(), printer.restarts), (edited, 1))
+
+    def test_the_q2_box_is_found_by_its_usb_name_and_listed_in_the_q2_apps_layout(self):
+        # The Q2's Box runs QIDI's 1.1.3 firmware, whose USB product string differs from the other printers' Boxes.
+        q2_box = "usb-Klipper_QIDI_BOX_V2_1.1.3_Q2B0X-if00"
+        others = ["usb-Klipper_QIDI_MAIN_V2_1.0.12_M41N-if00", "usb-Klipper_stm32f103xe_THR-if00",
+                  "usb-Klipper_rp2040_ACC-if00", "usb-1a86_USB_Serial-if00-port0"]
+        self.assertTrue(MONITOR.is_box(q2_box))
+        self.assertTrue(MONITOR.is_box("usb-Klipper_QIDI_BOX_V2_1.2.1_B0X1-if00"))
+        self.assertEqual([name for name in others if MONITOR.is_box(name)], [])
+        # udev's model is the USB product string: the rule's Box lines start the monitor for the Q2 Box and no other
+        # board.
+        models = [line.split('ENV{ID_MODEL}=="')[1].split('"')[0]
+                  for line in box_config.RULE_CONTENT.splitlines() if 'ACTION=="add|remove"' in line]
+        self.assertTrue(any(fnmatch.fnmatchcase("QIDI_BOX_V2_1.1.3", model) for model in models))
+        self.assertFalse(any(fnmatch.fnmatchcase(other, model) for model in models
+                             for other in ("QIDI_MAIN_V2_1.0.12", "stm32f103xe", "rp2040")))
+
+        # The Q2's app writes buffer_pin into [box_extras] and no [box_autofeed]: its box.cfg for one Box, read on a
+        # Q2 with the serial redacted, is exactly what Valve Oil writes there.
+        qidi = (REPO_ROOT / "installer/tests/fixtures/qidi_box/q2-box.cfg").read_text(encoding="utf-8")
+        redacted = qidi.split("serial: ")[1].split("\n")[0]
+        self.assertEqual(MONITOR.generate([redacted], MONITOR.Q2_EXTRAS_TEMPLATE), qidi)
+        self.assertEqual(MONITOR.parse(qidi, MONITOR.Q2_EXTRAS_TEMPLATE), [redacted])
+        self.assertIsNone(MONITOR.parse(qidi))
+        two = MONITOR.generate(["/dev/serial/by-id/a", "/dev/serial/by-id/b"], MONITOR.Q2_EXTRAS_TEMPLATE)
+        self.assertIn("[box_extras]\nb_button_pin : ^mcu_box2:PB1\n", two)
+        self.assertIn("\nbuffer_pin : ^mcu_box2:PB0\n[mcu mcu_box1]\n", two)
+        self.assertNotIn("box_autofeed", two)
+        self.assertEqual(MONITOR.generate([], MONITOR.Q2_EXTRAS_TEMPLATE), "# No Box Config\n")
+
+        # The monitor picks the layout from QIDI's firmware manifest, the Q2's for a Q2 SOC file and the other
+        # printers' for theirs, whatever Valve Oil's install state says. Its prefixes are the package's.
+        from installer.runtime.manifest import load_manifest
+        printers = load_manifest(REPO_ROOT / "installer/package.yaml").printers
+        self.assertEqual(sorted((MONITOR.Q2_SOC_FILE_PREFIX, *MONITOR.OTHER_SOC_FILE_PREFIXES)),
+                         sorted(printer.soc_file_prefix for printer in printers))
+        self.assertEqual([printer.firmware_key_prefix for printer in printers
+                          if printer.soc_file_prefix == MONITOR.Q2_SOC_FILE_PREFIX], [MONITOR.Q2_FIRMWARE_KEY_PREFIX])
+        printer = Printer("# No Box Config\n")
+        printer.install_state("q2-01.01.03.04")
+        for soc_file, extras in (("QD_Q2_SOC_01.01.03.04_20261123_Release_NA", MONITOR.Q2_EXTRAS_TEMPLATE),
+                                 ("QD_MAX4_SOC_01.01.07.02_20261123_Release_NA", MONITOR.EXTRAS_TEMPLATE),
+                                 ("QD_PLUS5_SOC_01.01.02.02", MONITOR.EXTRAS_TEMPLATE),
+                                 ("S5_SOC_01.01.02.01", MONITOR.EXTRAS_TEMPLATE)):
+            with self.subTest(soc_file=soc_file):
+                printer.name_printer(soc_file)
+                self.assertIs(MONITOR.extras_template(str(printer.data), str(printer.manifest)), extras)
+        # Without a manifest naming a printer, as while QIDI's Offline Update has emptied the update folder, the
+        # install state's firmware key does; with neither, only the Q2's screen size gets the Q2's layout.
+        for soc_file in (None, "QD_Q3_SOC_01.01.01.01"):
+            for firmware, extras in (("q2-01.01.03.04", MONITOR.Q2_EXTRAS_TEMPLATE),
+                                     ("01.01.07.02", MONITOR.EXTRAS_TEMPLATE), ("smart5-01.01.02.01", MONITOR.EXTRAS_TEMPLATE)):
+                with self.subTest(soc_file=soc_file, firmware=firmware):
+                    printer.name_printer(soc_file)
+                    printer.install_state(firmware)
+                    self.assertIs(MONITOR.extras_template(str(printer.data), str(printer.manifest)), extras)
+        printer.name_printer(None)
+        for name in ("vo_state.json", "vo_state.yaml"):
+            (printer.data / "config" / name).unlink()
+        self.assertIsNone(MONITOR.screen_size(str(printer.data / "no-framebuffer")))
+        framebuffer = printer.data / "framebuffer"
+        framebuffer.write_bytes(b"")
+        visible = struct.pack("17I", 480, 272, 512, 544, *[0] * 13) + bytes(92)
+        with mock.patch.object(MONITOR.fcntl, "ioctl", return_value=visible) as ioctl:
+            self.assertEqual(MONITOR.screen_size(str(framebuffer)), (480, 272))
+        self.assertEqual(ioctl.call_args.args[1:], (0x4600, bytes(160)))
+        with mock.patch.object(MONITOR.fcntl, "ioctl", side_effect=PermissionError):
+            self.assertIsNone(MONITOR.screen_size(str(framebuffer)))
+        self.addCleanup(setattr, MONITOR, "screen_size", MONITOR.screen_size)
+        for size, extras in ((None, MONITOR.EXTRAS_TEMPLATE), ((800, 480), MONITOR.EXTRAS_TEMPLATE),
+                             ((480, 800), MONITOR.EXTRAS_TEMPLATE), ((480, 272), MONITOR.Q2_EXTRAS_TEMPLATE)):
+            MONITOR.screen_size = lambda size=size: size
+            self.assertIs(MONITOR.extras_template(str(printer.data), str(printer.manifest)), extras)
+        # With nothing but the screen to go by, the monitor and the firmware update each write the Q2's layout on the
+        # Q2's screen and the other printers' layout on any other.
+        for size, extras in ((None, MONITOR.EXTRAS_TEMPLATE), ((480, 272), MONITOR.Q2_EXTRAS_TEMPLATE)):
+            MONITOR.screen_size = lambda size=size: size
+            for write in ("monitor", "update"):
+                with self.subTest(size=size, write=write):
+                    unnamed = Printer("# No Box Config\n")
+                    unnamed.name_printer(None)
+                    for name in ("vo_state.json", "vo_state.yaml"):
+                        (unnamed.data / "config" / name).unlink(missing_ok=True)
+                    unnamed.plug("AAA")
+                    if write == "monitor":
+                        unnamed.run()
+                        self.assertEqual(unnamed.restarts, 1)
+                    else:
+                        paths = type("Paths", (), {"printer_data_root": unnamed.data,
+                                                   "firmware_manifest_path": unnamed.manifest})()
+                        self.assertEqual(box_config.write_for_connected(paths, by_id=str(unnamed.by_id)), 1)
+                    self.assertEqual(unnamed.box_cfg.read_text(), MONITOR.generate([unnamed.box("AAA")], extras))
+        # A Q2 whose screen couldn't be read got the other printers' layout; the next pass that can tell writes its own.
+        unread = Printer("# No Box Config\n")
+        unread.name_printer(None)
+        for name in ("vo_state.json", "vo_state.yaml"):
+            (unread.data / "config" / name).unlink(missing_ok=True)
+        unread.plug("AAA")
+        MONITOR.screen_size = lambda: None
+        unread.run()
+        self.assertEqual(unread.box_cfg.read_text(), MONITOR.generate([unread.box("AAA")]))
+        MONITOR.screen_size = lambda: (480, 272)
+        unread.run()
+        self.assertEqual((unread.box_cfg.read_text(), unread.restarts),
+                         (MONITOR.generate([unread.box("AAA")], MONITOR.Q2_EXTRAS_TEMPLATE), 2))
+        # A printer that isn't told as a Q2 leaves a file in the Q2's layout alone, as any other layout.
+        MONITOR.screen_size = lambda: None
+        unread.run()
+        self.assertEqual((unread.box_cfg.read_text(), unread.restarts),
+                         (MONITOR.generate([unread.box("AAA")], MONITOR.Q2_EXTRAS_TEMPLATE), 2))
+        MONITOR.screen_size = lambda: None
+        # A copy that only points to the record is followed to it; a state that can't be parsed names no printer.
+        copy, record = printer.data / "config/vo_state.yaml", printer.data / "config/vo_state.json"
+        copy.write_text(json.dumps({"schema_version": 2, "record_file": "config/vo_state.json"}))
+        record.write_text(json.dumps({"schema_version": 2, "runtime": {"firmware": "q2-01.01.03.04"}}))
+        self.assertIs(MONITOR.extras_template(str(printer.data), str(printer.manifest)), MONITOR.Q2_EXTRAS_TEMPLATE)
+        copy.write_text("runtime: {firmware")
+        self.assertIs(MONITOR.extras_template(str(printer.data), str(printer.manifest)), MONITOR.EXTRAS_TEMPLATE)
+        copy.unlink()
+        record.unlink()
+        printer.plug("AAA")
+        # The layout is read again on each pass: a manifest back once QIDI's firmware update ends is used.
+        pending = printer.data / ".vo_firmware_update_pending.json"
+        pending.write_text("{}")
+        printer.at(30, lambda: (printer.name_printer("QD_Q2_SOC_01.01.03.04.deb"), pending.unlink()))
+        printer.run()
+        self.assertEqual((printer.box_cfg.read_text(), printer.restarts),
+                         (MONITOR.generate([printer.box("AAA")], MONITOR.Q2_EXTRAS_TEMPLATE), 1))
+        # A Max 4 whose manifest is missing gets the Max 4 layout from its install state, as with the manifest.
+        printer = Printer("# No Box Config\n")
+        printer.name_printer(None)
+        printer.install_state("01.01.07.02")
+        printer.plug("AAA")
+        printer.run()
+        self.assertEqual(printer.box_cfg.read_text(), MONITOR.generate([printer.box("AAA")]))
+
+        # After QIDI's package resets box.cfg, the one Q2 Box is listed alone in the Q2's layout, by the firmware
+        # update and by the monitor, which then leaves the file as it is.
+        printer = Printer("# [include box1.cfg]\r\n# [include box2.cfg]\r\n# [include box3.cfg]\r\n# [include box4.cfg]")
+        for name in [q2_box] + others[1:3]:
+            (printer.by_id / name).write_text("")
+        printer.name_printer("QD_Q2_SOC_01.01.03.04.deb")
+        paths = type("Paths", (), {"printer_data_root": printer.data, "firmware_manifest_path": printer.manifest})()
+        self.assertEqual(box_config.write_for_connected(paths, by_id=str(printer.by_id)), 1)
+        written = printer.box_cfg.read_text()
+        self.assertEqual(written, qidi.replace(redacted, str(printer.by_id / q2_box)))
+        self.assertEqual(printer.run(), "box.cfg already lists the Boxes")
+        self.assertEqual(printer.restarts, 0)
+        # The Box is removed: the monitor writes the Q2's empty file and restarts Klipper.
+        (printer.by_id / q2_box).unlink()
+        printer.run()
+        self.assertEqual((printer.box_cfg.read_text(), printer.restarts), ("# No Box Config\n", 1))
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@
 //!
 //! [`Gestures`] makes taps, holds, and drags of them.
 
+use crate::gfx::geom::Scale;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -33,29 +34,52 @@ pub enum Touch {
     Up(f32, f32),
 }
 
-/// The touchscreen's raw ranges and the framebuffer they cover.
+/// The touchscreen's raw ranges, the framebuffer they cover, and how the logical screen sits on it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Axes {
     pub x: (i32, i32),
     pub y: (i32, i32),
     pub fb_width: usize,
     pub fb_height: usize,
+    pub scale: Scale,
 }
 
 impl Axes {
-    /// A raw position on the upright screen.
+    /// From the ranges the device advertises (see [`device::touch_range`]).
+    pub fn new(x: (i32, i32), y: (i32, i32), fb_width: usize, fb_height: usize, scale: Scale) -> Axes {
+        let range = |(lo, hi): (i32, i32), size: usize| {
+            let (lo, hi) = device::touch_range(lo.into(), hi.into(), size as i64);
+            (lo as i32, hi as i32)
+        };
+        Axes { x: range(x, fb_width), y: range(y, fb_height), fb_width, fb_height, scale }
+    }
+
+    /// A raw position on the logical upright screen; a touch in the margins around a scaled screen is on its nearest
+    /// edge pixel.
     pub fn upright(&self, raw_x: i32, raw_y: i32) -> (f32, f32) {
+        let identity = self.scale == Scale::of_800x480();
         let scale = |v: i32, (lo, hi): (i32, i32), size: usize| {
-            ((v - lo) as f32 * (size as f32 - 1.0) / (hi - lo).max(1) as f32).round().clamp(0.0, size as f32 - 1.0)
+            let p = (v - lo) as f32 * (size as f32 - 1.0) / (hi - lo).max(1) as f32;
+            if identity {
+                p.round().clamp(0.0, size as f32 - 1.0)
+            } else {
+                p
+            }
         };
         let fx = scale(raw_x, self.x, self.fb_width);
         let fy = scale(raw_y, self.y, self.fb_height);
-        if self.fb_height > self.fb_width {
+        let (x, y) = if self.fb_height > self.fb_width {
             // Upright (x, y) shows at framebuffer (y, height - 1 - x).
             (self.fb_height as f32 - 1.0 - fy, fx)
         } else {
             (fx, fy)
+        };
+        if identity {
+            return (x, y);
         }
+        // From the touched pixel's centre.
+        let Scale { s, ox, oy } = self.scale;
+        (((x + 0.5 - ox as f32) / s).clamp(0.0, 799.0), ((y + 0.5 - oy as f32) / s).clamp(0.0, 479.0))
     }
 }
 
@@ -147,19 +171,21 @@ fn axis_range(file: &File, path: &Path, code: u16) -> std::io::Result<(i32, i32)
     Ok((info[1], info[2]))
 }
 
-/// Opens the touchscreen and reads it on a thread, sending each touch through `send` wrapped by `wrap`. Err when it
-/// can't be opened (the VO screen then shows but takes no touches).
+/// Opens the touchscreen and reads it on a thread, sending each touch on the logical screen `scale` places on the
+/// framebuffer through `send` wrapped by `wrap`. Err when it can't be opened (the VO screen then shows but takes no
+/// touches).
 pub fn start<E: Send + 'static>(
     path: &Path,
     fb_width: usize,
     fb_height: usize,
+    scale: Scale,
     send: Sender<E>,
     wrap: fn(Touch, Instant) -> E,
 ) -> Result<(), String> {
     let mut file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let x = axis_range(&file, path, ABS_MT_POSITION_X).map_err(|e| format!("{}: {e}", path.display()))?;
     let y = axis_range(&file, path, ABS_MT_POSITION_Y).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut decoder = Decoder::new(Axes { x, y, fb_width, fb_height });
+    let mut decoder = Decoder::new(Axes::new(x, y, fb_width, fb_height, scale));
     std::thread::Builder::new()
         .name("touch".into())
         .stack_size(64 * 1024)
@@ -271,8 +297,67 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    const PLUS5: Axes = Axes { x: (0, 479), y: (0, 799), fb_width: 480, fb_height: 800 };
-    const MAX4: Axes = Axes { x: (0, 799), y: (0, 479), fb_width: 800, fb_height: 480 };
+    const PLUS5: Axes = Axes { x: (0, 479), y: (0, 799), fb_width: 480, fb_height: 800, scale: Scale::of_800x480() };
+    const MAX4: Axes = Axes { x: (0, 799), y: (0, 479), fb_width: 800, fb_height: 480, scale: Scale::of_800x480() };
+
+    /// The Q2: a GT911 advertising 800x480 that reports its 480x272 landscape panel.
+    fn q2() -> Axes {
+        Axes::new((0, 799), (0, 479), 480, 272, Scale::of_480x272())
+    }
+
+    #[test]
+    fn advertised_ranges_of_the_larger_screen_are_the_panels() {
+        assert_eq!((q2().x, q2().y), ((0, 479), (0, 271)));
+        assert_eq!(Axes::new((0, 799), (0, 479), 800, 480, Scale::of_800x480()), MAX4);
+        assert_eq!(Axes::new((0, 479), (0, 799), 480, 800, Scale::of_800x480()), PLUS5);
+    }
+
+    #[test]
+    fn a_smaller_panel_touches_the_logical_screen() {
+        let q2 = q2();
+        let near = |(x, y): (f32, f32), (ex, ey): (f32, f32)| (x - ex).abs() <= 1.0 && (y - ey).abs() <= 1.0;
+        assert!(near(q2.upright(240, 136), (400.0, 240.0)), "{:?}", q2.upright(240, 136));
+        // The picture's corners: device pixels 15 to 464 across and 1 to 270 down.
+        assert!(near(q2.upright(15, 1), (0.0, 0.0)), "{:?}", q2.upright(15, 1));
+        assert!(near(q2.upright(464, 270), (799.0, 479.0)), "{:?}", q2.upright(464, 270));
+        assert!(near(q2.upright(464, 1), (799.0, 0.0)) && near(q2.upright(15, 270), (0.0, 479.0)));
+        // The margins act on the nearest edge pixel.
+        assert_eq!(q2.upright(0, 0), (0.0, 0.0));
+        assert_eq!(q2.upright(479, 271), (799.0, 479.0));
+        assert_eq!(q2.upright(7, 136).0, 0.0);
+        assert_eq!(q2.upright(472, 136).0, 799.0);
+        // A touch is read at its pixel's centre: device pixel 15 is CSS px 0 to 1.78, read as 0.89.
+        assert_eq!(q2.upright(15, 1), (0.5 / 0.5625, 0.5 / 0.5625));
+        // A CSS px point touched on the device pixel it falls in reads back within a CSS px.
+        let scale = Scale::of_480x272();
+        for lx in (0..800).step_by(7) {
+            for ly in (0..480).step_by(7) {
+                let (lx, ly) = (lx as f32, ly as f32);
+                let raw = (scale.x(lx).floor() as i32, scale.y(ly).floor() as i32);
+                assert!(near(q2.upright(raw.0, raw.1), (lx, ly)), "{lx},{ly}: {:?}", q2.upright(raw.0, raw.1));
+            }
+        }
+    }
+
+    /// A 272x480 portrait framebuffer showing the upright 480x272 screen, turned as the Plus 5's is.
+    #[test]
+    fn a_smaller_turned_panel_touches_the_logical_screen() {
+        let turned = Axes::new((0, 271), (0, 479), 272, 480, Scale::of_480x272());
+        // Upright (x, y) is framebuffer (y, 479 - x).
+        let at = |x: i32, y: i32| turned.upright(y, 479 - x);
+        let read = |px: f32, offset: f32| (px + 0.5 - offset) / 0.5625;
+        assert_eq!(at(240, 136), (read(240.0, 15.0), read(136.0, 1.0)));
+        // The picture's corners.
+        assert_eq!(at(15, 1), (read(15.0, 15.0), read(1.0, 1.0)));
+        assert_eq!(at(464, 270), (799.0, 479.0));
+        assert_eq!(at(464, 1), (799.0, read(1.0, 1.0)));
+        assert_eq!(at(15, 270), (read(15.0, 15.0), 479.0));
+        // The margins act on the nearest edge pixel.
+        assert_eq!(at(0, 0), (0.0, 0.0));
+        assert_eq!(at(479, 271), (799.0, 479.0));
+        assert_eq!(at(7, 136).0, 0.0);
+        assert_eq!(at(472, 136).0, 799.0);
+    }
 
     #[test]
     fn maps_turned_panels() {

@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .auto_update import LOCK_HELD_ENV
 from .board_guard import SERVICES, critical_window, detached, service_states
-from .board_images import BOARD_MANIFESTS, runs_target_firmware
+from .board_images import BOARD_MANIFESTS, board_manifest_path, not_managed, runs_target_firmware, told_printer
 from . import printer_disruption
 from .errors import InstallerError
 from .fs_atomic import atomic_delete, atomic_write_text, fsync_directory
@@ -32,7 +32,7 @@ from .thr_firmware import ThrFirmwareError, wait_for_thr_printer_ready
 SUBJECT = "Box firmware"
 # The board tools refuse to open a port while any of board_guard.SERVICES runs (scripts/flash_box_firmware.py).
 BACKUP_DIRECTORY = ".vo_box_firmware_backups"
-# Every printer carries the same Box image, so one manifest pins it for all of them (board_images).
+# One manifest pins the Box image for each printer whose Box is managed (board_images).
 MANIFEST = BOARD_MANIFESTS["box"][0]
 CONFIRMATION = "FLASH"
 APP_RETURN_SECONDS = 30
@@ -305,6 +305,16 @@ def start_recorded_services(states, *, run, password, paths, urlopen, sleep, clo
         raise error(subject + " service restoration is incomplete; recovery record retained: " + str(marker)) from exc
 
 
+def _refuse_unmanaged(paths) -> None:
+    """Refuse on a printer whose Box this release doesn't manage (told_printer); Box images are pinned per printer, for
+    its target firmware."""
+    from .manifest import load_manifest
+
+    printer = told_printer(paths, load_manifest(paths.installer_root / "package.yaml"))
+    if printer is not None and board_manifest_path(paths.bundle_root, printer, "box") is None:
+        raise BoxFirmwareError(not_managed(printer, "Box"))
+
+
 def run_box_firmware(
     *, paths, reporter, action, boxes=None, input_stream=None, environ=None,
     run=None, urlopen=urllib.request.urlopen, sleep=time.sleep, clock=time.monotonic,
@@ -328,6 +338,8 @@ def run_box_firmware(
     usb_state = protocol.usb_state if usb_state is None else usb_state
     env = {} if environ is None else environ
     manifest = build_box_firmware.load_manifest(paths.bundle_root / MANIFEST)
+    if firmware is None:
+        _refuse_unmanaged(paths)
     configured = discover_boxes(paths, resolve_usb=resolve_usb)
     marker = paths.printer_data_root / BOX_RECOVERY_MARKER
 

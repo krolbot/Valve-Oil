@@ -64,7 +64,7 @@ If Moonraker still doesn't answer, installing, updating, and uninstalling Valve 
 
 With this project's [toolhead board](firmware.md#toolhead-accelerometer-fix) or [mainboard](firmware.md#mainboard-closed-loop-reply-fix) firmware, QIDI's touchscreen showed **New MCU or THR firmware has been detected. Please go to the firmware page to update.** and the firmware page then had nothing to update. The pop-up now accepts Valve Oil's board versions. It still appears when QIDI ships a newer version than the board has.
 
-This and the next three fixes change QIDI's touchscreen app on Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, and Smart 5 firmware `01.01.02.01`. A touchscreen app the installer doesn't recognize is left as it is. The same change [hides QIDI's online firmware updates](install.md#qidis-own-firmware-updates) on the touchscreen.
+This and the next three fixes change QIDI's touchscreen app on Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, Smart 5 firmware `01.01.02.01`, and Q2 firmware `01.01.03.04`. A touchscreen app the installer doesn't recognize is left as it is. The same change [hides QIDI's online firmware updates](install.md#qidis-own-firmware-updates) on the touchscreen.
 
 ## QIDI app connections disabled for security
 
@@ -72,7 +72,7 @@ QIDI's touchscreen app ran the peer-to-peer (P2P) remote access that QIDI's phon
 
 ## Touchscreen greying out filament of the right type
 
-On the touchscreen's **Match filament** screen, QIDI's app took a slot's type from the first word of its filament's name. For a PLA file it greyed out filaments such as Generic PLA+, Polymaker PLA-HT, and Elegoo Rapid PLA+. The touchscreen now uses the filament's type, so those slots show **PLA** and can be picked. A slot of another type, such as PLA-CF or ABS, is still greyed out. Max 4 firmware `01.01.07.02` and Plus 5 firmware `01.01.02.02` already do this and need no change.
+On the touchscreen's **Match filament** screen, QIDI's app took a slot's type from the first word of its filament's name. For a PLA file it greyed out filaments such as Generic PLA+, Polymaker PLA-HT, and Elegoo Rapid PLA+. The touchscreen now uses the filament's type, so those slots show **PLA** and can be picked. A slot of another type, such as PLA-CF or ABS, is still greyed out. Max 4 firmware `01.01.07.02`, Plus 5 firmware `01.01.02.02`, and Q2 firmware `01.01.03.04` already do this and need no change.
 
 ## Touchscreen MQTT connection error
 
@@ -99,7 +99,7 @@ Valve Oil replaces QIDI's compiled Klipper helper, `klippy/chelper/c_helper.so`,
 - A step far in the future can no longer corrupt Klipper's memory.
 - Each board reconnect, such as at `FIRMWARE_RESTART`, no longer leaves files open.
 
-Only the helper QIDI ships with Max 4 firmware `01.01.06.04` and later and Plus 5 and Smart 5 firmware `01.01.02.01` is replaced. Any other is left as it is. Install restarts Klipper once to load it, and uninstall puts QIDI's back.
+Only the helper QIDI ships with Max 4 firmware `01.01.06.04` and later and Plus 5 and Smart 5 firmware `01.01.02.01` is replaced. Any other is left as it is. The Q2's is the same build, so it is replaced too. Install restarts Klipper once to load it, and uninstall puts QIDI's back.
 
 ## Probe points retrying forever
 
@@ -125,7 +125,9 @@ The Max 4's top speed is now 565 mm/s, which keeps every motor at or below 800 m
 
 The Plus 5's X/Y motors skipped steps at 565 mm/s, so its top speed is 400 mm/s instead of QIDI's 600, and its bed mesh and Z-tilt speeds are raised from 150 to 400.
 
-Install and update lower any `max_velocity`, bed mesh `speed`, or Z-tilt `speed` in `printer.cfg` above that limit, including ones you set yourself. Lower values are kept, and uninstall puts back the values you had. On the Max 4, the [X/Y step-loss monitor](tools.md#xy-step-loss-monitor) can tell you if a motor skips anyway.
+The Q2 keeps QIDI's top speed, 600 mm/s. Its Z-tilt and bed mesh speeds are raised from 150 and 100 to 500 mm/s. A higher `SET_VELOCITY_LIMIT VELOCITY=` gets 600 mm/s and a console note, and Valve Oil's fast travel moves run at 500 mm/s, the fastest travel in QIDI's Q2 macros.
+
+On the Max 4 and Plus 5, install and update lower any `max_velocity`, bed mesh `speed`, or Z-tilt `speed` in `printer.cfg` above that limit, including ones you set yourself. Lower values are kept, and uninstall puts back the values you had. On the Q2 they lower a bed mesh or Z-tilt `speed` above 500 the same way and leave `max_velocity` alone. On the Max 4, the [X/Y step-loss monitor](tools.md#xy-step-loss-monitor) can tell you if a motor skips anyway.
 
 ## X/Y homing grinding into the frame
 
@@ -193,6 +195,10 @@ Cancelling a print during its start no longer wipes your saved Z offset to `0`. 
 ## Box eject homing the toolhead
 
 An eject that only needs the Box to pull filament back no longer homes and parks the toolhead. See [QIDI Box](qidi-box.md#eject).
+
+## `Invalid stepper "box_stepper slot0"` on pause
+
+On the Q2, QIDI's `PAUSE` ends by switching the Box feeder off under a name Klipper doesn't know, so every pause while a Box slot fed the extruder ended in this error. Valve Oil's Q2 `PAUSE` is QIDI's without that step. The feeder stays powered while the print is paused, as it did when the step failed.
 
 ## Cancelled parts printing again after a power loss
 
