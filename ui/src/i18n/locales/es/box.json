@@ -134,8 +134,11 @@
     "filament": "Filamento",
     "color": "Color",
     "custom_color": "Color personalizado",
-    "more": "Más",
-    "fewer": "Menos"
+    "same_as": "Igual que",
+    "in_use": "En uso",
+    "support": "Soporte",
+    "support_for": "Soporte {{type}}",
+    "custom_hex": "Personalizado {{hex}}"
   },
   "filament_dialog": {
     "read_tag_title": "Leer en su lugar la etiqueta RFID de la bobina",

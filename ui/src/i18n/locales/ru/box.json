@@ -134,8 +134,11 @@
     "filament": "Филамент",
     "color": "Цвет",
     "custom_color": "Свой цвет",
-    "more": "Ещё",
-    "fewer": "Меньше"
+    "same_as": "Как в",
+    "in_use": "Используются",
+    "support": "Поддержка",
+    "support_for": "Поддержка {{type}}",
+    "custom_hex": "Свой {{hex}}"
   },
   "filament_dialog": {
     "read_tag_title": "Вместо этого считать RFID-метку катушки",

@@ -134,8 +134,11 @@
     "filament": "Filament",
     "color": "Color",
     "custom_color": "Custom color",
-    "more": "More",
-    "fewer": "Fewer"
+    "same_as": "Same as",
+    "in_use": "In use",
+    "support": "Support",
+    "support_for": "{{type}} Support",
+    "custom_hex": "Custom {{hex}}"
   },
   "filament_dialog": {
     "read_tag_title": "Read the spool's RFID tag instead",
