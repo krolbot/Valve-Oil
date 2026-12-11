@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Regenerate firmware/max4-box-valve-oil-v2.json from QIDI's stock Box image.
+"""Regenerate firmware/max4-box-valve-oil-v3.json from QIDI's stock Box image.
 
 Maintainer tool. It compiles firmware/box-rfid/*.c for the Box's Cortex-M4,
-places the code in two handler bodies QIDI's host software never calls,
-points QIDI's reader wait at the bounded-wait helpers, rewrites the data dictionary, and records every change as a hash-locked patch.
+places the code in handler bodies QIDI's host software never calls,
+points QIDI's reader wait and auto-feed at the helpers, rewrites the data dictionary, and records every change as a
+hash-locked patch.
 Installs and scripts/build_box_firmware.py use only the manifest.
 
 Needs clang with the Thumb target and the zopfli Python package.
@@ -22,15 +23,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIR = ROOT / "firmware/box-rfid"
-OUTPUT = ROOT / "firmware/max4-box-valve-oil-v2.json"
+OUTPUT = ROOT / "firmware/max4-box-valve-oil-v3.json"
 
 BASE = 0x08008000
 STOCK_SIZE = 39392
 STOCK_SHA256 = "dcf6bb191d77fb2d70e2cdabce7b24f277d4eb143ed28fe55c9ce19f1531cd12"
 STOCK_VERSION = "02.03.01.21"
-PATCHED_VERSION = "02.03.01.21-valve-oil.2"
-PATCH_ID = "max4-box-valve-oil-v2"
-SUPERSEDED = [{"patch_id": "max4-box-valve-oil-v1", "version": "02.03.01.21-valve-oil.1",
+PATCHED_VERSION = "02.03.01.21-valve-oil.3"
+PATCH_ID = "max4-box-valve-oil-v3"
+SUPERSEDED = [{"patch_id": "max4-box-valve-oil-v2", "version": "02.03.01.21-valve-oil.2",
+               "sha256": "5bd0e8aad0e94df409eb4aced6c5b875f4276a1283dd56a1fb383d504c944b65"},
+              {"patch_id": "max4-box-valve-oil-v1", "version": "02.03.01.21-valve-oil.1",
                "sha256": "8168e5b71a079ff21be39ade6322685f061a744f1f3868305cd32249afc7bc52"},
               {"patch_id": "max4-box-rfid-v1", "version": "02.03.01.21-tltg-rfid1",
                "sha256": "564bee0576a7f11830507994cb3e0be3c7d2a919028f9d6ca3a8d8bb6b0f4f93"},
@@ -51,12 +54,33 @@ CLANG_FLAGS = ["--target=thumbv7em-none-eabi", "-mcpu=cortex-m4", "-mthumb", "-m
 CAVES = [
     ("select.c", 0x0800B228, 0x0800B400, "fm17550_select_cb", "QIDI's fm17550_write_card_cb, which wrote a fixed test pattern"),
     ("transceive.c", 0x08009990, 0x08009B28, "fm17550_transceive_cb", "QIDI's fm17550_init_cb and fm17550_read_regs_cb debug handlers"),
+    ("rearm.c", 0x08009CB0, 0x08009D94, "mcb_stop_feed", "QIDI's fm17550_read_fifo_cb debug handler"),
+    ("feed.c", 0x0800BC58, 0x0800BD00, "feed_start_gate",
+     "QIDI's sdio_set_speed and sdio_read_data_buffer handlers (the Box has no SD card)"),
 ]
 # QIDI's reader exchange (fm_execute, 0x0800a970) waits for the reader with no limit. Two of its instructions call
 # helpers compiled with transceive.c: (address, original Thumb-2 instruction, helper symbol, what it replaces).
 READER_WAIT = [
     (0x0800AA2E, "4ff0000b", "fm_wait_start", "mov.w fp, #0 before the reader wait"),
     (0x0800AA58, "9df80c40", "fm_wait_check", "ldrb.w r4, [sp, #0xc], the wait's load of ComIrqReg"),
+]
+# QIDI's auto-feed (MCB) and move allocation, pointed at helpers compiled with feed.c and rearm.c:
+# (address, original instruction(s), "bl" or "b.w", helper symbol, what it replaces).
+AUTOFEED = [
+    (0x0800B852, "002bc3d0", "bl", "feed_start_gate",
+     "the MCB timer's state 1 check of the buffer signal (cmp r3, #0; beq), so a feed starts only with the slot "
+     "motor idle"),
+    (0x0800B794, "744b627c", "bl", "feed_end_gate",
+     "the MCB timer's state 3 loads before putting the slot's step clock back, so a feed ends only once its steps "
+     "have run"),
+    (0x0800A4E6, "94f82730", "bl", "abort_state", "mcb_auto_abort's load of the feed state, so it stops a feed in state 3"),
+    (0x08009B48, "5c682174", "bl", "config_stepper_hook",
+     "mcb_config_stepper's load of the MCB object, so it stops a running feed first"),
+    (0x08009E86, "fef717fa", "bl", "auto_start_hook", "mcb_auto_start's sched_del_timer call, so it stops a running feed first"),
+    (0x08009600, "fef7d0fe", "bl", "alloc_overflow",
+     "move_alloc's Move queue overflow send, so it puts the saved interrupt mask back"),
+    (0x0800D572, "bde83840", "b.w", "pwm_overflow",
+     "queue_pwm_out's Move queue overflow exit, so it puts the saved interrupt mask back"),
 ]
 COMMAND_TABLE = 0x0801121C  # entry n at COMMAND_TABLE + 16 * n
 DEBUG_NOP = 0x08008215  # debug_nop handler (bx lr)
@@ -70,7 +94,9 @@ SHUTDOWN_FIX = {"offset": "0x10b6", "before": "0024", "after": "19e0",
                                "pointer and re-enters shutdown: movs r4, #0 -> b.n 0x080090ec."}
 
 COMMANDS_REMOVED = ["fm17550_write_card_cb oid=%c", "fm17550_read_fifo_cb oid=%c",
-                    "fm17550_read_regs_cb oid=%c", "fm17550_init_cb oid=%c"]
+                    "fm17550_read_regs_cb oid=%c", "fm17550_init_cb oid=%c",
+                    "sdio_set_speed oid=%c speed=%u", "sdio_read_data_buffer oid=%c offset=%u len=%c"]
+SDIO_COMMANDS = (64, 60)  # sdio_set_speed, sdio_read_data_buffer: their bodies hold feed.c
 COMMANDS_ADDED = {"fm17550_select oid=%c": 15, "fm17550_transceive oid=%c data=%*s": 17}
 RESPONSES_REMOVED = ["fm17550_write_card_return oid=%c status=%c", "fm17550_read_fifo_return oid=%c data=%*s",
                      "fm17550_read_regs_return oid=%c data=%*s", "fm17550_init_return oid=%c"]
@@ -146,6 +172,13 @@ def thumb_bl(source: int, target: int) -> bytes:
     return struct.pack("<HH", 0xF000 | s << 10 | imm10, 0xD000 | j1 << 13 | j2 << 11 | imm11)
 
 
+def thumb_b_w(source: int, target: int) -> bytes:
+    """Thumb-2 b.w from SOURCE to TARGET."""
+    bl = thumb_bl(source, target)
+    first, second = struct.unpack("<HH", bl)
+    return struct.pack("<HH", first, second & ~0x4000)
+
+
 def patch_entry(stock: bytes, address: int, after: bytes, description: str) -> dict:
     offset = address - BASE
     before = stock[offset:offset + len(after)]
@@ -201,6 +234,16 @@ def build_manifest(stock: bytes, workdir: Path) -> dict:
             raise ValueError(f"unexpected instruction at {address:#x}")
         patches.append(patch)
 
+    for address, original, kind, helper, what in AUTOFEED:
+        if helper not in helpers:
+            raise ValueError(f"{helper} is not compiled into a handler body")
+        encode = thumb_bl if kind == "bl" else thumb_b_w
+        patch = patch_entry(stock, address, encode(address, helpers[helper]),
+                            f"Auto-feed: {what} -> {kind} {helper} ({helpers[helper]:#010x}).")
+        if patch["before"] != original:
+            raise ValueError(f"unexpected instruction at {address:#x}")
+        patches.append(patch)
+
     entry17 = COMMAND_TABLE + 16 * 17
     old17 = stock[entry17 - BASE:entry17 - BASE + 16]
     msgid, _nargs, flags, _nparams = struct.unpack_from("<HBBB", old17)
@@ -212,12 +255,17 @@ def build_manifest(stock: bytes, workdir: Path) -> dict:
         patches.append(patch_entry(stock, COMMAND_TABLE + 16 * number + 12, struct.pack("<I", DEBUG_NOP),
                                    f"Command {number}: handler -> debug_nop; its old body now holds fm17550_transceive_cb "
                                    "and the command is no longer in the data dictionary."))
+    for number in SDIO_COMMANDS:
+        patches.append(patch_entry(stock, COMMAND_TABLE + 16 * number + 12, struct.pack("<I", DEBUG_NOP),
+                                   f"Command {number}: handler -> debug_nop; its old body now holds feed.c and the "
+                                   "command is no longer in the data dictionary."))
     for address, msgid, what in ENCODERS:
         patches.append(patch_entry(stock, address, struct.pack("<HBBI", msgid, 0x40, 3, PARAMS_OID_STATUS_BUFFER),
                                    f"Response encoder {what}: oid=%c status=%c data=%*s, 64-byte maximum."))
     patches.append(patch_entry(stock, DICTIONARY, compressed + bytes(DICTIONARY_BYTES - length),
                                f"Data dictionary with version {PATCHED_VERSION}, fm17550_select and "
-                               f"fm17550_transceive in place of QIDI's four FM17550 debug commands, otherwise "
+                               f"fm17550_transceive in place of QIDI's four FM17550 debug commands, without "
+                               f"sdio_set_speed and sdio_read_data_buffer, otherwise "
                                f"identical JSON; zopfli (100 iterations) to {length} bytes, zero-filled to "
                                f"{DICTIONARY_BYTES}."))
 

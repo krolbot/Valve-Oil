@@ -1,6 +1,6 @@
 # Valve Oil QIDI Box firmware
 
-`max4-box-valve-oil-v2` is built from QIDI's USB Box firmware `02.03.01.21`. It fixes how the Box handles a Klipper shutdown, adds two RFID reader commands, and limits how long the Box waits for an RFID reader.
+`max4-box-valve-oil-v3` is built from QIDI's USB Box firmware `02.03.01.21`. It fixes how the Box handles a Klipper shutdown, adds two RFID reader commands, limits how long the Box waits for an RFID reader, and keeps the Box's auto-feed from using up the Box's move queue.
 
 ## Shutdown fix
 
@@ -23,9 +23,19 @@ QIDI's reader exchange waits for the FM17550 to raise one of its interrupt bits 
 
 The fix limits the wait to 200 ms from its start, measured with the cycle counter Klipper's timers use. A wait that runs out ends as the reader's own timer does when no tag answers: error `0x20` and nothing received. The longest exchange Klipper asks for is about 10 ms, and the Box's watchdog takes at least about 350 ms. Two instructions of QIDI's routine call the check, which is C in [`box-rfid/transceive.c`](box-rfid/transceive.c) placed after `fm17550_transceive`.
 
+## Auto-feed
+
+Each USB Box feeds filament on its own when Klipper tells it the buffer wants more. That auto-feed queues its steps in the slot motor's step queue, which Klipper's slot moves use too, and Klipper doesn't know about them. QIDI's auto-feed moved on by the time it had planned, not by whether its steps had run. A feed that started behind a slot move Klipper had queued seconds ahead waited behind it. With the buffer still asking, the next feed started at once behind that one, about 118 queue slots a second, until the Box's move queue of about 3,400 slots was full. The Box then reported `Move queue overflow` and dropped Klipper's moves and its own heater updates.
+
+With the fix, a feed starts only once the slot motor has no steps left to run. It ends, putting the slot's step clock back and switching the motor off, only once its own steps have run. A feed with the slot motor idle runs exactly as before.
+
+Arming auto-feed again or moving it to another slot during a feed dropped the feed without putting the slot's step clock back, so Klipper's later moves of that slot ran seconds late. Both now stop the feed first and put the clock back. Stopping auto-feed while a feed's last steps ran left it armed, and the next feed started anyway. It now stops it. And a full move queue left the Box's interrupts off until its main loop turned them on again. It now leaves them as they were.
+
+The code is C in [`box-rfid/feed.c`](box-rfid/feed.c) and [`box-rfid/rearm.c`](box-rfid/rearm.c), placed in the bodies of QIDI's `fm17550_read_fifo_cb` test command and its `sdio_set_speed` and `sdio_read_data_buffer` handlers. The Box has no SD card, and both sdio commands are gone from the data dictionary.
+
 ## Version
 
-The firmware reports its version as `02.03.01.21-valve-oil.2`, which is QIDI's version, the project name, and a revision that goes up with each new Box firmware. You can see it in `klippy.log` (`Loaded MCU 'mcu_boxN' … (02.03.01.21-valve-oil.2 …`), in Fluidd's system information, and with `./box-firmware.sh status`. Earlier builds, `02.03.01.21-valve-oil.1` without the reader wait limit, `02.03.01.21-tltg-shutdownfix1` with only the shutdown fix, and the development build `02.03.01.21-vo-rfid1`, are replaced by the installer and by `install`.
+The firmware reports its version as `02.03.01.21-valve-oil.3`, which is QIDI's version, the project name, and a revision that goes up with each new Box firmware. You can see it in `klippy.log` (`Loaded MCU 'mcu_boxN' … (02.03.01.21-valve-oil.3 …`), in Fluidd's system information, and with `./box-firmware.sh status`. Earlier builds, `02.03.01.21-valve-oil.2` without the auto-feed changes, `02.03.01.21-valve-oil.1` without the reader wait limit, `02.03.01.21-tltg-shutdownfix1` with only the shutdown fix, and the development build `02.03.01.21-vo-rfid1`, are replaced by the installer and by `install`.
 
 ## Commands
 
@@ -75,9 +85,9 @@ Rescue flashes only with a backup of a validated bootloader. If every backup of 
 
 The scripts run the transfer tool, `scripts/flash_box_firmware.py`, with `transfer --firmware <version>`, the printer's target QIDI firmware, so the tool refuses any image other than the one the manifest pins for it or QIDI's stock image.
 
-`scripts/generate_box_firmware_manifest.py` rebuilds [`max4-box-valve-oil-v2.json`](max4-box-valve-oil-v2.json) from QIDI's stock image and the sources in `box-rfid/`. It needs `clang` with the Thumb target and the `zopfli` Python package; `--check` compares instead of writing. Installs use only the manifest.
+`scripts/generate_box_firmware_manifest.py` rebuilds [`max4-box-valve-oil-v3.json`](max4-box-valve-oil-v3.json) from QIDI's stock image and the sources in `box-rfid/`. It needs `clang` with the Thumb target and the `zopfli` Python package; `--check` compares instead of writing. Installs use only the manifest.
 
-`scripts/check_box_firmware.py` checks the patch against QIDI's stock image, including the data dictionary the Box serves to Klipper, which it runs in emulation. It also runs the RFID handlers in emulation, with QIDI's reader routines replaced by a model of an NTAG tag, a MIFARE Classic tag, no tag, and a reader that doesn't respond. And it runs QIDI's own reader exchange from the stock and patched images against a modelled reader, which must behave the same while the reader answers and, when it falls silent, wait forever on stock and end after 200 ms patched. Install `firmware/check-requirements.txt` first.
+`scripts/check_box_firmware.py` checks the patch against QIDI's stock image, including the data dictionary the Box serves to Klipper, which it runs in emulation. It also runs the RFID handlers in emulation, with QIDI's reader routines replaced by a model of an NTAG tag, a MIFARE Classic tag, no tag, and a reader that doesn't respond. And it runs QIDI's own reader exchange from the stock and patched images against a modelled reader, which must behave the same while the reader answers and, when it falls silent, wait forever on stock and end after 200 ms patched. It runs QIDI's auto-feed from both images, with their command handlers and timers, on a slot motor set up as QIDI's host sets it up. A feed with the slot motor idle must send the same messages at the same clocks. Behind a step Klipper queued seconds ahead, stock must pile up feeds and patched must wait. Arming auto-feed again during a feed must put the slot's clock back. Stopping it while a feed's last steps run must leave it off. And a full move queue must leave interrupts as they were. Install `firmware/check-requirements.txt` first.
 
 ```sh
 python3 scripts/check_box_firmware.py --stock-image QD_MAX4_BOX_02.03.01.21_20260124.bin \

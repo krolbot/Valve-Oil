@@ -53,7 +53,7 @@ ALLOWED_FILES = [
     "firmware/smart5-thr-valve-oil-v1.json",
     "scripts/flash_box_firmware.py",
     "scripts/build_box_firmware.py",
-    "firmware/max4-box-valve-oil-v2.json",
+    "firmware/max4-box-valve-oil-v3.json",
     "firmware/BOX_FIRMWARE.md",
     "scripts/flash_mcu_firmware.py",
     "scripts/build_mcu_firmware.py",

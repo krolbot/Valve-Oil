@@ -664,6 +664,26 @@ class AutoFeedArmTest(BoxUnloadSetup, unittest.TestCase):
                 self.assertEqual((autofeed.bind_stepper, autofeed.device("slot2").state), ("slot2", 1))
                 self.assertFalse(autofeed.box_shut_down)
 
+    def test_qidi_arm_waits_for_klippers_queued_moves_with_the_box_told_not_to_feed(self) -> None:
+        # TIGHTEN_FILAMENT queues slot pulls seconds ahead and then arms; a feed the Box started at the arm would
+        # queue behind them.
+        printer, gcode, manager, stepper = self.setup(40., box=True)
+        autofeed, seen = self.autofeed, []
+
+        def wait_moves():
+            seen.append((len(autofeed.arms), autofeed.device("slot2").limit, autofeed.aborts))
+            self.reactor.now += 6.
+        printer.objects["toolhead"].wait_moves = wait_moves
+        autofeed.buffer(True)
+        logging.disable(logging.NOTSET)
+        with self.assertLogs(level="INFO") as logs:
+            arm(autofeed, stepper)
+        self.assertEqual(seen, [(0, 0, 0)])
+        self.assertGreater(autofeed.aborts, 0)
+        self.assertEqual((autofeed.bind_stepper, autofeed.device("slot2").limit), ("slot2", 1))
+        self.assertTrue(any("waited 6.0 s for Klipper's queued moves before QIDI armed auto-feed on 1C" in line
+                            for line in logs.output))
+
     def test_other_wrappers_of_qidis_arm_still_run(self) -> None:
         printer, gcode, manager, stepper = self.setup(40., box=True)
         autofeed, calls = self.autofeed, []
