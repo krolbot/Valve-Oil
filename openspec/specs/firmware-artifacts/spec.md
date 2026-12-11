@@ -46,9 +46,9 @@ The Box image SHALL be generated only from the pinned stock `02.03.01.21` applic
 - **THEN** it completes its shutdown handlers and reports the original shutdown reason instead of re-entering shutdown
 
 #### Scenario: Reader stops answering during an exchange
-- **WHEN** a Box reader stops raising its interrupt bits during an exchange, from any RFID command
-- **THEN** the exchange ends 200 ms after its wait began as the reader's own timer timeout does, with error `0x20` and nothing received, and the Box keeps running instead of being reset by its watchdog
-- **AND** while the reader answers, the exchange behaves exactly as stock
+- **WHEN** a Box reader stops raising its interrupt bits at any exchange of any RFID command or of QIDI's card poll, including a tag read that runs several exchanges and a task loop pass that runs several commands or both readers
+- **THEN** every reader wait in that pass ends 200 ms after the Box last reloaded its watchdog, as the reader's own timer timeout does, with error `0x20` and nothing received, and the Box keeps running instead of being reset by its watchdog
+- **AND** while the reader answers, every command and the card poll behave exactly as stock, also in a pass that starts 100 ms after the reload
 
 #### Scenario: Auto-feed with the slot motor idle
 - **WHEN** the buffer signal asks for filament and the bound slot stepper has no steps to run
@@ -71,7 +71,7 @@ The Box image SHALL be generated only from the pinned stock `02.03.01.21` applic
 - **THEN** the Box reports `Move queue overflow`, drops that command as stock does, and leaves interrupts masked or unmasked as they were before the command
 
 ### Requirement: Box RFID commands replace QIDI's unused reader commands
-The `fm17550_select` and `fm17550_transceive` handlers built from `firmware/box-rfid/` SHALL replace the bodies of QIDI's `fm17550_write_card_cb`, `fm17550_init_cb`, and `fm17550_read_regs_cb`, and commands whose old bodies hold new code MUST be dispatched to `debug_nop`. The data dictionary SHALL differ from stock only in those commands and responses, without `sdio_set_speed` and `sdio_read_data_buffer`, and the version `02.03.01.21-valve-oil.3`, with matching `identify` length constants.
+The `fm17550_select` and `fm17550_transceive` handlers built from `firmware/box-rfid/` SHALL replace the bodies of QIDI's `fm17550_write_card_cb`, `fm17550_init_cb`, and `fm17550_read_regs_cb`, and commands whose old bodies hold new code MUST be dispatched to `debug_nop`. The data dictionary SHALL differ from stock only in those commands and responses, without `sdio_set_speed` and `sdio_read_data_buffer`, and the version `02.03.01.21-valve-oil.4`, with matching `identify` length constants.
 
 #### Scenario: Select reports any ISO14443A tag
 - **WHEN** the host sends `fm17550_select` for a reader with a tag in its field, including a tag halted by an earlier read

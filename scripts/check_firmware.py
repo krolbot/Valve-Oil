@@ -89,7 +89,7 @@ def main() -> int:
         raise SystemExit(f"Expected one THR image in {PATCHED}, found {len(patched_thr)}")
     run("scripts/check_thr_flashing.py", "--stock-image", stock_thr, "--patched-image", patched_thr[0])
 
-    for board, path in (("box", "firmware/max4-box-valve-oil-v3.json"), ("mcu", "firmware/max4-mcu-valve-oil-v1.json")):
+    for board, path in (("box", "firmware/max4-box-valve-oil-v4.json"), ("mcu", "firmware/max4-mcu-valve-oil-v1.json")):
         board_manifest = json.loads((REPO_ROOT / path).read_text())
         image = BUILD / f"stock-{board}.bin"
         image.write_bytes(images[board_manifest[board]["stock_sha256"]])
