@@ -149,7 +149,7 @@ The limits are in `/etc/ssh/sshd_config.d/vo-limits.conf`. If you already have a
 
 ### The `qidi` password
 
-The printer's `qidi` user comes with QIDI's default password, `qiditech`, which is the same on every QIDI printer. Valve Oil doesn't need it for what it does by itself. Automatic updates, **Update now**, **Uninstall**, add-on installs, and the Wi-Fi scan keep working after you change it, because they start as root through `systemd-run`, which QIDI's system lets `qidi` use without a password.
+The printer's `qidi` user comes with QIDI's default password, `qiditech`, which is the same on every QIDI printer. Valve Oil doesn't need it for what it does by itself. Automatic updates, **Update now**, **Uninstall**, add-on installs, the Wi-Fi scan, and the restart after an install or update keep working after you change it, because they start as root through `systemd-run`, which QIDI's system lets `qidi` use without a password.
 
 Change it in Valve Oil UI under **Settings → Password**, which asks for the current one first, or with `passwd` over SSH. After that, the installer and Valve Oil's scripts run over SSH as `qidi` ask for the new one when they need `sudo`.
 
