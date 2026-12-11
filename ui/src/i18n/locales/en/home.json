@@ -100,7 +100,8 @@
   },
   "power_loss": {
     "title": "Print interrupted",
-    "stopped": "Stopped at layer {{layer}} when the printer lost power.",
+    "stopped": "Stopped at layer {{layer}}.",
+    "load_first": "Load filament first",
     "resume": "Resume print",
     "resume_title": "Resume this print?",
     "resume_body": "The printer heats up and carries on from layer {{layer}}. Check that the part is still on the bed and nothing is in the way of the toolhead.",

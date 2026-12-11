@@ -208,6 +208,16 @@
 # skipped; a restart inside a filament change lets its moves through as
 # above.
 #
+# QIDI's resume also starts with SET_KINEMATIC_POSITION at the recorded G-code
+# position and never homes Z. Its record is written only while printing, so
+# after a pause, whose raise and park nothing records, Klipper took the raised
+# head to be at the print's height and the print carried on 5 mm up, in the
+# air. Valve Oil's print-state recorder also records where the toolhead is,
+# while printing and as it moves during a pause (vo_toolhead_position). The
+# resume now sets that Z, and lifts to at least it before homing X and Y, so
+# the head never moves toward the print unhomed; QIDI's last move then puts
+# it at the print's height. A record without the position resumes as QIDI's.
+#
 # External spool loads: QIDI's external-spool load flow ends with EXT_WIPE,
 # whose ExternalAdapter.wipe runs its purge and chute wipe and then returns
 # False whatever happened, in every build listed below, while a G-code error
@@ -237,6 +247,7 @@
 import contextlib
 import hashlib
 import inspect
+import json
 import logging
 import os
 import re
@@ -319,6 +330,10 @@ POWER_LOSS_RESUME = {
     "cmd_SDCARD_POWER_OFF_CONTINUES_PINT_FILE":
         "b3485fd88961ac598812c08f673d938594739751ff8dc155aab6a125d00fde7f",
 }
+# The resume record's toolhead position, which Valve Oil's print-state
+# recorder writes beside QIDI's fields.
+TOOLHEAD_KEY = "vo_toolhead_position"
+KINEMATIC_LINE = "SET_KINEMATIC_POSITION "
 # Part labels and filament change markers in a print file, and how much of
 # the file is read at a time looking back for them.
 MARK_LINE = re.compile(
@@ -1341,6 +1356,8 @@ class BoxFlowRecovery:
         def set_printer_state(*args, **kwargs):
             set_state(*args, **kwargs)
             restore = getattr(sdcard, "_printer_off_power_resume", None)
+            if callable(restore) and args:
+                self._resume_from_toolhead(restore, args[0])
             if callable(restore):
                 sdcard._printer_off_power_resume = \
                     lambda: self._resume_after_power_loss(sdcard, restore)
@@ -1348,6 +1365,62 @@ class BoxFlowRecovery:
         sdcard._set_printer_state_internal = set_printer_state
         logging.info("vo_box_flow_recovery: power-loss resume keeps "
                      "cancelled parts skipped")
+
+    def _recorded_toolhead_z(self, params):
+        """The toolhead Z the resume record holds, or None without a usable
+        one."""
+        raw = params.get(TOOLHEAD_KEY) if isinstance(params, dict) else None
+        try:
+            if isinstance(raw, str):
+                raw = json.loads(raw)
+            z = float(raw[2])
+        except (TypeError, ValueError, IndexError, KeyError):
+            return None
+        toolhead = self.printer.lookup_object("toolhead")
+        status = toolhead.get_status(self.reactor.monotonic())
+        low, high = status["axis_minimum"][2], status["axis_maximum"][2]
+        if not low <= z <= high:
+            logging.info("vo_box_flow_recovery: power-loss resume left as "
+                         "QIDI's: the recorded toolhead Z %.3f is outside "
+                         "%.3f to %.3f", z, low, high)
+            return None
+        return z
+
+    def _resume_from_toolhead(self, restore, params):
+        """Make QIDI's resume script take the toolhead to be where the record
+        says it is, and lift to at least there before homing X and Y."""
+        z = self._recorded_toolhead_z(params)
+        if z is None:
+            return
+        lines = next((cell.cell_contents
+                      for cell in getattr(restore, "__closure__", None) or ()
+                      if isinstance(cell.cell_contents, list)
+                      and any(isinstance(line, str)
+                              and line.startswith(KINEMATIC_LINE)
+                              for line in cell.cell_contents)), None)
+        if lines is None:
+            return
+        at = next(i for i, line in enumerate(lines)
+                  if isinstance(line, str) and line.startswith(KINEMATIC_LINE))
+        homing = next((i for i, line in enumerate(lines)
+                       if line == "G28 X Y"), None)
+        lift = next((i for i in range(at + 1, homing or at + 1)
+                     if lines[i].startswith("G1 Z")), None)
+        words = lines[at].split()
+        z_word = next((i for i, word in enumerate(words)
+                       if word.startswith("Z=")), None)
+        if homing is None or lift is None or z_word is None:
+            return
+        try:
+            lifted = float(lines[lift].split()[1][1:])
+        except (IndexError, ValueError):
+            return
+        words[z_word] = "Z=%.3f" % (z,)
+        lines[at] = " ".join(words)
+        lines[lift] = "G1 Z%.3f F300" % (max(lifted, z),)
+        logging.info("vo_box_flow_recovery: power-loss resume starts from "
+                     "the recorded toolhead Z %.3f: %s; %s", z, lines[at],
+                     lines[lift])
 
     def _resume_after_power_loss(self, sdcard, restore):
         """Run QIDI's restore, then put the print back inside the part and

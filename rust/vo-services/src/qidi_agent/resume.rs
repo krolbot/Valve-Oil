@@ -1,9 +1,13 @@
-//! Restarts Klipper's firmware and resumes the print after the Klipper errors QIDI's app resumes from.
+//! Restarts Klipper's firmware after the Klipper errors QIDI's app resumes from, and resumes a print that was printing.
 //!
 //! When Klipper's state message changes to one naming one of [`RESUME_ERRORS`] while a print is printing or paused past
 //! its first layer, it waits for Klipper to have stopped (Moonraker's klippy_state shutdown or error; the app waits for
-//! its own "error" state), sends FIRMWARE_RESTART, waits 2 s and then for Klipper to be ready, waits
-//! [`RESUME_SETTLE_SECONDS`] more and for ready again, and resumes with printer.print.power_off_print, as the app does.
+//! its own "error" state), sends FIRMWARE_RESTART, waits 2 s and then for Klipper to be ready. A print that was printing
+//! is then resumed as the app does: [`RESUME_SETTLE_SECONDS`] more, ready again, and printer.print.power_off_print. The
+//! app resumes a paused print too, which starts the printer moving and heating while an operator may be at it, as when
+//! a Box drops off USB as filament goes into it during a runout pause. A paused print isn't resumed: once Klipper has
+//! stopped, its job, which the stop ended as klippy_shutdown, is marked interrupted, so the touchscreen and VO UI offer
+//! the resume when Klipper is ready again and the operator chooses when.
 //! Unlike the app, when Klipper comes back stopped with "Failed automated reset of MCU", as it does when a board whose
 //! USB link dropped without losing power still holds Klipper's configuration, it sends FIRMWARE_RESTART once more, as
 //! that error asks. A wait that runs past its limit gives the resume up, so Klipper left stopped or never ready again
@@ -38,6 +42,9 @@ const STOPPED: [&str; 2] = ["error", "shutdown"];
 /// Klipper's error when it had to reset a board that still held its configuration; it asks for FIRMWARE_RESTART again.
 const FAILED_RESET: &str = "Failed automated reset of MCU";
 
+/// Statuses Moonraker gives a job Klipper's stop ended; only these are marked interrupted.
+const STOPPED_JOB: [&str; 2] = ["klippy_shutdown", "klippy_disconnect"];
+
 #[derive(Default)]
 pub struct Watch {
     message: Option<String>,
@@ -66,8 +73,12 @@ pub fn update(agent: &Arc<Agent>, inner: &mut Inner, changes: &Map<String, Value
         return;
     }
     inner.resume.message = Some(message.to_string());
-    let printing = matches!(inner.print_state(), Some("printing" | "paused"));
-    if !printing || !RESUME_ERRORS.iter().any(|error| message.contains(error)) {
+    let paused = match inner.print_state() {
+        Some("printing") => false,
+        Some("paused") => true,
+        _ => return,
+    };
+    if !RESUME_ERRORS.iter().any(|error| message.contains(error)) {
         return;
     }
     if inner.resume.layer <= 1 {
@@ -84,15 +95,22 @@ pub fn update(agent: &Arc<Agent>, inner: &mut Inner, changes: &Map<String, Value
     {
         return;
     }
-    log(&format!(
-        "Klipper stopped during a print at layer {}; resuming as QIDI's app does: {message}",
-        inner.resume.layer
-    ));
+    if paused {
+        log(&format!(
+            "Klipper stopped during a paused print at layer {}; restarting it and leaving the resume to the operator: {message}",
+            inner.resume.layer
+        ));
+    } else {
+        log(&format!(
+            "Klipper stopped during a print at layer {}; resuming as QIDI's app does: {message}",
+            inner.resume.layer
+        ));
+    }
     let running = Arc::new(AtomicBool::new(true));
     inner.resume.running = Some(Arc::clone(&running));
     let agent = Arc::clone(agent);
     thread::spawn(move || {
-        resume(&agent);
+        resume(&agent, paused);
         running.store(false, Ordering::SeqCst);
     });
 }
@@ -153,10 +171,15 @@ fn ready_after_restart(agent: &Agent, retry: bool) -> Restarted {
     }
 }
 
-fn resume(agent: &Agent) {
+fn resume(agent: &Agent, paused: bool) {
     if !wait_for(agent, &STOPPED, RESUME_STOP_SECONDS) {
-        log("Klipper didn't stop; not resuming");
+        log("Klipper didn't stop; not restarting it");
         return;
+    }
+    // Before the restart: both screens read the history again when Klipper is ready, and Moonraker sends no
+    // notification for this change.
+    if paused {
+        offer(agent);
     }
     for retry in [true, false] {
         // FIRMWARE_RESTART would end a print that is running. vo_box_monitor checks the same before it restarts
@@ -190,6 +213,9 @@ fn resume(agent: &Agent) {
             }
         }
     }
+    if paused {
+        return;
+    }
     sleep(RESUME_SETTLE_SECONDS);
     if !wait_for(agent, &["ready"], RESUME_START_SECONDS) {
         log("Klipper wasn't ready again after FIRMWARE_RESTART; not resuming");
@@ -198,5 +224,38 @@ fn resume(agent: &Agent) {
     match agent.call("printer.print.power_off_print", None) {
         Ok(_) => log("print resumed after the Klipper error"),
         Err(error) => log(&format!("resuming the print failed: {error}")),
+    }
+}
+
+/// Marks the job Klipper's stop ended interrupted, so the touchscreen and VO UI offer to resume it.
+fn offer(agent: &Agent) {
+    let newest = agent
+        .call(
+            "server.history.list",
+            Some(serde_json::json!({"limit": 1, "order": "desc"})),
+        )
+        .ok()
+        .and_then(|history| history.get("jobs")?.as_array()?.first().cloned());
+    let Some(job) = newest else {
+        log("no job in history to offer the resume for");
+        return;
+    };
+    let status = job.get("status").and_then(Value::as_str).unwrap_or("");
+    let Some(id) = job
+        .get("job_id")
+        .and_then(Value::as_str)
+        .filter(|_| STOPPED_JOB.contains(&status))
+    else {
+        log(&format!(
+            "the newest job is {status}, not one Klipper's stop ended; not offering the resume"
+        ));
+        return;
+    };
+    let fields = serde_json::json!({"job_id": id, "update_fields": "status", "update_value": "interrupted"});
+    match agent.call("server.history.update.one_job_id", Some(fields)) {
+        Ok(_) => log(&format!(
+            "job {id} marked interrupted; the touchscreen offers the resume"
+        )),
+        Err(error) => log(&format!("marking job {id} interrupted failed: {error}")),
     }
 }
