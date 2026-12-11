@@ -1,0 +1,19 @@
+# Tasks
+
+## 1. Box heater limit
+
+- [x] 1.1 `box_heater_refresh`: give every USB Box heater a 5 s limit at `klippy:mcu_identify`. Verify with a unit test that Box heaters get 5 s and other heaters keep theirs.
+
+## 2. Box reader wait
+
+- [x] 2.1 `fm_wait_start` and `fm_wait_check` in `firmware/box-rfid/transceive.c`; the generator points QIDI's wait at them, versions the image `02.03.01.21-valve-oil.2`, and supersedes `valve-oil.1`. Regenerate `firmware/max4-box-valve-oil-v2.json`.
+- [x] 2.2 `scripts/check_box_firmware.py`: run QIDI's exchange from the stock and patched images against a modelled reader. Verify the two match while the reader answers, stock keeps waiting on a silent reader, and patched ends with `0x20` after 200 ms, also across the counter's wrap. Run the transfer checks with both admitted bootloaders.
+
+## 3. Docs
+
+- [x] 3.1 `firmware/BOX_FIRMWARE.md`, `docs/firmware.md`, `CHANGELOG.md`, and the installer version.
+
+## 4. Checks
+
+- [x] 4.1 `python3 scripts/check_changed.py` passes.
+- [ ] 4.2 On a Max 4 with two USB Boxes: install flashes both Boxes from `valve-oil.1` to `valve-oil.2`; `klippy.log` shows each Box heater's 5 s limit; a Box tag read and a tag write work.

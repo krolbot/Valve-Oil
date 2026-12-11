@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Regenerate firmware/max4-box-valve-oil-v1.json from QIDI's stock Box image.
+"""Regenerate firmware/max4-box-valve-oil-v2.json from QIDI's stock Box image.
 
 Maintainer tool. It compiles firmware/box-rfid/*.c for the Box's Cortex-M4,
 places the code in two handler bodies QIDI's host software never calls,
-rewrites the data dictionary, and records every change as a hash-locked patch.
+points QIDI's reader wait at the bounded-wait helpers, rewrites the data dictionary, and records every change as a hash-locked patch.
 Installs and scripts/build_box_firmware.py use only the manifest.
 
 Needs clang with the Thumb target and the zopfli Python package.
@@ -22,15 +22,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIR = ROOT / "firmware/box-rfid"
-OUTPUT = ROOT / "firmware/max4-box-valve-oil-v1.json"
+OUTPUT = ROOT / "firmware/max4-box-valve-oil-v2.json"
 
 BASE = 0x08008000
 STOCK_SIZE = 39392
 STOCK_SHA256 = "dcf6bb191d77fb2d70e2cdabce7b24f277d4eb143ed28fe55c9ce19f1531cd12"
 STOCK_VERSION = "02.03.01.21"
-PATCHED_VERSION = "02.03.01.21-valve-oil.1"
-PATCH_ID = "max4-box-valve-oil-v1"
-SUPERSEDED = [{"patch_id": "max4-box-rfid-v1", "version": "02.03.01.21-tltg-rfid1",
+PATCHED_VERSION = "02.03.01.21-valve-oil.2"
+PATCH_ID = "max4-box-valve-oil-v2"
+SUPERSEDED = [{"patch_id": "max4-box-valve-oil-v1", "version": "02.03.01.21-valve-oil.1",
+               "sha256": "8168e5b71a079ff21be39ade6322685f061a744f1f3868305cd32249afc7bc52"},
+              {"patch_id": "max4-box-rfid-v1", "version": "02.03.01.21-tltg-rfid1",
                "sha256": "564bee0576a7f11830507994cb3e0be3c7d2a919028f9d6ca3a8d8bb6b0f4f93"},
               {"patch_id": "max4-box-shutdown-fix-v1", "version": "02.03.01.21-tltg-shutdownfix1",
                "sha256": "bbd5c025ba98956cd7c5ed83d52601d55db50e1f96be4fcf597376510c863a5d"}]
@@ -49,6 +51,12 @@ CLANG_FLAGS = ["--target=thumbv7em-none-eabi", "-mcpu=cortex-m4", "-mthumb", "-m
 CAVES = [
     ("select.c", 0x0800B228, 0x0800B400, "fm17550_select_cb", "QIDI's fm17550_write_card_cb, which wrote a fixed test pattern"),
     ("transceive.c", 0x08009990, 0x08009B28, "fm17550_transceive_cb", "QIDI's fm17550_init_cb and fm17550_read_regs_cb debug handlers"),
+]
+# QIDI's reader exchange (fm_execute, 0x0800a970) waits for the reader with no limit. Two of its instructions call
+# helpers compiled with transceive.c: (address, original Thumb-2 instruction, helper symbol, what it replaces).
+READER_WAIT = [
+    (0x0800AA2E, "4ff0000b", "fm_wait_start", "mov.w fp, #0 before the reader wait"),
+    (0x0800AA58, "9df80c40", "fm_wait_check", "ldrb.w r4, [sp, #0xc], the wait's load of ComIrqReg"),
 ]
 COMMAND_TABLE = 0x0801121C  # entry n at COMMAND_TABLE + 16 * n
 DEBUG_NOP = 0x08008215  # debug_nop handler (bx lr)
@@ -74,8 +82,9 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def elf_text(path: Path, symbol: str) -> bytes:
-    """.text of a relocatable ELF object, refusing relocations or a non-zero entry offset."""
+def elf_text(path: Path, symbol: str) -> tuple[bytes, dict[str, int]]:
+    """.text of a relocatable ELF object and its symbols' offsets, refusing relocations or a non-zero entry
+    offset."""
     data = path.read_bytes()
     shoff, = struct.unpack_from("<I", data, 0x20)
     shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x2E)
@@ -90,16 +99,18 @@ def elf_text(path: Path, symbol: str) -> bytes:
         raise ValueError(f"{path.name}: code needs relocations; call QIDI routines by absolute address only")
     text = by_name[".text"]
     symtab, strtab = by_name[".symtab"], sections[by_name[".symtab"][6]]
+    symbols = {}
     for offset in range(0, symtab[5], 16):
-        st_name, st_value, _size, _info, _other, st_shndx = struct.unpack_from("<IIIBBH", data, symtab[4] + offset)
-        if data[strtab[4] + st_name:].split(b"\0", 1)[0].decode() == symbol:
-            if st_value & ~1:
-                raise ValueError(f"{path.name}: {symbol} must start the section")
-            return data[text[4]:text[4] + text[5]]
-    raise ValueError(f"{path.name}: {symbol} not found")
+        st_name, st_value, _size, _info, _other, _shndx = struct.unpack_from("<IIIBBH", data, symtab[4] + offset)
+        symbols[data[strtab[4] + st_name:].split(b"\0", 1)[0].decode()] = st_value & ~1
+    if symbol not in symbols:
+        raise ValueError(f"{path.name}: {symbol} not found")
+    if symbols[symbol]:
+        raise ValueError(f"{path.name}: {symbol} must start the section")
+    return data[text[4]:text[4] + text[5]], symbols
 
 
-def compile_handler(source: Path, symbol: str, workdir: Path) -> bytes:
+def compile_handler(source: Path, symbol: str, workdir: Path) -> tuple[bytes, dict[str, int]]:
     obj = workdir / (source.stem + ".o")
     subprocess.run(["clang", *CLANG_FLAGS, "-c", str(source), "-o", str(obj)], check=True)
     return elf_text(obj, symbol)
@@ -123,6 +134,16 @@ def movw_r3(value: int) -> bytes:
     first = 0xF240 | ((value >> 11) & 1) << 10 | (value >> 12) & 0xF
     second = ((value >> 8) & 7) << 12 | 3 << 8 | value & 0xFF
     return struct.pack("<HH", first, second)
+
+
+def thumb_bl(source: int, target: int) -> bytes:
+    """Thumb-2 bl from SOURCE to TARGET."""
+    offset = target - (source + 4)
+    if offset & 1 or not -(1 << 24) <= offset < 1 << 24:
+        raise ValueError(f"bl from {source:#x} cannot reach {target:#x}")
+    s, imm10, imm11 = (offset >> 24) & 1, (offset >> 12) & 0x3FF, (offset >> 1) & 0x7FF
+    j1, j2 = (~(offset >> 23) ^ s) & 1, (~(offset >> 22) ^ s) & 1
+    return struct.pack("<HH", 0xF000 | s << 10 | imm10, 0xD000 | j1 << 13 | j2 << 11 | imm11)
 
 
 def patch_entry(stock: bytes, address: int, after: bytes, description: str) -> dict:
@@ -159,14 +180,26 @@ def build_manifest(stock: bytes, workdir: Path) -> dict:
          "description": f"identify: low byte of the new data dictionary length (rsb.w r2, r1, #0x54 -> #{length & 0xFF:#x})."},
     ]
 
+    helpers = {}
     for source, start, end, symbol, old in CAVES:
-        code = compile_handler(SOURCE_DIR / source, symbol, workdir)
+        code, symbols = compile_handler(SOURCE_DIR / source, symbol, workdir)
+        helpers.update({name: start + offset for name, offset in symbols.items()})
         size = end - start
         if len(code) > size:
             raise ValueError(f"{source}: {len(code)} bytes does not fit the {size}-byte handler body")
         patches.append(patch_entry(stock, start, code + bytes(size - len(code)),
                                    f"{symbol} ({len(code)} bytes from firmware/box-rfid/{source}, zero-filled) "
                                    f"in place of {old}."))
+
+    for address, original, helper, what in READER_WAIT:
+        if helper not in helpers:
+            raise ValueError(f"{helper} is not compiled into a handler body")
+        patch = patch_entry(stock, address, thumb_bl(address, helpers[helper]),
+                            f"Reader wait: {what} -> bl {helper} ({helpers[helper]:#010x}), which bounds the wait "
+                            "to 200 ms.")
+        if patch["before"] != original:
+            raise ValueError(f"unexpected instruction at {address:#x}")
+        patches.append(patch)
 
     entry17 = COMMAND_TABLE + 16 * 17
     old17 = stock[entry17 - BASE:entry17 - BASE + 16]
