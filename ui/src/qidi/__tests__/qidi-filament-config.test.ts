@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import {
   applyQidiFilamentImport,
@@ -14,27 +13,6 @@ import {
   setQidiFilament,
   type QidiFilamentConfig
 } from '../qidi-filament-config'
-
-type FilamentCorpus = {
-  base: QidiFilamentConfig
-  expected_rows: ReturnType<typeof qidiFilamentRows>
-  invalid: string[]
-  edit: {
-    previous_key: string
-    draft: Parameters<typeof setQidiFilament>[1]
-    expected_key: string
-    expected_entry: Record<string, unknown>
-  }
-  import: {
-    candidate: QidiFilamentConfig
-    expected_diff: ReturnType<typeof diffQidiFilamentImport>
-    selected: string[]
-    expected_keys: string[]
-  }
-}
-const filamentCorpus = JSON.parse(
-  readFileSync(new URL('../../../../openspec/contracts/client-parity/filament-v1.json', import.meta.url), 'utf8'),
-) as FilamentCorpus
 
 // Entries as QIDI firmware 01.01.07.01 ships them, including its mix of numbers, strings, and lists.
 const qidiEntry = (id: string, type: string, vendor: string, boxMax: string) => ({
@@ -55,21 +33,6 @@ const config = (): QidiFilamentConfig => ({
   'Generic PLA': qidiEntry('QFA90', 'PLA', 'Generic', '0'),
   'Generic PLA Silk': qidiEntry('QFA91', 'PLA', 'Generic', '0'),
   'Generic ABS': qidiEntry('QFB91', 'ABS', 'Generic', '45')
-})
-
-describe('client parity filament corpus', () => {
-  it('covers parse, edit, and import behavior', () => {
-    const parsed = parseQidiFilamentConfig(JSON.stringify(filamentCorpus.base))
-    expect(parsed).not.toBeNull()
-    expect(qidiFilamentRows(parsed!)).toEqual(filamentCorpus.expected_rows)
-    for (const text of filamentCorpus.invalid) expect(parseQidiFilamentConfig(text)).toBeNull()
-
-    const edited = setQidiFilament(parsed!, filamentCorpus.edit.draft, { previousKey: filamentCorpus.edit.previous_key })
-    expect(edited[filamentCorpus.edit.expected_key]).toEqual(filamentCorpus.edit.expected_entry)
-    expect(diffQidiFilamentImport(parsed!, filamentCorpus.import.candidate)).toEqual(filamentCorpus.import.expected_diff)
-    const imported = applyQidiFilamentImport(parsed!, filamentCorpus.import.candidate, filamentCorpus.import.selected)
-    expect(Object.keys(imported)).toEqual(filamentCorpus.import.expected_keys)
-  })
 })
 
 describe('parseQidiFilamentConfig', () => {

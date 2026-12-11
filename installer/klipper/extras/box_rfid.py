@@ -57,14 +57,25 @@
 # confirming reads came from different tags. vo_spoolman uses it to give the
 # slot the Spoolman spool that tag belongs to.
 #
+# QIDI's INIT_GLOBALS runs INIT_RFID_READ 5 s into Klipper's ready callbacks.
+# QIDI's controller takes its saved variables and Box adapter in its own
+# ready callback, one of the last, and INIT_RFID_READ uses both unchecked.
+# When an earlier callback waits past those 5 s the command raised an
+# internal error that shut Klipper down. Here it runs once the controller
+# has both, and is left out, with a log line, if that takes over a minute.
+#
+# The read keeps Klipper busy until it ends, about 30 s for each slot with
+# filament whose tag QIDI can't read. While it runs, the console says so and
+# get_status's init_read is true, so the installer can say what it waits for.
+# While a Valve Oil install runs it holds the boot ID in SKIP_INIT_READ, and
+# the read is left out, with a console line, until the next Klipper start.
+
 import hashlib
 import hmac
 import collections
 import json
 import logging
 import os
-import queue
-import threading
 import time
 
 try:
@@ -75,6 +86,8 @@ except ImportError:  # imported outside Klipper's extras package
 DATABASE_DIR = "/home/qidi/QIDI_Client/resource/filament_config"
 DATABASE_NOZZLES = ("0.2", "0.4", "0.6", "0.8")
 REMOVED_RECORD = ".vo_removed_filaments.json"  # in printer_data
+SKIP_INIT_READ = ".vo_skip_box_rfid_read"  # in printer_data; installer/runtime/startup_rfid_skip.py
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
 SELECT = ("fm17550_select oid=%c", "fm17550_select_return oid=%c status=%c data=%*s")
 TRANSCEIVE = ("fm17550_transceive oid=%c data=%*s",
               "fm17550_transceive_return oid=%c status=%c data=%*s")
@@ -1176,6 +1189,9 @@ class BoxRfid:
         config_file = start_args.get("config_file")
         printer_data = os.path.dirname(os.path.dirname(config_file)) if config_file else None
         record = config.get("removed_record", os.path.join(printer_data, REMOVED_RECORD) if printer_data else None)
+        self.skip_marker = config.get("skip_marker", os.path.join(printer_data, SKIP_INIT_READ) if printer_data else None)
+        self.boot_id_path = config.get("boot_id_path", BOOT_ID)
+        self.init_read = False
         limit = config.getsection("extruder").getfloat("max_temp", None) if config.has_section("extruder") else None
         self.database = FilamentDatabase(config.get("database_dir", DATABASE_DIR), self.catalog, limit, record)
         self.added = self.database.merge()
@@ -1184,14 +1200,9 @@ class BoxRfid:
         self.readers = {}
         self.captured = set()
         self.last_report = None
-        self.report_queue = queue.Queue(MAX_AUTOMATIC_REPORTS)
-        self.report_stop = threading.Event()
-        self.report_thread = threading.Thread(target=self._report_writer, name="vo-rfid-reports", daemon=True)
-        self.report_thread.start()
         self.job = {"run": 0, "running": False}
-        self.printer.register_event_handler("klippy:connect", self._guard_explicit_init_read)
+        self.printer.register_event_handler("klippy:connect", self._guard_init_read)
         self.printer.register_event_handler("klippy:ready", self._ready)
-        self.printer.register_event_handler("klippy:shutdown", self._shutdown_reports)
         self.printer.lookup_object("gcode").register_command(
             "VO_BOX_RFID_REPORT", self.cmd_VO_BOX_RFID_REPORT,
             desc="Read the spool tag in a QIDI Box slot into a shareable report")
@@ -1202,7 +1213,7 @@ class BoxRfid:
             "VO_BOX_RFID_TEST", self.cmd_VO_BOX_RFID_TEST,
             desc="Test tool: scan a QIDI Box reader's tags, or write a filament to a tag")
 
-    def _guard_explicit_init_read(self):
+    def _guard_init_read(self):
         gcode = self.printer.lookup_object("gcode")
         controller = self.printer.lookup_object("multi_color_controller", None)
         if not all(hasattr(controller, attr) for attr in ("save_vars", "box_adapter")):
@@ -1214,27 +1225,56 @@ class BoxRfid:
         def started():
             return controller.save_vars is not None and controller.box_adapter is not None
 
-        def command(gcmd):
-            if started():
+        def run(gcmd):
+            boxes = getattr(controller.box_adapter, "box_count", 0)
+            if boxes:
+                gcmd.respond_info("QIDI's start-up Box RFID read is running. Klipper stays busy until it finishes, "
+                                  "about 30 s for each slot with filament whose tag it can't read.")
+            start = self.reactor.monotonic()
+            self.init_read = True
+            try:
                 return original(gcmd)
-            logging.info("vo_box_rfid: explicit %s ran before QIDI's Box controller was ready; waiting", INIT_READ)
+            finally:
+                self.init_read = False
+                if boxes:
+                    gcmd.respond_info("QIDI's start-up Box RFID read finished after %.0f s."
+                                      % (self.reactor.monotonic() - start,))
+
+        def cmd_INIT_RFID_READ(gcmd):
+            if self._install_running():
+                logging.info("vo_box_rfid: a Valve Oil install is running; %s left out", INIT_READ)
+                gcmd.respond_info("Valve Oil is installing, so QIDI's start-up Box RFID read is skipped. "
+                                  "It runs at the next Klipper start.")
+                return None
+            if started():
+                return run(gcmd)
+            logging.info("vo_box_rfid: %s ran before QIDI's Box controller was ready; waiting for it", INIT_READ)
             deadline = self.reactor.monotonic() + INIT_READ_WAIT
 
             def retry(eventtime):
                 if self.printer.is_shutdown():
                     return self.reactor.NEVER
                 if started():
-                    original(gcmd)
-                    logging.info("vo_box_rfid: explicit %s ran once QIDI's Box controller was ready", INIT_READ)
+                    gcode.run_script(INIT_READ)
+                    logging.info("vo_box_rfid: %s ran once QIDI's Box controller was ready", INIT_READ)
                 elif eventtime < deadline:
                     return eventtime + INIT_READ_POLL
                 else:
-                    logging.info("vo_box_rfid: QIDI's Box controller still wasn't ready; explicit %s left out", INIT_READ)
+                    logging.info("vo_box_rfid: QIDI's Box controller still wasn't ready; %s left out", INIT_READ)
                 return self.reactor.NEVER
-
             self.reactor.register_timer(retry, self.reactor.monotonic() + INIT_READ_POLL)
+        gcode.register_command(INIT_READ, cmd_INIT_RFID_READ, desc=getattr(gcode, "gcode_help", {}).get(INIT_READ))
 
-        gcode.register_command(INIT_READ, command, desc=getattr(gcode, "gcode_help", {}).get(INIT_READ))
+    def _install_running(self):
+        """True while SKIP_INIT_READ holds this boot's ID; a marker from an earlier boot skips nothing."""
+        if not self.skip_marker:
+            return False
+        try:
+            with open(self.skip_marker) as marker, open(self.boot_id_path) as boot:
+                held = marker.read().strip()
+                return bool(held) and held == boot.read().strip()
+        except OSError:
+            return False
 
     def _ready(self):
         for name, rfid in self.printer.lookup_objects("box_rfid"):
@@ -1290,21 +1330,6 @@ class BoxRfid:
             return result
         rfid._schedule_rfid_read = follow
 
-    def _report_writer(self):
-        while not self.report_stop.is_set() or not self.report_queue.empty():
-            try:
-                prefix, label, report = self.report_queue.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            try:
-                self._write_report(prefix, label, report)
-            finally:
-                self.report_queue.task_done()
-
-    def _shutdown_reports(self):
-        self.report_stop.set()
-        self.report_thread.join()
-
     def _write_report(self, prefix, label, report):
         report = dict(report, created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         stem = os.path.join(self.report_dir, "vo_rfid_%s_%s_%s" % (
@@ -1333,20 +1358,14 @@ class BoxRfid:
                 "box_firmware": mcu.get_status().get("mcu_version"), "ident": redacted_ident(ident)}
 
     def capture(self, reader, ident, data, reason):
-        """Queue a redacted report for a tag QIDI's read could not use, once per tag contents."""
+        """Save a report for a tag QIDI's read could not use, once per tag contents."""
         key = (reason, json.dumps(redacted_ident(ident), sort_keys=True), json.dumps(data, sort_keys=True))
-        if key in self.captured:
-            return
-        if len(self.captured) >= MAX_AUTOMATIC_REPORTS:
-            logging.warning("vo_box_rfid: automatic spool tag report limit reached; report left out")
+        if key in self.captured or len(self.captured) >= MAX_AUTOMATIC_REPORTS:
             return
         self.captured.add(key)
         report = self._base_report(reader, ident)
         report.update(reason=reason, data=data)
-        try:
-            self.report_queue.put_nowait((reason, reader.name, report))
-        except queue.Full:
-            logging.warning("vo_box_rfid: automatic spool tag report queue full; report left out")
+        self._write_report(reason, reader.name, report)
 
     def named(self, block, name):
         """BLOCK with its ID replaced by the ID this database has for NAME."""
@@ -1583,7 +1602,7 @@ class BoxRfid:
         return {"readers": {name: reader.last for name, reader in self.readers.items()},
                 "last_tag": {name: reader.last_tag for name, reader in self.readers.items()},
                 "catalog_added": self.added, "filaments_removed": self.database.removed,
-                "last_report": self.last_report,
+                "last_report": self.last_report, "init_read": self.init_read,
                 # _job_update replaces the job, and nothing changes a dict in
                 # it once it is in the job, so it is reported as it is.
                 "job": self.job}

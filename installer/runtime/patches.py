@@ -5,7 +5,7 @@ from pathlib import Path
 
 from . import klipper_cfg
 from .manifest import patch_variant_maximum, select_patch_variant
-from .models import LinePatchSpec, PatchLedgerEntry, PatchResult, PatchSpec, SectionPatchSpec
+from .models import PatchLedgerEntry, PatchResult, PatchSpec, SectionPatchSpec
 
 
 INSTALL_APPLIED = "applied"
@@ -101,22 +101,6 @@ def _prior_managed_value(current: str, prior_state, patch: PatchSpec) -> bool:
         and entry.desired == current
         and entry.install_result in {INSTALL_APPLIED, INSTALL_NOOP_DESIRED}
         for entry in prior_state.patch_ledger
-    )
-
-
-def classify_install_line_delete(
-    current: str, patch: LinePatchSpec, firmware_version: str
-) -> PatchResult:
-    select_patch_variant(patch, firmware_version)
-    return PatchResult(
-        id=patch.id,
-        file=patch.file,
-        section=patch.section,
-        option=patch.option,
-        current=current,
-        expected=patch.line,
-        desired=OPTION_ABSENT,
-        classification=INSTALL_NOOP_DESIRED if current == OPTION_ABSENT else INSTALL_APPLIED,
     )
 
 

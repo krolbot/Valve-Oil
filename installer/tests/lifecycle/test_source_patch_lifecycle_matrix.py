@@ -2492,9 +2492,6 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 printer_root, paths, stock_source = self._fixture(
                     firmware, source_variant=source_variant
                 )
-                globals_cfg = printer_root / "config/klipper-macros-qd/globals.cfg"
-                stock_globals = globals_cfg.read_bytes()
-                self.assertEqual(stock_globals.decode("utf-8").count("INIT_RFID_READ"), 1)
                 # Operator speeds: two above the 565 mm/s cap, one below it.
                 cfg = printer_root / "config/printer.cfg"
                 text = klipper_cfg.set_option_value(
@@ -2525,7 +2522,6 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 text = regular.rstrip("\n") + "\n\n" + sensor.rstrip("\n") + "\n\n" + autosave
                 cfg.write_text(text, encoding="utf-8")
                 self._run_install(paths)
-                self.assertNotIn("INIT_RFID_READ", globals_cfg.read_text(encoding="utf-8"))
                 self._assert_speeds(printer_root, max_velocity="565",
                                     bed_mesh="565", z_tilt="400")
                 installed = cfg.read_text(encoding="utf-8")
@@ -2560,7 +2556,6 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 self.assertFalse(copy.exists())
 
                 self.assertEqual(idle_checks, 2)
-                self.assertEqual(globals_cfg.read_bytes(), stock_globals)
                 self.assertEqual(responses.readline(), "unused\n")
                 self._assert_homing_speed(printer_root, "50")
                 self._assert_speeds(printer_root, max_velocity="650",

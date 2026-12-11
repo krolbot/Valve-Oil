@@ -1,5 +1,5 @@
 // Ported from the Valve Oil Fluidd fork (GPL-3.0), src/util/qidi-filament-config.ts at
-// github.com/thelegendtubaguy/fluidd qidi@96b7980ebc9eff7bad6c6599fd92869a50088231. Keep behavior in step with the fork.
+// github.com/thelegendtubaguy/fluidd qidi@6405679. Keep behavior in step with the fork.
 // QIDI firmware 01.01.07.01's filament database, filament-0.4.json: a JSON object keyed by display name
 // ("<vendor> <filament>"), in list order. Klipper and the touchscreen read it when they start. The installer links
 // QIDI's filament_config folder into the config root as qidi_filament_config.

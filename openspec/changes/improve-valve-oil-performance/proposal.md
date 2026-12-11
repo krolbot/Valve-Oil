@@ -2,17 +2,15 @@
 
 ## Why
 
-Valve Oil's exact `fbe867bd1d13855b8e28330de2d2e8ac8de022b8` baseline repeats work in the browser, native services, touchscreen, and Klipper paths; some of that work is already measured locally or on preserved target traces, while other suspected costs still need same-scenario printer measurements. One coordinated change is needed to remove the confirmed waste without weakening print, heat, motion, update, accessibility, localization, or cross-client contracts, and to keep measurement hypotheses from turning into unproved optimizations.
+An audit of Valve Oil at `fbe867bd` found work repeated in the QIDI agent's file methods, in Home's light previews, and in Tune's bed-soak history. QIDI Studio asks for the file list and the file stats together, and each one walked the whole library. Home's light previews drew at the display's rate. Tune read every saved bed-soak run when the Bed tab opened, though Setup needs only the newest run for each target.
 
 ## What Changes
 
-- Stop hidden Home LED previews from animating, cap visible decorative previews, preserve reduced-motion behavior, and load bed-soak history only when the operator opens it.
-- Reuse the QIDI file inventory for list and stats calls, and reuse/coalesce only the live printer snapshot used by read-only status responses; mutating actions continue to perform fresh safety checks.
-- Remove screen-control event replay and duplicate Home QIDI Box derivation without changing pixels, hit targets, localized layouts, or touchscreen latency budgets.
-- Keep startup RFID discovery from monopolizing the shared G-code queue, move automatic unknown-tag report writes off the tag callback, and defer full garbage collection away from print-critical periods while keeping memory bounded.
-- Measure step-loss polling and broad web subscriptions on supported printers before changing their cadence or fields; proceed only when the same-scenario traces prove a material cost and all detection, diagnostic, and freshness contracts remain intact.
-- Add one small producer-owned contract corpus for status, filament, and motion command semantics instead of a shared runtime abstraction across Rust, TypeScript, and the pinned Fluidd fork.
-- Preserve the Clock and Settings behavior already merged by PR #636 and specified by PR #639. Those changes were external to the audit baseline but are present in the implementation base; this performance series does not change them.
+- The QIDI agent answers file list and file stats from one library scan, kept for up to a second and dropped when Moonraker reports a file change.
+- Home's light previews draw at most 15 times a second, still only while the Light control tab is shown and no print runs.
+- Tune's Bed tab reads the newest run for each bed and chamber target, and the rest of the archive only when Past runs opens, four files at a time.
+- The Klipper switch builds its answer before the restart thread starts.
+- The interface tests give each test worker its own ports.
 
 ## Capabilities
 
@@ -22,16 +20,13 @@ None.
 
 ### Modified Capabilities
 
-- `printer-behavior`: keep startup RFID, garbage collection, and automatic unknown-tag capture responsive without changing print, motion, tag, or manual-report safety behavior.
-- `qidi-app-duties`: keep QIDI file list and stats results fresh while avoiding repeated whole-library scans and materialization.
-- `installer-lifecycle`: make concurrent read-only status responses share bounded live-state work while preserving fresh checks for every mutating action and failure path.
-- `valve-oil-screen`: make the documented control input finite for regular files and blocking for FIFOs while preserving touch behavior and existing screen budgets.
-- `valve-oil-home-controls`: animate only visible LED previews, at a bounded decorative cadence, and keep reduced-motion previews static.
-- `valve-oil-calibration-controls`: fetch the bed-soak archive on demand while keeping the latest matching and active run current.
+- `qidi-app-duties`: file list and stats share one library scan.
+- `valve-oil-home-controls`: light previews draw at most 15 times a second.
+- `valve-oil-calibration-controls`: bed-soak history loads when Past runs opens.
 
 ## Impact
 
-- Likely owners: `ui/src/components/home-deck/`, `ui/src/components/tune/`, `rust/vo-services/src/qidi_agent/`, `rust/vo-services/src/status/`, `rust/crates/vo-screen/`, and `installer/klipper/extras/`.
-- Callers and contracts: Valve Oil UI, the VO screen, the pinned Fluidd fork, Moonraker HTTP and agent methods, Klipper's shared G-code and reactor paths, QIDI Box RFID behavior, and existing OpenSpec and interface fixtures.
-- No new runtime dependency, watcher, process, cross-language library, public endpoint, or user setting is planned. Existing owners receive the smallest bounded reuse or scheduling change.
-- Physical-printer measurements are release gates, not evidence already obtained. No acceleration percentage is promised from host, fake-Moonraker, synthetic bus, or emulated-screen results.
+- `rust/vo-services/src/qidi_agent/`, `rust/vo-services/src/status/klipper.rs`, and the committed `vo-services` binary.
+- `ui/src/components/home-deck/OutputsCard.tsx`, `ui/src/components/tune/BedSoakCard.tsx`, `ui/src/qidi/vo-bed-soak.ts`.
+- `installer/tests/interface/`, `scripts/run_installer_core_tests.py`.
+- No new process, setting, endpoint, or dependency.

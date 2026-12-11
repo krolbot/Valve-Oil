@@ -350,24 +350,30 @@ function LedStrip({ count, light, effect, progress, animate, mini }: { count: nu
 /** Effects whose preview is the same at every moment: solid, off, and the status light filling with a print's progress. */
 const isStill = (effect: string, progress: number | null) => effect === 'solid' || effect === 'off' || (effect === 'status' && progress != null)
 
-// One 15 Hz clock for every animated strip on the visible page, rather than one frame loop each.
+// One animation frame loop for every strip on the page, rather than one each. It draws at most 15 times a second, and
+// the browser stops it while the tab is hidden.
 const drawers = new Set<(time: number) => void>()
 const FRAME_MS = 1000 / 15
-let frame: ReturnType<typeof setTimeout> | undefined
+let frame = 0
+let drawn = -Infinity
 
 function addFrame(draw: (time: number) => void) {
   drawers.add(draw)
-  if (!frame) frame = setTimeout(tick, FRAME_MS)
+  if (!frame) frame = requestAnimationFrame(tick)
   return () => {
     drawers.delete(draw)
     if (!drawers.size && frame) {
-      clearTimeout(frame)
-      frame = undefined
+      cancelAnimationFrame(frame)
+      frame = 0
     }
   }
 }
 
-function tick() {
-  for (const draw of drawers) draw(performance.now())
-  frame = drawers.size ? setTimeout(tick, FRAME_MS) : undefined
+function tick(time: number) {
+  // A frame a little early still draws, so a 60 Hz display lands on every fourth frame rather than every fifth.
+  if (time - drawn >= FRAME_MS - 4) {
+    drawn = time
+    for (const draw of drawers) draw(time)
+  }
+  frame = drawers.size ? requestAnimationFrame(tick) : 0
 }

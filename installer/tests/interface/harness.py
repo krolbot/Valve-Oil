@@ -408,7 +408,6 @@ class FakeMoonraker:
         self.routes = routes or {}
         self.methods = methods if methods is not None else {"server.info": {"klippy_state": "ready"}}
         self.requests: list[tuple] = []
-        self.http_connections = 0
         self.drop = False
         self.calls: list[tuple] = []
         self.clients: list[socket.socket] = []
@@ -419,15 +418,6 @@ class FakeMoonraker:
         moonraker = self
 
         class Handler(BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"
-
-            def setup(self) -> None:
-                super().setup()
-                # asyncio/Moonraker disables Nagle; match it so keep-alive tests do not pay fake 40 ms ACK stalls.
-                self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                with moonraker._changed:
-                    moonraker.http_connections += 1
-
             def log_message(self, *_args) -> None:
                 pass
 

@@ -762,9 +762,6 @@ def _collect_uninstall_patch_results(
         if entry.option == "__section__":
             current = _section_text_or_deleted(text, entry.section)
             results.append(patches.classify_uninstall_patch(current, entry))
-        elif entry.option.startswith(("__line__:", "__line_after__:")):
-            current = klipper_cfg.line_value(text, entry.section, entry.expected)
-            results.append(patches.classify_uninstall_patch(current, entry))
         else:
             current = klipper_cfg.option_value(
                 text, entry.section, entry.option, absent_ok=patches.expects_absent(entry)
@@ -785,16 +782,6 @@ def _build_uninstall_file_changes(
             result = patches.classify_uninstall_patch(current, entry)
             if result.classification == patches.UNINSTALL_REVERTED:
                 file_plan.replace_text(path, klipper_cfg.append_section(text, result.expected))
-        elif entry.option.startswith(("__line__:", "__line_after__:")):
-            current = klipper_cfg.line_value(text, entry.section, entry.expected)
-            result = patches.classify_uninstall_patch(current, entry)
-            if result.classification == patches.UNINSTALL_REVERTED:
-                file_plan.replace_text(
-                    path,
-                    klipper_cfg.add_line(
-                        text, entry.section, result.expected, after=_line_patch_after(entry.option)
-                    ),
-                )
         else:
             current = klipper_cfg.option_value(
                 text, entry.section, entry.option, absent_ok=patches.expects_absent(entry)
@@ -814,12 +801,6 @@ def _build_uninstall_file_changes(
         if new_text != text:
             file_plan.replace_text(path, new_text)
     return file_plan.changes()
-
-
-def _line_patch_after(option: str) -> str | None:
-    if not option.startswith("__line_after__:"):
-        return None
-    return option.removeprefix("__line_after__:").split("=>", 1)[0]
 
 
 def _section_text_or_deleted(text: str, section: str) -> str:

@@ -26,9 +26,10 @@ MAX_SAVED_VARIABLE_VALUE_LENGTH = 96
 RUNTIME_STATE_FILE = "config/vo_runtime_state.json"
 SAVED_VARIABLE_VERIFY_MARKER = ".vo_saved_variables_verify_pending"
 UrlOpenFn = Callable[..., object]
-# QIDI's start-up macro (INIT_GLOBALS) runs its Box check 5 s after Klipper is ready and can hold Klipper's G-code
-# queue. A SAVE_VARIABLE sent meanwhile stays queued in Moonraker and runs afterwards, so a reply that is slow to come
-# is waited for in the saved variables.
+# QIDI's start-up macro (INIT_GLOBALS) runs its Box check and RFID read 5 s after Klipper is ready and holds Klipper's
+# G-code queue until they finish, over a minute with one Box and spools loaded (issue 331). A SAVE_VARIABLE sent
+# meanwhile stays queued in Moonraker and runs afterwards, so a reply that is slow to come is waited for in the saved
+# variables.
 SAVE_VARIABLE_REPLY_SECONDS = 10
 QUEUED_SAVE_SECONDS = 600
 QUEUED_SAVE_POLL_SECONDS = 2

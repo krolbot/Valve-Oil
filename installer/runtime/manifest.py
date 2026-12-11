@@ -26,8 +26,6 @@ from .models import (
     PatchSetSpec,
     PatchSpec,
     PatchVariantSpec,
-    LinePatchSpec,
-    LinePatchVariantSpec,
     SectionPatchSpec,
     SectionPatchVariantSpec,
     PostflightSpec,
@@ -238,29 +236,6 @@ def parse_manifest(raw: Any) -> Manifest:
         _validate_patch_variant_coverage(patch, firmware.supported)
         patch_specs.append(patch)
 
-    line_patch_specs: list[LinePatchSpec] = []
-    for item in _require_list_of_mapping(patches_raw, "delete_lines"):
-        patch_id = _require_str(item, "id")
-        if patch_id in seen_patch_ids:
-            raise ManifestValidationError(f"Duplicate patch id: {patch_id}")
-        seen_patch_ids.add(patch_id)
-        patch = LinePatchSpec(
-            id=patch_id,
-            file=_validate_relative_path(_require_str(item, "file"), allowed_roots=("config",)),
-            section=_require_str(item, "section"),
-            line=_require_str(item, "line"),
-            variants=tuple(
-                LinePatchVariantSpec(firmwares=_require_unique_str_list(variant, "firmwares", non_empty=True))
-                for variant in _require_list_of_mapping(item, "variants")
-            ),
-            after=_require_str(item, "after") if "after" in item else None,
-        )
-        if patch.target_tuple in seen_targets:
-            raise ManifestValidationError("Duplicate patch target: " + " / ".join(patch.target_tuple))
-        seen_targets.add(patch.target_tuple)
-        _validate_patch_variant_coverage(patch, firmware.supported)
-        line_patch_specs.append(patch)
-
     section_patch_specs: list[SectionPatchSpec] = []
     for item in _require_list_of_mapping(patches_raw, "delete_sections"):
         patch_id = _require_str(item, "id")
@@ -291,9 +266,7 @@ def parse_manifest(raw: Any) -> Manifest:
         _validate_patch_variant_coverage(patch, firmware.supported)
         section_patch_specs.append(patch)
     patches = PatchSetSpec(
-        set_options=tuple(patch_specs),
-        delete_lines=tuple(line_patch_specs),
-        delete_sections=tuple(section_patch_specs),
+        set_options=tuple(patch_specs), delete_sections=tuple(section_patch_specs)
     )
 
     postflight_raw = _require_mapping(raw, "postflight")
@@ -993,25 +966,19 @@ def _parse_rockchip_root_sync(raw: dict[str, Any]) -> SystemRockchipRootSyncSpec
 
 
 
-def patch_applies_to_firmware(
-    patch: PatchSpec | LinePatchSpec | SectionPatchSpec, firmware_version: str
-) -> bool:
+def patch_applies_to_firmware(patch: PatchSpec | SectionPatchSpec, firmware_version: str) -> bool:
     return any(firmware_version in variant.firmwares for variant in patch.variants)
 
 
 def active_patch_entries(manifest: Manifest, firmware_version: str):
     return tuple(
         patch
-        for patch in (
-            *manifest.patches.set_options,
-            *manifest.patches.delete_lines,
-            *manifest.patches.delete_sections,
-        )
+        for patch in (*manifest.patches.set_options, *manifest.patches.delete_sections)
         if patch_applies_to_firmware(patch, firmware_version)
     )
 
 
-def select_patch_variant(patch: PatchSpec | LinePatchSpec | SectionPatchSpec, firmware_version: str):
+def select_patch_variant(patch: PatchSpec | SectionPatchSpec, firmware_version: str):
     matches = [
         variant
         for variant in patch.variants
@@ -1029,7 +996,7 @@ def validate_relative_path(path: str, *, allowed_roots: Iterable[str]) -> str:
 
 
 def _validate_patch_variant_coverage(
-    patch: PatchSpec | LinePatchSpec | SectionPatchSpec, supported_firmwares: tuple[str, ...]
+    patch: PatchSpec | SectionPatchSpec, supported_firmwares: tuple[str, ...]
 ) -> None:
     covered: set[str] = set()
     for variant in patch.variants:

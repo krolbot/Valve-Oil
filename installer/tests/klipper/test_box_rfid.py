@@ -8,8 +8,6 @@ import random
 import shutil
 import sys
 import tempfile
-import threading
-import time
 import types
 import unittest
 from pathlib import Path
@@ -373,8 +371,6 @@ class BoxRfidTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="box-rfid-"))
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
-        self.modules = []
-        self.addCleanup(self.stop_modules)
         self.database = self.root / "filament_config"
         self.database.mkdir()
         self.existing = {"QIDI PLA Basic": entry("QFA00"), "Generic PLA": entry("QFA90", "Generic"),
@@ -387,17 +383,13 @@ class BoxRfidTests(unittest.TestCase):
         self.rfid = BoxRfid(Mcu(self.reader, firmware))
         self.printer = Printer(self.rfid, self.root)
         record = str(self.root / box_rfid.REMOVED_RECORD)
-        module = box_rfid.load_config(Config(self.printer, self.database, max_temp, record))
+        (self.root / "boot_id").write_text("this boot\n")
+        module = box_rfid.load_config(Config(self.printer, self.database, max_temp, record,
+                                             skip_marker=str(self.root / box_rfid.SKIP_INIT_READ),
+                                             boot_id_path=str(self.root / "boot_id")))
         self.printer.handlers["klippy:connect"]()
         self.printer.handlers["klippy:ready"]()
-        self.modules.append(module)
         return module
-
-    def stop_modules(self):
-        for module in self.modules:
-            module._shutdown_reports()
-            module.report_queue.join()
-            module.report_thread.join(timeout=1)
 
     def qidi_read(self):
         return self.rfid.fm17550_read_card.send([self.rfid.oid])
@@ -408,8 +400,6 @@ class BoxRfidTests(unittest.TestCase):
         self.printer.reactor.advance(31)
 
     def reports(self):
-        for module in self.modules:
-            module.report_queue.join()
         return sorted(self.root.glob("vo_rfid_*.json"))
 
     def test_catalog_adds_only_missing_filaments_and_never_changes_existing_ones(self):
@@ -538,50 +528,6 @@ class BoxRfidTests(unittest.TestCase):
         with self.assertRaises(CommandError):
             self.printer.commands["VO_BOX_RFID_REPORT"](Gcmd(SLOT=7))
 
-    def test_automatic_reports_use_one_bounded_serial_writer(self):
-        tag = Tag("ntag", bytes(16) + b"\x99" * 112)
-        module = self.module(tag)
-        reader = module.readers["card_reader_4"]
-        status, ident = reader._select()
-        self.assertEqual(status, 1)
-        started = threading.Event()
-        release = threading.Event()
-        written = []
-        write = module._write_report
-
-        def slow_write(prefix, label, report):
-            started.set()
-            release.wait(2)
-            written.append(report["data"]["sample"])
-            return write(prefix, label, report)
-
-        module._write_report = slow_write
-        before = time.monotonic()
-        for sample in range(box_rfid.MAX_AUTOMATIC_REPORTS):
-            module.capture(reader, ident, {"sample": sample}, "unknown")
-        self.assertLess(time.monotonic() - before, 0.1)
-        self.assertTrue(started.wait(1))
-        with self.assertLogs(level="WARNING") as logged:
-            module.capture(reader, ident, {"sample": 20}, "unknown")
-        self.assertIn("limit reached", "\n".join(logged.output))
-
-        shutdown = threading.Thread(target=module._shutdown_reports)
-        shutdown.start()
-        self.assertTrue(shutdown.is_alive())
-        release.set()
-        shutdown.join(timeout=2)
-        self.assertFalse(shutdown.is_alive())
-        self.assertFalse(module.report_thread.is_alive())
-        self.assertEqual(written, list(range(20)))
-        reports = self.reports()
-        self.assertEqual(len(reports), 20)
-        self.assertEqual(len({path.name for path in reports}), 20)
-        self.assertEqual(json.loads(Path(module.last_report).read_text())["data"]["sample"], 19)
-        for path in reports:
-            text = path.read_text()
-            self.assertNotIn(tag.uid.hex(), text)
-            self.assertNotIn("c0ffee42", text)
-
     def test_each_slot_read_names_the_tag_qidi_accepted_for_the_slot(self):
         """Spoolman spools follow spool tags (issue 480): a new spool in a slot kept the slot's old spool, which was
         charged for it. The tag of each slot read is named by a hash, never its UID, and only when both of QIDI's
@@ -619,20 +565,34 @@ class BoxRfidTests(unittest.TestCase):
         self.assertEqual(self.rfid.saved[-1], ("slot7", QIDI_SPOOL["block4"]))
         self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, None))
 
-    def test_explicit_qidi_read_runs_when_controller_is_ready(self):
+    def test_startup_tag_read_is_left_out_when_qidis_controller_never_becomes_ready(self):
+        """Valve Oil holds INIT_RFID_READ until QIDI's Box controller is ready (issue 265; the wait itself is
+        gcode_flow/test_startup.py's). The wait has to end: when the controller isn't ready within it, the held read
+        is left out rather than polling forever or running whenever the controller turns up."""
         self.module()
+        self.printer.commands["INIT_RFID_READ"](Gcmd())
+        self.printer.reactor.advance(300)
         self.printer.controller.ready()
-        self.printer.commands["INIT_RFID_READ"](Gcmd())
-        self.assertEqual(self.printer.controller.init_reads, 1)
-
-    def test_explicit_qidi_read_waits_for_controller_without_becoming_a_startup_read(self):
-        self.module()
-        self.printer.commands["INIT_RFID_READ"](Gcmd())
-        self.printer.reactor.advance(1)
+        self.printer.reactor.advance(300)
         self.assertEqual(self.printer.controller.init_reads, 0)
+
+    def test_startup_tag_read_is_left_out_only_while_an_install_runs_on_this_boot(self):
+        """QIDI's start-up read held Klipper busy for 127 s after an install's restart, and the install's Box
+        firmware step gave up waiting (issue #576). While the installer's marker holds this boot's ID the read is left
+        out and the console says so. A marker an interrupted install left before a reboot must not skip it."""
+        self.module()
         self.printer.controller.ready()
-        self.printer.reactor.advance(1)
-        self.assertEqual(self.printer.controller.init_reads, 1)
+        marker = self.root / box_rfid.SKIP_INIT_READ
+        marker.write_text("this boot\n")
+        gcmd = Gcmd()
+        self.printer.commands["INIT_RFID_READ"](gcmd)
+        self.assertEqual(self.printer.controller.init_reads, 0)
+        self.assertTrue(any("skipped" in message for message in gcmd.messages), gcmd.messages)
+        marker.write_text("an earlier boot\n")
+        self.printer.commands["INIT_RFID_READ"](Gcmd())
+        marker.unlink()
+        self.printer.commands["INIT_RFID_READ"](Gcmd())
+        self.assertEqual(self.printer.controller.init_reads, 2)
 
     def test_report_command_saves_the_whole_tag_without_its_uid(self):
         self.module(Tag("ntag", ANYCUBIC))

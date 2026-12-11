@@ -137,10 +137,6 @@ def copy_base_runtime(*, homing_patched: bool = False) -> Path:
     """
     temp_root = temp_path("installer-runtime-") / "printer_data"
     shutil.copytree(BASE_RUNTIME_FIXTURE / "config", temp_root / "config")
-    stock_globals = REPO_ROOT / "installer/stock/qidi-max4-defaults/firmwares/01.01.06.03/config/klipper-macros-qd/globals.cfg"
-    globals_target = temp_root / "config/klipper-macros-qd/globals.cfg"
-    globals_target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(stock_globals, globals_target)
     shutil.copy2(BASE_RUNTIME_FIXTURE / "firmware_manifest.json", temp_root / "firmware_manifest.json")
     target = temp_root / "klipper/klippy/extras"
     target.mkdir(parents=True, exist_ok=True)

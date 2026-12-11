@@ -8,10 +8,9 @@ use super::frame::CONTENT;
 use super::preheat;
 use super::qbox::BoxAction;
 use super::{Action, Tab};
-use crate::data::box_model;
 use crate::data::format;
 use crate::data::printer::{rate_text, trend, Heater, Klippy, Trend};
-use crate::data::qbox::{self, BoxState, EXTERNAL_SLOT};
+use crate::data::qbox::{BoxState, EXTERNAL_SLOT};
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
@@ -29,13 +28,9 @@ const STRIP_ROW: f32 = 58.0;
 const HEAT_TILE: f32 = 104.0;
 
 pub fn draw(ui: &mut Ui<Action>, s: &State) {
-    #[cfg(test)]
-    let derives_before = qbox::derive_calls();
     let c = CONTENT;
-    let base = qbox::derive(&s.printer, s.filament_list.as_ref());
-    #[cfg(test)]
-    assert_eq!(qbox::derive_calls(), derives_before + 1, "Home derives its shared Box state once");
-    let model = box_model::derive_with_base(s, base);
+    // Derived once a frame: the loaded card's buttons need the whole model, the rest its Box state.
+    let model = crate::data::box_model::derive(s);
     let b = &model.base;
     let (heaters_row, rest) = c.split_top(HEATER_ROW, GAP);
     let fans = crate::data::control::fans(&s.printer);

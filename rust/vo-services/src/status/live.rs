@@ -98,21 +98,22 @@ static HEATERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// The last [`live_printer`] answer and when it was read.
 static LAST: Mutex<Option<(Instant, Live)>> = Mutex::new(None);
 
-/// The printer's state read at most `max_age` ago, for an answer that only shows it. Holding the lock through the
-/// read makes concurrent pollers share one rebuild. What decides an action reads [`live_printer`].
+/// The printer's state read at most `max_age` ago, for an answer that only shows it. What decides an action reads
+/// [`live_printer`].
 pub fn recent(max_age: Duration) -> Live {
-    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((_, live)) = last.as_ref().filter(|(at, _)| at.elapsed() < max_age) {
-        return live.clone();
+    if let Some((at, live)) = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref() {
+        if at.elapsed() < max_age {
+            return live.clone();
+        }
     }
-    let live = read_printer();
-    *last = Some((Instant::now(), live.clone()));
-    live
+    live_printer()
 }
 
-/// The fresh printer state as the installer's checks see it (firmware_update.printer_blockers).
+/// The printer's state as the installer's checks see it (firmware_update.printer_blockers).
 pub fn live_printer() -> Live {
-    read_printer()
+    let live = read_printer();
+    *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((Instant::now(), live.clone()));
+    live
 }
 
 fn read_printer() -> Live {

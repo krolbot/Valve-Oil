@@ -29,7 +29,6 @@ from . import saved_calibration
 from .backup import ConfigLink, load_backup_snapshot
 from .earlier_names import EARLIER_INCLUDE
 from .errors import PathSafetyError
-from . import klipper_cfg
 from .fs_atomic import atomic_write_bytes
 from .klipper_cfg import AUTOSAVE_HEADER
 from .path_safety import ensure_runtime_path_has_no_symlink_components
@@ -80,7 +79,6 @@ class ValveOilEdits:
     """What Valve Oil's install changes in QIDI's config files, by file relative to the config folder."""
     values: dict[tuple[str, str, str], set[str]] = field(default_factory=dict)  # (file, section, option) -> values
     deleted: set[tuple[str, str]] = field(default_factory=set)  # (file, section)
-    deleted_lines: dict[tuple[str, str], set[str]] = field(default_factory=dict)  # (file, section) -> lines
     includes: set[tuple[str, str]] = field(default_factory=set)  # (file, section name of an include line)
 
     def sets(self, file: str, section: str, option: str, value: str) -> bool:
@@ -99,8 +97,6 @@ def valve_oil_edits(manifest, state_text: bytes | None) -> ValveOilEdits:
             value(patch.file, patch.section, patch.option, variant.desired)
     for patch in manifest.patches.delete_sections:
         edits.deleted.add((_relative(patch.file), patch.section))
-    for patch in manifest.patches.delete_lines:
-        edits.deleted_lines.setdefault((_relative(patch.file), patch.section), set()).add(patch.line)
     for spec in manifest.install.ensure_lines:
         match = HEADER.match(spec.line.strip())
         if match:
@@ -117,10 +113,6 @@ def valve_oil_edits(manifest, state_text: bytes | None) -> ValveOilEdits:
             continue
         if entry["option"] == "__section__":
             edits.deleted.add((_relative(entry["file"]), entry["section"]))
-        elif entry["option"].startswith(("__line__:", "__line_after__:")):
-            edits.deleted_lines.setdefault((_relative(entry["file"]), entry["section"]), set()).add(
-                entry["expected"]
-            )
         else:
             value(entry["file"], entry["section"], entry["option"], entry["desired"])
     return edits
@@ -170,10 +162,6 @@ def merge(file: str, stock: str, replaced: str, new: str, *, edits: ValveOilEdit
           result: Carry) -> str | None:
     """The new firmware's `file` with the operator's changes in `replaced` against `stock`, or None for no change."""
     stock_body, replaced_body, (new_body, new_block) = _body(file, stock), _body(file, replaced), _split(file, new)
-    for (edited_file, section), lines in edits.deleted_lines.items():
-        if edited_file == file:
-            for line in lines:
-                stock_body = klipper_cfg.delete_line(stock_body, section, line)
     old, operator, current = _parse(stock_body), _parse(replaced_body), _parse(new_body)
     replaced_lines = replaced_body.splitlines()
     saved = set()

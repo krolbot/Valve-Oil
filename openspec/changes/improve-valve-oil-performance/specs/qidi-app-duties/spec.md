@@ -8,7 +8,7 @@ Valve Oil's QIDI agent SHALL answer file-list and file-stats methods from one or
 #### Scenario: List and stats are requested together
 - **WHEN** a client asks for the file list and file stats without an intervening file change
 - **THEN** both answers are derived from the same inventory pass
-- **AND** stats does not require materializing or serializing the list response
+- **AND** stats is worked out from that pass without serializing the list
 - **AND** both replies match the existing interface results
 
 #### Scenario: Moonraker reports a file change

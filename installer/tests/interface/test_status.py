@@ -581,7 +581,6 @@ class Status(StatusCase):
         objects = self.moonraker.objects
 
         def body():
-            time.sleep(self.time_scale * 1.1)
             return self.status()
 
         objects["print_stats"]["state"] = "printing"
@@ -677,97 +676,13 @@ class Status(StatusCase):
         for action in ("update_now", "uninstall", "check_now"):
             self.assertEqual(state[action]["blocked_by"], [installer_missing])
 
-    def test_concurrent_status_consumers_share_one_tick_and_reuse_a_bounded_http_pool(self) -> None:
-        self.start()
-
-        def queries() -> list[str]:
-            return [path for _, path, _ in self.moonraker.requests if path.startswith("/printer/objects/query")]
-
-        previous = 0
-        for consumers, new_queries in ((1, 2), (2, 1), (3, 1)):
-            if previous:
-                time.sleep(self.time_scale * 1.1)
-            if consumers == 2:
-                def delayed(_body):
-                    time.sleep(self.time_scale * 0.5)
-                    return {"result": {"eventtime": 1.0, "status": self.moonraker.objects}}
-                self.moonraker.routes["GET /printer/objects/query"] = delayed
-            barrier = threading.Barrier(consumers + 1)
-            results: list[tuple[int, dict]] = []
-
-            def get_status() -> None:
-                barrier.wait()
-                results.append(self.get())
-
-            workers = [threading.Thread(target=get_status) for _ in range(consumers)]
-            for worker in workers:
-                worker.start()
-            barrier.wait()
-            for worker in workers:
-                worker.join(10)
-                self.assertFalse(worker.is_alive())
-            self.assertEqual([status for status, _ in results], [200] * consumers)
-            self.assertEqual(len(queries()), previous + new_queries)
-            previous += new_queries
-        self.assertLessEqual(self.moonraker.http_connections, 3)
-        self.assertLess(self.moonraker.http_connections, len(self.moonraker.requests))
-
-    def test_a_post_checks_fresh_state_after_a_cached_get(self) -> None:
+    def test_a_post_checks_fresh_state_after_a_shared_get(self) -> None:
         self.start()
         self.assertTrue(self.status()["update_now"]["allowed"])
         self.moonraker.objects["print_stats"]["state"] = "printing"
         status, body = self.post("/api/update-now")
         self.assertEqual(status, 409)
         self.assertEqual(self.codes(body["blocked_by"]), ["printing"])
-
-    def test_failed_and_dropped_reads_share_one_tick_then_recover(self) -> None:
-        self.start()
-
-        def queries() -> int:
-            return len([path for _, path, _ in self.moonraker.requests
-                        if path.startswith("/printer/objects/query")])
-
-        def together(consumers: int) -> list[dict]:
-            barrier = threading.Barrier(consumers + 1)
-            results: list[dict] = []
-
-            def get_status() -> None:
-                barrier.wait()
-                results.append(self.status())
-
-            workers = [threading.Thread(target=get_status) for _ in range(consumers)]
-            for worker in workers:
-                worker.start()
-            barrier.wait()
-            for worker in workers:
-                worker.join(10)
-                self.assertFalse(worker.is_alive())
-            return results
-
-        self.moonraker.routes["GET /printer/objects/query"] = (
-            503, {"error": {"code": 503, "message": "Klippy Disconnected"}})
-        before = queries()
-        failed = together(3)
-        self.assertEqual(queries(), before + 1)
-        self.assertEqual([self.codes(body["update_now"]["blocked_by"]) for body in failed],
-                         [["printer_state_unknown"]] * 3)
-
-        del self.moonraker.routes["GET /printer/objects/query"]
-        time.sleep(self.time_scale * 1.1)
-        self.assertTrue(self.status()["update_now"]["allowed"])
-
-        time.sleep(self.time_scale * 1.1)
-        self.moonraker.drop = True
-        before = queries()
-        dropped = together(2)
-        self.assertEqual(queries(), before + 1)
-        self.assertEqual([self.codes(body["update_now"]["blocked_by"]) for body in dropped],
-                         [["printer_state_unknown"]] * 2)
-
-        self.moonraker.drop = False
-        self.moonraker.objects["print_stats"]["state"] = "printing"
-        time.sleep(self.time_scale * 1.1)
-        self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), ["printing"])
 
     def test_one_klipper_query_answers_a_poll(self) -> None:
         # Klipper answers a query at its next status pass, about once a second, so a second query in a row waits for
@@ -778,26 +693,22 @@ class Status(StatusCase):
         def queries() -> list[str]:
             return [path for _, path, _ in self.moonraker.requests if path.startswith("/printer/objects/query")]
 
-        def poll() -> dict:
-            time.sleep(self.time_scale * 1.1)
-            return self.status()
-
-        self.assertEqual(self.codes(poll()["update_now"]["blocked_by"]), [])
+        self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), [])
         self.assertEqual(queries(), ["/printer/objects/query?print_stats&virtual_sdcard&webhooks&heaters",
                                      "/printer/objects/query?extruder&heater_bed"])
         objects["heater_bed"]["target"] = 60.0
-        self.assertEqual(self.codes(poll()["update_now"]["blocked_by"]), ["heaters_on"])
+        self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), ["heaters_on"])
         objects["heater_bed"]["target"] = 0.0
-        self.assertEqual(self.codes(poll()["update_now"]["blocked_by"]), [])
+        self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), [])
         both = "/printer/objects/query?print_stats&virtual_sdcard&webhooks&heaters&extruder&heater_bed"
         self.assertEqual(queries()[2:], [both, both])
         # A heater Klipper lists anew, or one answered without a target, is asked for on its own, as at the first poll.
         objects["heaters"]["available_heaters"] = ["extruder", "heater_bed", "heater_generic chamber"]
         objects["heater_generic chamber"] = {"target": 45}
-        self.assertEqual(self.codes(poll()["update_now"]["blocked_by"]), ["heaters_on"])
+        self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), ["heaters_on"])
         self.assertEqual(queries()[4:], [both, "/printer/objects/query?extruder&heater_bed&heater_generic%20chamber"])
         objects["heater_generic chamber"] = {}
-        self.assertEqual(self.codes(poll()["update_now"]["blocked_by"]), ["printer_state_unknown"])
+        self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), ["printer_state_unknown"])
         self.assertEqual(len(queries()), 8)
 
     def test_only_an_exclusive_installer_lock_holds_the_printer(self) -> None:
@@ -904,17 +815,16 @@ class StatusTimers(StatusCase):
 
 
 class StatusShared(StatusCase):
-    # At full time, so polls a test machine starts together fall inside one shared printer-state tick.
+    # At full time, so the polls a test machine starts together fall inside the second the answer is shared.
     time_scale = 1.0
 
-    def test_polls_close_together_share_only_the_printer_query(self) -> None:
-        # Pollers inside one Klipper tick share its printer query, while every status body reads its other fields now.
-        # An action checks the printer afresh.
+    def test_polls_close_together_share_one_answer(self) -> None:
+        # Pages polling within a second of each other, or at once, get one answer made once; an action makes the next
+        # one fresh.
         self.start()
 
         def asked() -> int:
-            return len([path for _, path, _ in self.moonraker.requests
-                        if path.startswith("/printer/objects/query")])
+            return len([path for _, path, _ in self.moonraker.requests if path == "/printer/info"])
 
         def get() -> dict:
             status, _, data = self.call("GET", "/api/status")
@@ -923,24 +833,21 @@ class StatusShared(StatusCase):
             return json.loads(data)
 
         first = get()
-        self.assertIsNone(first["updated_at"])
-        self.write_json(STATUS_FILE, {"schema": 1, "updated_at": "2026-12-11T00:00:00Z"})
         results: list[dict] = []
         polls = [threading.Thread(target=lambda: results.append(get())) for _ in range(4)]
         for poll in polls:
             poll.start()
         for poll in polls:
             poll.join()
+        self.assertEqual(asked(), 1)
+        self.assertEqual(results, [first] * 4)
+        self.post("/api/check-now", raw=b"x")
+        get()
         self.assertEqual(asked(), 2)
-        self.assertEqual([body["updated_at"] for body in results], ["2026-12-11T00:00:00Z"] * 4)
-        self.assertEqual(self.post("/api/auto-update", {"enabled": True})[0], 200)
-        self.assertEqual(asked(), 3)
-        self.assertTrue(get()["auto_update"]["enabled"])
-        self.assertEqual(asked(), 3)
-        # Once the printer state is a second old, the next poll makes its own query.
+        # Once the answer is a second old, the next poll makes its own.
         self.past_shared_status()
         get()
-        self.assertEqual(asked(), 4)
+        self.assertEqual(asked(), 3)
 
 
 for_each_implementation("status", globals(), StatusTimers)
