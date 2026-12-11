@@ -22,8 +22,3 @@
 ## 4. Docs
 
 - [x] 4.1 `docs/print-start.md` (a print that pauses on its own), `docs/qidi-box.md` Load alert, `docs/settings.md`, `CHANGELOG.md`.
-
-## 5. Hardware
-
-- [ ] 5.1 On a printer, pull the external spool's filament mid-print: the pause, the tune, the light, and the card in Valve Oil UI and on the VO screen; then Pause from Valve Oil UI and check it stays quiet.
-- [ ] 5.2 On a printer with a Box and a Y-merged tube: an external runout continued from a Box slot, and a Box runout continued from the external spool, each finishing the print.
