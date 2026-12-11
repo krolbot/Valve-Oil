@@ -16,4 +16,4 @@
 ## 4. Checks
 
 - [x] 4.1 `python3 scripts/check_changed.py` passes.
-- [ ] 4.2 On a Max 4 with two USB Boxes: install flashes both Boxes from `valve-oil.1` to `valve-oil.2`; `klippy.log` shows each Box heater's 5 s limit; a Box tag read and a tag write work.
+- [ ] 4.2 On the Plus 5 with its USB Boxes: install flashes each Box from `valve-oil.1` to `valve-oil.2`; `klippy.log` shows each Box heater's 5 s limit with Valve Oil's Klipper and with QIDI's.
