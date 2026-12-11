@@ -11,8 +11,3 @@
 
 - [x] 3.1 Offer the power-loss resume on the VO screen with VO UI's rules (newest job interrupted, recorded layer above 1, Klipper ready, nothing printing or paused), Resume sending `printer.print.power_off_print` and Discard marking the job cancelled, and **Load filament first** while the toolhead switch sees none. Tests.
 - [x] 3.2 Refuse QIDI's resume in Klipper while the toolhead switch sees no filament, and show **Load filament first** in VO UI's offer. Tests.
-
-## 4. Release
-
-- [ ] 4.1 `CHANGELOG.md` section, version bump, `python3 scripts/check_changed.py`.
-- [ ] 4.2 Max 4: install, check the agent marks a paused print's job interrupted after a Klipper error without resuming it, and the VO screen and VO UI offer it (no motion: the operator resumes).
