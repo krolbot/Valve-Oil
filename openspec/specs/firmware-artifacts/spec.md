@@ -38,8 +38,8 @@ The THR fix SHALL be generated from one of QIDI's THR images with that image's o
 - **WHEN** a Q2 on firmware `01.01.03.04`, whose package carries the same `02.02.01.08` THR image as the Max 4's, has its THR brought to its pinned image
 - **THEN** the pinned image is the `02.02.01.08-valve-oil.1` build from `max4-thr-valve-oil-v1.json`
 
-### Requirement: Box changes are limited to the shutdown fix, RFID commands, reader wait bound, and auto-feed fixes
-The Box image SHALL be generated only from the pinned stock `02.03.01.21` application. It SHALL differ from it only in the shutdown fix, the RFID commands, the reader wait bound, the auto-feed fixes, the handler bodies and command-table entries that hold their code, and its data dictionary. The bundle MUST NOT contain a QIDI Box image; the installer generates the patched image on the printer.
+### Requirement: Box changes are limited to the shutdown fix, RFID commands, reader wait bound, tag read status, and auto-feed fixes
+The Box image SHALL be generated only from the pinned stock `02.03.01.21` application. It SHALL differ from it only in the shutdown fix, the RFID commands, the reader wait bound, the tag read status, the auto-feed fixes, the handler bodies and command-table entries that hold their code, and its data dictionary. The bundle MUST NOT contain a QIDI Box image; the installer generates the patched image on the printer.
 
 #### Scenario: Patched Box handles a shutdown
 - **WHEN** a Box running the patched image shuts down
@@ -71,7 +71,7 @@ The Box image SHALL be generated only from the pinned stock `02.03.01.21` applic
 - **THEN** the Box reports `Move queue overflow`, drops that command as stock does, and leaves interrupts masked or unmasked as they were before the command
 
 ### Requirement: Box RFID commands replace QIDI's unused reader commands
-The `fm17550_select` and `fm17550_transceive` handlers built from `firmware/box-rfid/` SHALL replace the bodies of QIDI's `fm17550_write_card_cb`, `fm17550_init_cb`, and `fm17550_read_regs_cb`, and commands whose old bodies hold new code MUST be dispatched to `debug_nop`. The data dictionary SHALL differ from stock only in those commands and responses, without `sdio_set_speed` and `sdio_read_data_buffer`, and the version `02.03.01.21-valve-oil.4`, with matching `identify` length constants.
+The `fm17550_select` and `fm17550_transceive` handlers built from `firmware/box-rfid/` SHALL replace the bodies of QIDI's `fm17550_write_card_cb`, `fm17550_init_cb`, and `fm17550_read_regs_cb`, and commands whose old bodies hold new code MUST be dispatched to `debug_nop`. The data dictionary SHALL differ from stock only in those commands and responses, without `sdio_set_speed` and `sdio_read_data_buffer`, and the version `02.03.01.21-valve-oil.5`, with matching `identify` length constants.
 
 #### Scenario: Select reports any ISO14443A tag
 - **WHEN** the host sends `fm17550_select` for a reader with a tag in its field, including a tag halted by an earlier read
@@ -84,8 +84,12 @@ The `fm17550_select` and `fm17550_transceive` handlers built from `firmware/box-
 - **AND** any other reader command or frame length is refused without touching the reader
 
 #### Scenario: QIDI's read is unchanged
-- **WHEN** QIDI's host software reads a tag with `fm17550_read_card_cb` and the reader answers
+- **WHEN** QIDI's host software reads a tag with `fm17550_read_card_cb` and the tag's block 4 is read
 - **THEN** the Box behaves exactly as stock
+
+#### Scenario: QIDI's read fails after the select
+- **WHEN** QIDI's host software reads a tag with `fm17550_read_card_cb`, the tag is selected, and the login to block 4 or its read gets no answer
+- **THEN** the Box answers status 0 with 16 zero bytes, as when no tag is selected, instead of status 1 with data from an earlier read
 
 ### Requirement: Mainboard changes are limited to the closed-loop reply fix
 The Max 4 mainboard image SHALL be generated only from the pinned stock `02.01.01.12` application and SHALL differ from it only in its closed-loop reply-length lookup, the dictionary version `02.01.01.12-valve-oil.1` with matching `identify` lengths, and the lookup placed in the space the recompressed dictionary frees. The lookup MUST list only function codes whose driver replies have one fixed length. The bundle MUST NOT contain a QIDI mainboard image.
