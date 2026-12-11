@@ -16,5 +16,5 @@
 
 ## 4. Checks
 
-- [ ] 4.1 `python3 scripts/check_changed.py` passes.
-- [ ] 4.2 On the Plus 5 with its USB Box: install flashes Box 1 from `valve-oil.2` to `valve-oil.3`, and Klipper reports it and starts with the Box ready.
+- [x] 4.1 `python3 scripts/check_changed.py` passes.
+- [x] 4.2 On the Plus 5 with its USB Box: install flashes Box 1 from `valve-oil.2` to `valve-oil.3`, and Klipper reports it and starts with the Box ready.
