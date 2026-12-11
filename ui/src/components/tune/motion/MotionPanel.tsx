@@ -41,7 +41,21 @@ export function MotionPanel() {
   const chip = typeof rt?.accel_chip === 'string' ? rt.accel_chip : null
   const [tool, setTool] = useState<MotionTool>('live')
   const [opened, setOpened] = useState<string | null>(null)
-  const [options, setOptions] = useState<ToolOptions>(() => defaultOptions(rt))
+  const defaults = useMemo(() => defaultOptions(rt), [rt])
+  const [options, setOptions] = useState<ToolOptions>(defaults)
+  // Klipper's settings can arrive after the panel opens. Sweep fields still at a default then follow the printer's.
+  const shownDefaults = useRef(defaults)
+  useEffect(() => {
+    const was = shownDefaults.current
+    shownDefaults.current = defaults
+    if (was === defaults) return
+    setOptions((o) => ({
+      ...o,
+      freqStart: o.freqStart === was.freqStart ? defaults.freqStart : o.freqStart,
+      freqEnd: o.freqEnd === was.freqEnd ? defaults.freqEnd : o.freqEnd,
+      accelPerHz: o.accelPerHz === was.accelPerHz ? defaults.accelPerHz : o.accelPerHz,
+    }))
+  }, [defaults])
   const [plan, setPlan] = useState<RunPlan | null>(null)
   const progress = useRunProgress(status, live.data, plan)
   const running = status.active && status.tool ? status.tool : null
@@ -201,6 +215,7 @@ export function MotionPanel() {
               status={status}
               progress={progress}
               options={options}
+              defaults={defaults}
               setOptions={setOptions}
               block={runBlock}
               homed={flags.homed}

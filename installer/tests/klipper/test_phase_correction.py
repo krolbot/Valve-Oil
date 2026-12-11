@@ -891,6 +891,8 @@ class PhaseCorrectionTest(unittest.TestCase):
                 if "klipper" in kwargs or "drivers" in kwargs:
                     status = printer.status()
                     self.assertFalse(status["available"])
+                    # Only drivers with no angle to read hide the card; QIDI's Klipper is something to change.
+                    self.assertEqual(status["supported"], "drivers" not in kwargs)
                     self.assertIn(message, status["reason"])
                     for command in ("VERIFY", "ENABLE", "DISABLE", "RESTORE", "STATUS"):
                         with self.assertRaisesRegex(CommandError, message):
@@ -1257,6 +1259,7 @@ class ClosedLoopTest(unittest.TestCase):
         printer = Printer(closed_loop=True)
         status = printer.status()
         self.assertTrue(status["available"])
+        self.assertTrue(status["supported"])
         self.assertIsNone(status["reason"])
         self.assertEqual(printer.why(), {"stepper_x": "not calibrated", "stepper_y": "not calibrated"})
         for name in ("stepper_x", "stepper_y"):
@@ -1279,6 +1282,7 @@ class ClosedLoopTest(unittest.TestCase):
                                   prepare=lambda p: setattr(p.cl_drivers["stepper_y"], attr, value))
                 status = printer.status()
                 self.assertFalse(status["available"])
+                self.assertTrue(status["supported"])
                 self.assertIn(message, status["reason"])
                 for command in ("CALIBRATE", "VERIFY", "ENABLE", "STATUS"):
                     with self.assertRaises(CommandError) as raised:
@@ -1289,6 +1293,7 @@ class ClosedLoopTest(unittest.TestCase):
         # cl_interface without QIDI's closed_loop for an axis is no closed-loop driver phase correction knows.
         printer = Printer(closed_loop=True, prepare=lambda p: p.objects.pop("closed_loop y"))
         self.assertIn("stepper_y's driver has no microstep counter", printer.status()["reason"])
+        self.assertFalse(printer.status()["supported"])
 
     def test_drivers_that_dont_answer_at_start_are_asked_again(self) -> None:
         # QIDI's start-up reboots the drivers, which then don't answer for a few seconds.

@@ -6,7 +6,7 @@ import { Choices, confirm, Spinner } from '../../ui'
 import { send } from '../../control/common'
 import { usePrinter, useObject } from '../../../state/printer'
 import { fmtDateTime } from '../bed-soak-format'
-import { axesMapCommand, beltsCommand, compactAxesMap, shaperCommand, vibrationsCommand, vibrationsSpeedCount, type ResultEntry, type ShakeTuneStatus } from '../shaketune'
+import { axesMapCommand, beltsCommand, compactAxesMap, shaperCommand, sweepParams, vibrationsCommand, vibrationsSpeedCount, type ResultEntry, type ShakeTuneStatus } from '../shaketune'
 import type { LiveAccel } from './useLiveAccel'
 import type { FrameLoop } from './frame-loop'
 import { Meters } from './Meters'
@@ -219,12 +219,13 @@ function NumField({ label, value, onChange, unit, min, max, digits = 0, wide }: 
   )
 }
 
-export function toolCommand(tool: ToolId, o: ToolOptions): string {
+/** The tool's command, with the sweep's range and acceleration only where they differ from the printer's defaults. */
+export function toolCommand(tool: ToolId, o: ToolOptions, defaults: ToolOptions): string {
   switch (tool) {
     case 'input_shaper':
-      return shaperCommand({ axis: o.axis, freqStart: o.freqStart, freqEnd: o.freqEnd, accelPerHz: o.accelPerHz, maxSmoothing: null })
+      return shaperCommand({ axis: o.axis, ...sweepParams(o, defaults), maxSmoothing: null })
     case 'belts':
-      return beltsCommand({ freqStart: o.freqStart, freqEnd: o.freqEnd, accelPerHz: o.accelPerHz })
+      return beltsCommand(sweepParams(o, defaults))
     case 'vibrations':
       return vibrationsCommand({ size: o.size, minSpeed: o.minSpeed, maxSpeed: o.maxSpeed, speedIncrement: o.speedIncrement, accel: o.accel, zHeight: o.zHeight })
     case 'axes_map':
@@ -257,6 +258,7 @@ export function ToolInspector({
   status,
   progress,
   options,
+  defaults,
   setOptions,
   block,
   homed,
@@ -269,6 +271,7 @@ export function ToolInspector({
   status: ShakeTuneStatus
   progress: RunProgress | null
   options: ToolOptions
+  defaults: ToolOptions
   setOptions: (o: ToolOptions) => void
   block: string | null
   homed: boolean
@@ -293,7 +296,7 @@ export function ToolInspector({
     })
     if (!ok) return
     onRun(runPlan(tool, o))
-    send(`${homed ? '' : 'G28\n'}${toolCommand(tool, o)}`)
+    send(`${homed ? '' : 'G28\n'}${toolCommand(tool, o, defaults)}`)
   }
   const freqFields = (
     <div className="grid grid-cols-2 gap-2">
