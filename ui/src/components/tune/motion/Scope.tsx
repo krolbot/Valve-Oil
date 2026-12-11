@@ -8,6 +8,7 @@ import type { Plane } from './live-data'
 import { levelPower, type LivePeak } from './live-protocol'
 import { readPalette, SpectrumRenderer, TracesRenderer, WaterfallRenderer, type Palette } from './renderers'
 import { fmtPow, quieterSide } from './scales'
+import { HelpTip } from '../HelpTip'
 import { locale, t } from '../../../i18n'
 import { tr } from '../../../i18n/rich'
 
@@ -36,7 +37,7 @@ export function Scope({
   showResponse: boolean
   veil: ReactNode
 }) {
-  const [axes, setAxes] = useState<Record<Plane, boolean>>({ sum: true, x: true, y: true, z: false })
+  const [axes, setAxes] = useState<Record<Plane, boolean>>({ sum: false, x: true, y: true, z: false })
   const [peakHold, setPeakHold] = useState(false)
   const [frozen, setFrozen] = useState(false)
   const spectrum = useRef<HTMLCanvasElement>(null)
@@ -170,6 +171,7 @@ export function Scope({
     <div ref={screen} className="motion-screen">
       <div className="motion-toolbar">
         <span className={`motion-tag ${tagMuted ? 'muted' : ''}`}>{tag}</span>
+        <HelpTip topic="peaks" />
         <span className="motion-stat num">
           {chip && <span className="motion-chip">{chip}</span>}
           <span>

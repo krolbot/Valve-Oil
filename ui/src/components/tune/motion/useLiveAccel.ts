@@ -39,9 +39,13 @@ export type LiveAccel = {
 
 /**
  * `printing`: a print is printing or paused, which the live view waits out with its socket closed. `holding`: a hold
- * runs, which ends with its viewer, so hiding the page closes the socket at once.
+ * runs, which ends with its viewer, so hiding the page closes the socket at once. `shown`: the view is on screen; while
+ * it isn't, the socket stays closed.
  */
-export function useLiveAccel({ printing = false, holding = false }: { printing?: boolean; holding?: boolean } = {}, env?: () => LiveEnv): LiveAccel {
+export function useLiveAccel(
+  { printing = false, holding = false, shown = true }: { printing?: boolean; holding?: boolean; shown?: boolean } = {},
+  env?: () => LiveEnv,
+): LiveAccel {
   const data = useMemo(() => new LiveData(), [])
   const [state, setState] = useState<ConnectionState>('connecting')
   const [reason, setReason] = useState<string | null>(null)
@@ -51,7 +55,10 @@ export function useLiveAccel({ printing = false, holding = false }: { printing?:
   const makeEnv = useRef(env ?? browserLiveEnv)
   const printingNow = useRef(printing)
   printingNow.current = printing
-  const printBlock = () => (printingNow.current ? { state: 'printing' as const, reason: t('motion.veil.printing_reason') } : null)
+  const shownNow = useRef(shown)
+  shownNow.current = shown
+  const printBlock = () =>
+    printingNow.current ? { state: 'printing' as const, reason: t('motion.veil.printing_reason') } : !shownNow.current ? { state: 'hidden' as const, reason: null } : null
 
   useEffect(() => {
     const c = new LiveConnection(makeEnv.current(), {
@@ -80,7 +87,7 @@ export function useLiveAccel({ printing = false, holding = false }: { printing?:
 
   useEffect(() => {
     conn.current?.block(printBlock())
-  }, [printing])
+  }, [printing, shown])
 
   useEffect(() => {
     if (conn.current) conn.current.hideAtOnce = holding

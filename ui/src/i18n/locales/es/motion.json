@@ -49,7 +49,6 @@
     "tap_armed": "Golpea el cabezal",
     "tap_recording": "Grabando",
     "tap_none": "No se detectó ningún golpe",
-    "peaks": "Picos",
     "no_peaks": "Sin picos",
     "rms_unit": "mm/s² RMS",
     "hold_title": "Agitar {{axis}}",
@@ -79,11 +78,11 @@
     "confirm_title": "Ejecutar {{tool}}",
     "confirm_empty": "Vacía la cama primero. Retira cualquier impresión y todo lo suelto.",
     "calibrate": "Calibrar",
-    "run": "Ejecutar"
+    "run": "Ejecutar",
+    "advanced": "Avanzado"
   },
   "saved": {
-    "title": "Guardado",
-    "pending": "{{type}} {{freq}} Hz espera a Save config"
+    "title": "Guardado"
   },
   "rail": {
     "stronger": "{{belt}} más fuerte",
@@ -108,6 +107,35 @@
     "stronger": "Correa {{belt}} más fuerte",
     "range_hz": "{{from}}–{{to}} Hz",
     "no_motion": "No se vio movimiento",
-    "from_gravity": "tomado de la gravedad"
+    "from_gravity": "tomado de la gravedad",
+    "run": "{{time}} · {{axes}}",
+    "axes_both": "Ejes X e Y",
+    "axis_label": "Eje {{axis}}"
+  },
+  "shaper": {
+    "value": "{{type}} {{freq}} Hz",
+    "in_use": "En uso",
+    "not_saved": "sin guardar",
+    "done": "Tu impresora usa estos shapers, guardados en printer.cfg. No hay nada más que hacer.",
+    "unsaved": "Tu impresora usa estos shapers, pero aún no están guardados en printer.cfg.",
+    "save": "Guardar",
+    "not_used": "Tu impresora no usa los shapers de esta calibración. Elige uno para cada eje abajo para usarlo.",
+    "details": "Detalles",
+    "low_hint": "paredes más limpias",
+    "perf_hint": "impresión más rápida, algo más de ringing",
+    "resonance": "resonancia {{freq}} Hz",
+    "damping": "amortiguación {{zeta}}",
+    "recommended": "Recomendado",
+    "max_accel": "hasta {{accel}} mm/s²",
+    "in_use_badge": "En uso",
+    "use": "Usar",
+    "now_using": "Ahora usa {{value}}"
+  },
+  "empty": {
+    "input_shaper": "Aún no hay calibración. Calibrar mide X e Y, y luego usa y guarda el mejor shaper para cada uno.",
+    "belts": "Aún no hay comparación de correas. Ejecútala para comparar cómo responden las dos correas.",
+    "vibrations": "Aún no hay perfil de vibraciones. Ejecútalo después del input shaper para encontrar las velocidades más suaves.",
+    "axes_map": "Aún no hay mapa de ejes. Ejecútalo después de cambiar la placa del cabezal o el acelerómetro.",
+    "phase": "Calibra para medir la ondulación de cada motor y activar la corrección. Su informe aparece aquí."
   }
 }

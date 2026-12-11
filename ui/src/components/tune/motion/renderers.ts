@@ -269,13 +269,15 @@ export class SpectrumRenderer {
     }
     ctx.restore()
 
-    // peak markers, on the drawn sum near each peak
+    // peak markers, on the highest drawn line near each peak (the sum when nothing is drawn)
+    const drawn = (['sum', 'x', 'y', 'z'] as const).filter((k) => o.axes[k]).map((k) => data.shown[k])
+    const lines = drawn.length ? drawn : [sum]
     const marks = o.peaks
       .filter((p) => p.freq >= o.fmin && p.freq <= o.fmax)
       .map((p) => {
         const c = Math.round(p.freq / bw)
         let best = -Infinity
-        for (let i = Math.max(0, c - 2); i <= Math.min(n - 1, c + 2); i++) best = Math.max(best, sum[i])
+        for (const line of lines) for (let i = Math.max(0, c - 2); i <= Math.min(n - 1, c + 2); i++) best = Math.max(best, line[i])
         return { x: X(p.freq), y: Y(best), text: peakText(p.freq) }
       })
     ctx.font = `700 11px ${FONT}`

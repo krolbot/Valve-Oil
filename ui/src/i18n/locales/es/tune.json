@@ -358,15 +358,10 @@
     "delete_body": "¿Eliminar {{name}}? No se puede recuperar.",
     "console_output": "Salida de la consola",
     "psd_sum": "Combinada",
-    "apply_title": "Usar este shaper en {{axis}}",
-    "apply_body": "Klipper usa {{type}} a {{freq}} Hz en {{axis}} de inmediato. Guardar configuración lo conserva en printer.cfg.",
-    "apply": "Usarlo",
-    "apply_shaper": "Usar {{type}} {{freq}} Hz en {{axis}}",
     "for_performance": "Para rendimiento",
     "for_low_vibrations": "Para pocas vibraciones",
     "best_shaper": "Mejor shaper",
     "damping_ratio": "Razón de amortiguamiento",
-    "main_resonance": "Resonancia principal",
     "chart_spectrum": "Respuesta en frecuencia de {{axis}}",
     "recommended_only": "Shapers recomendados",
     "all_shapers": "Todos los shapers",
@@ -462,13 +457,13 @@
     },
     "peaks": {
       "title": "Picos y prueba de golpe",
-      "what": "Las resonancias más fuertes ahora, cada una con su eje y su factor de amortiguación ζ. Un ζ menor significa que la vibración dura más.",
+      "what": "El espectro marca las resonancias más fuertes de este momento con su frecuencia.",
       "use": "La prueba de golpe lista las resonancias de un solo golpe, sin mover nada. Iníciala y golpea el cabezal con firmeza una vez. Sus picos principales deberían parecerse a los del modelador de entrada, y un pico bajo nuevo tras un cambio indica que algo se aflojó."
     },
     "input_shaper": {
       "title": "Modelador de entrada",
       "what": "Recorre X e Y por un rango de frecuencias, encuentra dónde resuena la impresora y elige el modelador que lo cancela con el menor suavizado.",
-      "use": "Aplica el modelador recomendado y guarda la configuración. Rendimiento permite aceleraciones más altas y Bajas vibraciones da las paredes más limpias. Repítelo tras cambiar el cabezal, las correas o algo atornillado a ellos."
+      "use": "Calibrar usa el shaper de bajas vibraciones en cada eje y lo guarda en printer.cfg, así que no hay nada más que hacer. Bajas vibraciones da las paredes más limpias. Elige rendimiento para permitir aceleraciones más altas, con algo más de ringing. Vuelve a ejecutarlo después de cambiar el cabezal, las correas o algo atornillado a ellos."
     },
     "belts": {
       "title": "Correas",
@@ -541,7 +536,6 @@
     "no_reports": "Aún no hay informes.",
     "kind_calibration": "Calibración",
     "kind_verify": "Verificación",
-    "open": "Abrir",
     "open_named": "Abrir {{name}}",
     "download_named": "Descargar {{name}}",
     "delete_named": "Eliminar {{name}}",

@@ -247,10 +247,25 @@ class TestReactor(Reactor):
                 timer.waketime = timer.callback(self.now)
 
 
+class ShaperParams:
+    """Klipper's InputShaperParams: its status holds the frequency and damping as text."""
+
+    def __init__(self, shaper_type, freq, damping):
+        self.values = {"shaper_type": shaper_type, "shaper_freq": "%.3f" % freq, "damping_ratio": "%.6f" % damping}
+
+    def get_status(self):
+        return dict(self.values)
+
+
 class InputShaper:
     def __init__(self):
         self.enabled = True
         self.calls = []
+        self.shapers = [types.SimpleNamespace(axis="x", params=ShaperParams("mzv", 57.6, .038)),
+                        types.SimpleNamespace(axis="y", params=ShaperParams("zv", 47.8, .077))]
+
+    def get_shapers(self):
+        return self.shapers
 
     def disable_shaping(self):
         self.enabled = False
@@ -283,6 +298,7 @@ class Process:
         self.returncode = None
         self.polls = 0
         self.behaviour = printer.analyzer
+        self.data = printer.result_data
         self.killed = False
         printer.analyses.append(argv)
         capture = Path(argv[3])
@@ -300,7 +316,7 @@ class Process:
             else:
                 Path(self.argv[4]).write_text(json.dumps({
                     "format": "vo-shaketune-result", "version": 1, "summary": ["Recommended shaper: mzv @ 52.4 Hz"],
-                    "warnings": [], "data": {}}), encoding="utf-8")
+                    "warnings": [], "data": self.data(Path(self.argv[4]).name)}), encoding="utf-8")
                 self.returncode = 0
         return self.returncode
 
@@ -360,6 +376,7 @@ class Printer:
         self.commands = {}
         self.handlers = {}
         self.analyzer = "ok"
+        self.result_data = lambda name: {}
         self.analyses = []
         self.captures = []
         self.processes = []
@@ -677,13 +694,64 @@ class ShakeTuneToolsTest(unittest.TestCase):
 
     def test_apply_offers_the_shaper_for_saving(self) -> None:
         printer = Printer()
-        printer.run("VO_SHAKETUNE_APPLY", AXIS="y", SHAPER="MZV", FREQ=48.25, DAMPING=.08)
+        gcmd = printer.run("VO_SHAKETUNE_APPLY", AXIS="y", SHAPER="MZV", FREQ=48.25, DAMPING=.08)
         self.assertEqual(printer.scripts, ["SET_INPUT_SHAPER SHAPER_TYPE_Y=mzv SHAPER_FREQ_Y=48.2 DAMPING_RATIO_Y=0.080"])
         self.assertEqual(printer.configfile.saved, {("input_shaper", "shaper_type_y"): "mzv",
                                                     ("input_shaper", "shaper_freq_y"): "48.2",
                                                     ("input_shaper", "damping_ratio_y"): "0.080"})
+        self.assertIn("SAVE_CONFIG saves it to printer.cfg.", gcmd.messages)
         with self.assertRaisesRegex(CommandError, "SHAPER must be one of"):
             printer.run("VO_SHAKETUNE_APPLY", AXIS="x", SHAPER="bogus", FREQ=40)
+
+    def test_apply_with_save_saves_without_a_restart(self) -> None:
+        printer = Printer(objects={"vo_background_save_config": object()})
+        printer.run("VO_SHAKETUNE_APPLY", AXIS="x", SHAPER="ei", FREQ=60, SAVE=1)
+        self.assertEqual(printer.scripts, ["SET_INPUT_SHAPER SHAPER_TYPE_X=ei SHAPER_FREQ_X=60.0", "SAVE_CONFIG RESTART=0"])
+        # Klipper's own SAVE_CONFIG ignores RESTART and would restart Klipper, so without Valve Oil's it isn't run.
+        printer = Printer()
+        gcmd = printer.run("VO_SHAKETUNE_APPLY", AXIS="x", SHAPER="ei", FREQ=60, SAVE=1)
+        self.assertEqual(printer.scripts, ["SET_INPUT_SHAPER SHAPER_TYPE_X=ei SHAPER_FREQ_X=60.0"])
+        self.assertIn("SAVE_CONFIG saves it to printer.cfg.", gcmd.messages)
+
+    def test_calibration_uses_and_saves_the_low_vibrations_shapers(self) -> None:
+        def data(name):
+            if name.endswith("-x.json"):
+                return {"axis": "x", "zeta": .041, "recommended": [{"role": "performance", "type": "zv", "freq": 61.2},
+                                                                   {"role": "low_vibrations", "type": "mzv", "freq": 57.6}]}
+            return {"axis": "y", "zeta": .077, "recommended": [{"role": "best", "type": "ei", "freq": 48.4}]}
+        printer = Printer(objects={"vo_background_save_config": object()})
+        printer.result_data = data
+        gcmd = printer.run("AXES_SHAPER_CALIBRATION", FREQ_START=5, FREQ_END=12)
+        self.assertEqual(printer.scripts[-3:], ["SET_INPUT_SHAPER SHAPER_TYPE_X=mzv SHAPER_FREQ_X=57.6 DAMPING_RATIO_X=0.041",
+                                                "SET_INPUT_SHAPER SHAPER_TYPE_Y=ei SHAPER_FREQ_Y=48.4 DAMPING_RATIO_Y=0.077",
+                                                "SAVE_CONFIG RESTART=0"])
+        self.assertIn("Saved to printer.cfg.", gcmd.messages)
+        # Both axes of the run share its time stamp.
+        names = printer.files("input_shaper")
+        self.assertEqual(len(names), 2)
+        self.assertEqual(names[0][:-len("-x.json")], names[1][:-len("-y.json")])
+        self.assertEqual(printer.module.analyzed, {})
+        self.assert_restored(printer)
+
+    def test_calibration_with_apply_0_changes_no_shaper(self) -> None:
+        printer = Printer(objects={"vo_background_save_config": object()})
+        printer.result_data = lambda name: {"axis": name[-6], "recommended": [{"role": "best", "type": "mzv", "freq": 50}]}
+        printer.run("AXES_SHAPER_CALIBRATION", FREQ_START=5, FREQ_END=12, APPLY=0)
+        self.assertFalse([s for s in printer.scripts if s.startswith(("SET_INPUT_SHAPER", "SAVE_CONFIG"))])
+        self.assertEqual(printer.configfile.saved, {})
+
+    def test_calibration_without_a_recommendation_saves_nothing(self) -> None:
+        printer = Printer(objects={"vo_background_save_config": object()})
+        gcmd = printer.run("AXES_SHAPER_CALIBRATION", AXIS="X", FREQ_START=5, FREQ_END=12)
+        self.assertFalse([s for s in printer.scripts if s.startswith(("SET_INPUT_SHAPER", "SAVE_CONFIG"))])
+        self.assertTrue(any("No shaper to use for" in m for m in gcmd.messages))
+
+    def test_status_names_the_shaper_each_axis_uses(self) -> None:
+        printer = Printer()
+        self.assertEqual(printer.module.get_status(0.)["shapers"], {"x": {"type": "mzv", "freq": 57.6, "damping": .038},
+                                                                     "y": {"type": "zv", "freq": 47.8, "damping": .077}})
+        printer.objects.pop("input_shaper")
+        self.assertEqual(printer.module.get_status(0.)["shapers"], {})
 
 
 NAN = float("nan")
