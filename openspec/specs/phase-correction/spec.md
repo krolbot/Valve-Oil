@@ -114,7 +114,7 @@ While calibrating or verifying, Klipper's process SHALL hold no accelerometer sa
 - **THEN** Klipper's memory doesn't grow with the samples recorded, and its main loop isn't held by the analysis
 
 ### Requirement: Phase correction in Valve Oil UI
-Tune → Motion SHALL show a Phase correction card when phase correction is configured. It SHALL show each motor's correction state and why a motor isn't corrected, switch the correction on and off, start calibration and verification after a confirmation naming the moves and duration, stop a running measurement, and restore the previous profile. Its actions SHALL be disabled while the printer prints or is busy.
+Tune → Motion SHALL show a Phase correction card when phase correction is configured and the printer's X and Y motors have one of the two kinds of driver it can use. It SHALL show each motor's correction state and why a motor isn't corrected, switch the correction on and off, start calibration and verification after a confirmation naming the moves and duration, stop a running measurement, and restore the previous profile. Its actions SHALL be disabled while the printer prints or is busy.
 
 #### Scenario: Operator calibrates from the card
 - **WHEN** the operator starts a calibration from the card and confirms
@@ -122,8 +122,12 @@ Tune → Motion SHALL show a Phase correction card when phase correction is conf
 - **AND** when it ends, the new calibration report opens
 
 #### Scenario: Unavailable printer
-- **WHEN** phase correction is unavailable on the printer
+- **WHEN** phase correction is unavailable on a printer whose X and Y drivers it can use, such as under QIDI's Klipper
 - **THEN** the card shows the reason and offers no action
+
+#### Scenario: Printer without drivers it can use
+- **WHEN** the printer's X or Y motor has neither kind of driver (Smart 5)
+- **THEN** Tune → Motion shows no Phase correction card
 
 ### Requirement: Past phase correction reports
 The card SHALL list past calibration and verification reports newest first, with open, download and delete.

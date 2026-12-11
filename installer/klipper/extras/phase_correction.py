@@ -665,6 +665,10 @@ class PhaseCorrection:
         self.chip_name = self.chip = None
         self.available = False
         self.reason = "Klipper hasn't started yet."
+        # False when the printer's X/Y motors can never be corrected, as on
+        # the Smart 5, whose drivers have no angle to read. Valve Oil UI then
+        # shows no Phase correction card.
+        self.supported = True
         self.ready = False
         self.enabled = False
         self.profile = None
@@ -759,6 +763,7 @@ class PhaseCorrection:
         progress = self.run_state["progress"]
         self.status = {
             "available": self.available,
+            "supported": self.supported,
             "reason": None if self.available else self.reason,
             "enabled": self.enabled,
             "phase": self.run_state["phase"],
@@ -815,6 +820,7 @@ class PhaseCorrection:
         steppers = {s.get_name(): s for s in kin.get_steppers()}
         for name in self.names:
             if name not in steppers:
+                self.supported = False
                 raise SessionError("This printer has no %s." % (name,))
         motors = []
         for name in self.names:
@@ -834,6 +840,7 @@ class PhaseCorrection:
             if source is None:
                 source = self._closed_loop_source(name, steppers[name])
             if source is None:
+                self.supported = False
                 raise SessionError(
                     "%s's driver has no microstep counter Klipper can read;"
                     " phase correction needs Trinamic drivers, or the Max 4's"

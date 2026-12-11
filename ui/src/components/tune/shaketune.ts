@@ -96,8 +96,9 @@ export function resultTool(path: string): ShakeTuneTool | null {
 
 // ---------------------------------------------------------------- commands
 
-export type ShaperOptions = { axis: 'all' | 'x' | 'y'; freqStart: number; freqEnd: number; accelPerHz: number | null; maxSmoothing: number | null }
-export type BeltsOptions = { freqStart: number; freqEnd: number; accelPerHz: number | null }
+export type ShaperOptions = { axis: 'all' | 'x' | 'y'; freqStart: number | null; freqEnd: number | null; accelPerHz: number | null; maxSmoothing: number | null }
+export type BeltsOptions = { freqStart: number | null; freqEnd: number | null; accelPerHz: number | null }
+export type SweepRange = { freqStart: number; freqEnd: number; accelPerHz: number }
 export type VibrationsOptions = { size: number; minSpeed: number; maxSpeed: number; speedIncrement: number; accel: number; zHeight: number }
 export type AxesMapOptions = { speed: number; accel: number; zHeight: number }
 export type StaticOptions = { axis: 'x' | 'y' | 'a' | 'b'; frequency: number; duration: number; accelPerHz: number | null }
@@ -106,6 +107,16 @@ const opt = (name: string, v: number | null | undefined) => (v == null || !Numbe
 
 export const shaperCommand = (o: ShaperOptions) =>
   `AXES_SHAPER_CALIBRATION AXIS=${o.axis.toUpperCase()}${opt('FREQ_START', o.freqStart)}${opt('FREQ_END', o.freqEnd)}${opt('ACCEL_PER_HZ', o.accelPerHz)}${opt('MAX_SMOOTHING', o.maxSmoothing)}`
+
+/**
+ * The range and acceleration a sweep sends, without the values left at the printer's [resonance_tester]. Shake&Tune
+ * lowers ACCEL_PER_HZ to fit the printer's acceleration limits only when none of them was given, and refuses a test
+ * the operator's own values don't fit.
+ */
+export function sweepParams(o: SweepRange, defaults: SweepRange): BeltsOptions {
+  const changed = (k: keyof SweepRange) => (o[k] === defaults[k] ? null : o[k])
+  return { freqStart: changed('freqStart'), freqEnd: changed('freqEnd'), accelPerHz: changed('accelPerHz') }
+}
 
 export const beltsCommand = (o: BeltsOptions) => `COMPARE_BELTS_RESPONSES${opt('FREQ_START', o.freqStart)}${opt('FREQ_END', o.freqEnd)}${opt('ACCEL_PER_HZ', o.accelPerHz)}`
 

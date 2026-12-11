@@ -16,6 +16,7 @@ import {
   resultTool,
   shakeTuneStatus,
   shaperCommand,
+  sweepParams,
   staticCommand,
   transpose,
   vibrationsCommand,
@@ -27,6 +28,13 @@ describe('commands', () => {
     expect(shaperCommand({ axis: 'all', freqStart: 5, freqEnd: 133.33, accelPerHz: 150, maxSmoothing: null })).toBe('AXES_SHAPER_CALIBRATION AXIS=ALL FREQ_START=5 FREQ_END=133.33 ACCEL_PER_HZ=150')
     expect(shaperCommand({ axis: 'y', freqStart: 5, freqEnd: 100, accelPerHz: null, maxSmoothing: 0.2 })).toBe('AXES_SHAPER_CALIBRATION AXIS=Y FREQ_START=5 FREQ_END=100 MAX_SMOOTHING=0.2')
     expect(beltsCommand({ freqStart: 5, freqEnd: 133.33, accelPerHz: 150 })).toBe('COMPARE_BELTS_RESPONSES FREQ_START=5 FREQ_END=133.33 ACCEL_PER_HZ=150')
+  })
+
+  it("leaves out the sweep values still at the printer's defaults, so Shake&Tune can fit the acceleration", () => {
+    const defaults = { freqStart: 5, freqEnd: 135, accelPerHz: 150 }
+    expect(shaperCommand({ axis: 'all', ...sweepParams(defaults, defaults), maxSmoothing: null })).toBe('AXES_SHAPER_CALIBRATION AXIS=ALL')
+    expect(beltsCommand(sweepParams({ ...defaults, freqEnd: 100 }, defaults))).toBe('COMPARE_BELTS_RESPONSES FREQ_END=100')
+    expect(beltsCommand(sweepParams({ freqStart: 10, freqEnd: 135, accelPerHz: 90 }, defaults))).toBe('COMPARE_BELTS_RESPONSES FREQ_START=10 ACCEL_PER_HZ=90')
     expect(vibrationsCommand({ size: 100, minSpeed: 2, maxSpeed: 200, speedIncrement: 2, accel: 3000.4, zHeight: 20 })).toBe('CREATE_VIBRATIONS_PROFILE SIZE=100 MIN_SPEED=2 MAX_SPEED=200 SPEED_INCREMENT=2 ACCEL=3000 Z_HEIGHT=20')
     expect(axesMapCommand({ speed: 80, accel: 1500, zHeight: 20 })).toBe('AXES_MAP_CALIBRATION SPEED=80 ACCEL=1500 Z_HEIGHT=20')
     expect(staticCommand({ axis: 'a', frequency: 25.5, duration: 30, accelPerHz: null })).toBe('EXCITATE_AXIS_AT_FREQ AXIS=A FREQUENCY=25.5 DURATION=30')
