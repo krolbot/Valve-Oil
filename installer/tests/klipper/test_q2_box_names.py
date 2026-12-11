@@ -16,7 +16,6 @@ image is not what the Box reports.
 from __future__ import annotations
 
 import json
-import sys
 import types
 import unittest
 from pathlib import Path
@@ -25,8 +24,13 @@ from installer.tests.klipper.test_box_monitors import box_chip_sensors
 from installer.tests.klipper_fakes import load_extra
 
 
-# Klipper's greenlet, which only names the running command here.
-sys.modules.setdefault("greenlet", types.SimpleNamespace(getcurrent=lambda: None))
+# Klipper's greenlet, which only names the running command here. Given to each module as it loads, so the real one
+# stays in sys.modules for other test modules in the same process.
+GREENLET = types.SimpleNamespace(getcurrent=lambda: None)
+
+
+def load_box_extra(name):
+    return load_extra(name, stand_ins={"greenlet": GREENLET})
 
 ROOT = Path(__file__).resolve().parents[3]
 EXTRAS = ROOT / "installer" / "klipper" / "extras"
@@ -230,8 +234,8 @@ class Q2BoxNamesTest(unittest.TestCase):
         self.assertEqual(set(leaves(Q2["standby_status"])), {None})
 
     def test_box_objects_match_the_names_modules_look_for(self) -> None:
-        motion = load_extra("box_feed_motion")
-        heater_refresh = load_extra("box_heater_refresh")
+        motion = load_box_extra("box_feed_motion")
+        heater_refresh = load_box_extra("box_heater_refresh")
         objects = Q2["objects"]
         sensors = box_chip_sensors(*(name for name in objects if name == "mcu" or name.startswith("mcu ")))
         self.assertEqual({name: options["sensor_mcu"] for name, options in sensors.items()},
@@ -250,19 +254,19 @@ class Q2BoxNamesTest(unittest.TestCase):
         self.assertNotIn(Q2_SHA256["box_stepper.so"], motion.KNOWN_BUILDS)
 
     def test_box_watch_has_no_auto_feed_or_feed_motion_to_watch_on_the_q2(self) -> None:
-        watch = load_extra("box_watch")
+        watch = load_box_extra("box_watch")
         # The Q2 has no box_autofeed, so auto-feed aborts and arms aren't watched there.
         self.assertNotIn("box_autofeed", Q2["objects"])
         self.assertEqual({method for method, _ in watch.FEED_MOTION},
                          {name.rsplit(".", 1)[-1] for name in HOOKS["box_watch"]["missing"]})
 
     def test_box_circulation_finds_both_fans_of_the_q2_box(self) -> None:
-        circulation = load_extra("box_circulation")
+        circulation = load_box_extra("box_circulation")
         self.assertEqual([name for name in Q2["objects"] if circulation.BOX_FAN.match(name)],
                          ["box_heater_fan heater_fan_a_box1", "box_heater_fan heater_fan_b_box1"])
 
     def test_box_heat_takes_the_q2_drying_commands(self) -> None:
-        heat = load_extra("box_heat")
+        heat = load_box_extra("box_heat")
         commands = {method[4:] for classes in Q2["methods"].values() for methods in classes.values()
                     for method in methods if method.startswith("cmd_")}
         # This build has BOX_START_DRYING and BOX_STOP_DRYING, not the Max 4 01.01.06 pair.
@@ -291,7 +295,7 @@ class Q2BoxNamesTest(unittest.TestCase):
                 self.assertIn(name, heat.KEEP_COMMANDS)
 
     def test_box_humidity_wraps_the_q2_print_start_and_tool_change(self) -> None:
-        humidity = load_extra("box_humidity")
+        humidity = load_box_extra("box_humidity")
         for name, _ in humidity.TOOL_COMMANDS:
             with self.subTest(command=name):
                 self.assertTrue(has_method("multi_color_controller.MultiColorController.cmd_" + name))
@@ -312,11 +316,11 @@ class Q2BoxNamesTest(unittest.TestCase):
                 self.assertRegex(Q2_SHA256[name], r"\A[0-9a-f]{64}\Z")
 
     def test_q2_controller_build_gets_the_external_wipe_fix(self) -> None:
-        recovery = load_extra("box_flow_recovery")
+        recovery = load_box_extra("box_flow_recovery")
         self.assertIn(Q2_SHA256["multi_color_controller.so"], recovery.EXTERNAL_WIPE_FALSE_BUILDS)
 
     def test_box_feed_motion_leaves_the_q2_stepper_build_alone(self) -> None:
-        motion = load_extra("box_feed_motion")
+        motion = load_box_extra("box_feed_motion")
         self.assertNotIn(Q2_SHA256["box_stepper.so"], motion.KNOWN_BUILDS)
 
     def test_q2_chelper_library_is_the_reviewed_build(self) -> None:
