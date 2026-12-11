@@ -1692,7 +1692,7 @@ def _end_succeeded(ctx: _Run, status_run) -> int:
     notes.append((ctx.record.get("calibration_result") or {}).get("summary", ""))
     # The install's host changes that need a reboot get it here, whoever follows the update: a session may have
     # ended, and an automatic update has none.
-    rebooting = schedule_reboot_after_firmware_update(ctx.paths, password=ctx.password, run=ctx.run,
+    rebooting = schedule_reboot_after_firmware_update(ctx.paths, run=ctx.run,
                                                       reporter=ctx.reporter, environ=ctx.environ)
     if rebooting:
         notes.append("The printer restarts in a few seconds, once it is idle.")

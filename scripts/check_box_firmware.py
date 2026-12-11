@@ -6,7 +6,8 @@ manifest regions, the patched data dictionary served by `identify` (run in
 emulation) differs from stock only in its version and FM17550 commands, and
 the fm17550_select and fm17550_transceive handlers run in emulation against
 modelled NTAG and MIFARE Classic tags (QIDI's reader routines stubbed at their
-entry points).
+entry points), and QIDI's reader exchange runs in emulation against a modelled
+reader: unchanged while the reader answers, bounded at 200 ms when it doesn't.
 
 --bootloader-backup: runs the transfer tool against the captured bootloader's
 own code (USB stack, delays, PLL setup, and the final jump or reset stubbed;
@@ -356,6 +357,106 @@ class Reader:
 SELECT_HANDLER, TRANSCEIVE_HANDLER = 0x0800B228, 0x08009990
 
 
+READER_WAIT_LIMIT = 16_800_000  # 200 ms of DWT->CYCCNT at 84 MHz
+CYCCNT, CYCLES_PER_TRANSFER = 0xE0001004, 2_000  # a register access is two 1-byte SPI transfers
+
+
+class ReaderChip:
+    """QIDI's fm_execute (0x0800a970) run from the image against a modelled FM17550 on SPI, with DWT->CYCCNT
+    advancing on every transfer. ComIrqReg answers 0 until ANSWER_AFTER cycles have passed, then the bits of
+    ANSWER; FIFOLevelReg and the FIFO then hand over REPLY."""
+
+    def __init__(self, image: bytes, answer=None, answer_after=0, reply=b"", start=0):
+        self.answer, self.answer_after, self.reply, self.clock = answer, answer_after, bytearray(reply), start
+        self.start, self.pending, self.writes = start, None, []
+        self.uc = uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        uc.mem_map(0x08000000, 0x40000)
+        uc.mem_write(BASE, image)
+        uc.mem_map(0x20000000, 0x10000)
+        uc.mem_map(CYCCNT & ~0xFFF, 0x1000)
+        uc.mem_write(READER + 0x10, struct.pack("<I", SPI))
+        uc.hook_add(UC_HOOK_CODE, self._code, begin=SPI_TRANSFER, end=SPI_TRANSFER + 1)
+        uc.hook_add(UC_HOOK_CODE, self._done, begin=RETURN, end=RETURN + 1)
+        self._tick(0)
+
+    def _tick(self, cycles):
+        self.clock += cycles
+        self.uc.mem_write(CYCCNT, struct.pack("<I", self.clock & 0xFFFFFFFF))
+
+    def _register(self, reg):
+        answered = self.answer is not None and self.clock - self.start >= self.answer_after
+        if reg == 0x04:  # ComIrqReg
+            return self.answer if answered else 0
+        if reg == 0x0A:  # FIFOLevelReg
+            return len(self.reply) if answered else 0
+        if reg == 0x09:  # FIFODataReg
+            return self.reply.pop(0) if self.reply else 0
+        return 0
+
+    def _code(self, uc, address, size, user):
+        _spi, receive, length, buffer = (uc.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+                                                                     UC_ARM_REG_R3))
+        data = bytearray(uc.mem_read(buffer, length))
+        self._tick(CYCLES_PER_TRANSFER // 2)
+        if receive:
+            value = self._register(self.pending) if self.pending is not None else 0
+            self.pending = (data[0] >> 1) & 0x3F if data[0] & 0x80 else None
+            uc.mem_write(buffer, bytes([value] * length))
+        else:
+            self.writes.append(bytes(data))
+            self.pending = None
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def _done(self, uc, address, size, user):
+        uc.emu_stop()
+
+    def execute(self, command, frame):
+        """Error flags, received bytes and bit count; None while the exchange is still waiting."""
+        uc = self.uc
+        sp, rx, bits = 0x2000E000, 0x20004000, 0x20004100
+        uc.mem_write(FRAME, frame)
+        uc.mem_write(rx, bytes(64))
+        uc.mem_write(bits, struct.pack("<i", -1))
+        uc.mem_write(sp, struct.pack("<II", rx, bits))
+        for register, value in ((UC_ARM_REG_R0, READER), (UC_ARM_REG_R1, command), (UC_ARM_REG_R2, FRAME),
+                                (UC_ARM_REG_R3, len(frame)), (UC_ARM_REG_SP, sp), (UC_ARM_REG_LR, RETURN | 1),
+                                (UC_ARM_REG_PC, FM_EXECUTE | 1)):
+            uc.reg_write(register, value)
+        uc.emu_start(FM_EXECUTE | 1, RETURN, count=3_000_000)
+        if uc.reg_read(UC_ARM_REG_PC) & ~1 != RETURN:
+            return None
+        count, = struct.unpack("<i", uc.mem_read(bits, 4))
+        return uc.reg_read(UC_ARM_REG_R0), bytes(uc.mem_read(rx, (count + 7) // 8)), count
+
+
+def check_reader_wait(stock: bytes, patched: bytes) -> None:
+    def both(**chip):
+        results = []
+        for image in (stock, patched):
+            reader = ReaderChip(image, **chip)
+            results.append((reader.execute(0x0C, b"\x30\x04"), reader.writes))
+        return results
+
+    for when in (0, READER_WAIT_LIMIT * 3 // 4):
+        for answer, reply in ((0x20 | 0x04, bytes(range(16))), (0x01, b"")):
+            (stock_result, stock_writes), (patched_result, patched_writes) = both(
+                answer=answer, answer_after=when, reply=reply)
+            require(stock_result is not None and stock_result == patched_result and stock_writes == patched_writes,
+                    f"reader exchange answered after {when} cycles differs from stock: {stock_result} {patched_result}")
+            if answer & 0x20:
+                require(patched_result[1:] == (reply, 128), f"reader reply not received: {patched_result}")
+    require(ReaderChip(stock).execute(0x0C, b"\x30\x04") is None, "stock reader exchange returned from a silent reader")
+    for command, frame in ((0x0C, b"\x30\x04"), (0x0E, b"\x60\x04" + bytes(10))):
+        for start in (0, 0x100000000 - READER_WAIT_LIMIT // 2):
+            reader = ReaderChip(patched, start=start)
+            result = reader.execute(command, frame)
+            elapsed = reader.clock - start
+            require(result == (0x20, b"", 0), f"silent reader: exchange {command:#x} returned {result}")
+            require(READER_WAIT_LIMIT < elapsed <= READER_WAIT_LIMIT + 16 * CYCLES_PER_TRANSFER,  # one pass and the ending
+                    f"silent reader: exchange {command:#x} ended after {elapsed} cycles")
+    print("rfid: reader exchange unchanged while the reader answers, ends after 200 ms when it doesn't OK")
+
+
 def check_rfid(patched: bytes) -> None:
     def table(number):
         return struct.unpack_from("<HBBB3xII", patched, COMMAND_TABLE + 16 * number - BASE)
@@ -649,6 +750,7 @@ def main() -> int:
         stock = args.stock_image.read_bytes()
         patched = check_image(stock, manifest)
         check_rfid(patched)
+        check_reader_wait(stock, patched)
         if args.bootloader_backup:
             boot = args.bootloader_backup.read_bytes()
             require(tool.digest(boot) in BOOTLOADER_HOOKS, "bootloader backup is not an admitted build")
