@@ -719,6 +719,7 @@ impl App {
                 self.time_zone_press();
                 self.timelapse_press();
                 self.screen_press();
+                qbox::press(&mut self.view, &self.state, x, y);
                 self.dirty = true;
                 self.files_drag_end();
             }
@@ -747,6 +748,7 @@ impl App {
                 self.time_zone_drag(from, to);
                 self.timelapse_drag(from, to);
                 self.screen_drag(from, to);
+                self.box_drag(from, to);
                 if self.pressed.take().is_some() {
                     self.dirty = true;
                 }
@@ -767,6 +769,14 @@ impl App {
                 self.files_drag_end();
             }
         }
+    }
+
+    /// Dragging the Box filament page's Same as or In use strip, or its Brand or Filament list, scrolls only the one
+    /// the finger went down in.
+    fn box_drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        let ui =
+            crate::ui::frame::Ui::new(&self.renderer.fonts, &self.look.theme, None).language(self.state.language());
+        self.dirty |= qbox::drag(&mut self.view, &ui, &self.state, from, to);
     }
 
     /// Carries out what a touch asked for, with VO UI's commands and confirmations.
@@ -1706,5 +1716,106 @@ mod tests {
         let lines: Vec<String> = control_lines(&dir).take(10).collect();
         std::fs::remove_file(&dir).unwrap();
         assert_eq!(lines, ["standby", "tap 1 2"]);
+    }
+
+    fn box_app(fixture: &str) -> App {
+        let mut app = app();
+        let (state, view) = crate::fixture::load(&Path::new("tests/fixtures").join(fixture)).unwrap();
+        app.state = state;
+        app.view = view;
+        app
+    }
+
+    fn box_edit(app: &App) -> &qbox::Edit {
+        match &app.view.qbox.page {
+            qbox::Page::Edit(e) => e,
+            page => panic!("no filament page: {page:?}"),
+        }
+    }
+
+    fn box_drag(app: &mut App, from: (f32, f32), to: (f32, f32)) {
+        app.draw(Instant::now());
+        app.gesture(Gesture::Press(from.0, from.1));
+        app.gesture(Gesture::Drag { from, to });
+        app.gesture(Gesture::Release);
+        app.draw(Instant::now());
+    }
+
+    fn offered(app: &App, action: BoxAction) -> Option<Rect> {
+        let action = Action::Box(action);
+        app.hits.iter().find(|(_, a)| *a == action).map(|(r, _)| *r)
+    }
+
+    #[test]
+    fn box_same_as_drags_sideways_and_picks_nothing() {
+        let mut app = box_app("box-slot-edit-four-boxes.json");
+        if let qbox::Page::Edit(e) = &mut app.view.qbox.page {
+            e.same_as_x = 0.0;
+        }
+        let picked = box_edit(&app).picked.clone();
+        box_drag(&mut app, (300.0, 118.0), (100.0, 130.0));
+        assert_eq!(box_edit(&app).same_as_x, 200.0);
+        assert_eq!(box_edit(&app).picked, picked, "a drag picks no slot");
+        // It stops at the last card, the external spool, with all of it in view.
+        assert!(offered(&app, BoxAction::SameAs(data_qbox::EXTERNAL_SLOT)).is_none());
+        box_drag(&mut app, (300.0, 118.0), (-3000.0, 118.0));
+        assert_eq!(box_edit(&app).same_as_x, 24.0 + 15.0 * 164.0 + 14.0 * 8.0 - 716.0);
+        let ext = offered(&app, BoxAction::SameAs(data_qbox::EXTERNAL_SLOT)).expect("the external spool");
+        assert!(ext.right() <= 800.0 - 12.0 + 0.01 && ext.w == 164.0, "{ext:?}");
+        // The cards scrolled under the rail can't be tapped there.
+        assert!(app.hits.iter().all(|(r, a)| !matches!(a, Action::Box(BoxAction::SameAs(_))) || r.x >= 84.0));
+        // A drag that starts on the rows below scrolls nothing and opens nothing.
+        let x = box_edit(&app).same_as_x;
+        box_drag(&mut app, (400.0, 250.0), (100.0, 250.0));
+        assert_eq!((box_edit(&app).same_as_x, box_edit(&app).step), (x, None));
+        assert_eq!(box_edit(&app).picked, picked);
+    }
+
+    #[test]
+    fn box_in_use_drags_sideways_and_the_palette_stays() {
+        let mut app = box_app("box-slot-edit-color.json");
+        let color = box_edit(&app).picked.color;
+        box_drag(&mut app, (300.0, 112.0), (100.0, 112.0));
+        assert_eq!(box_edit(&app).in_use_x, 200.0);
+        assert_eq!(box_edit(&app).picked.color, color, "a drag picks no color");
+        // A drag over the palette moves nothing.
+        let black = offered(&app, BoxAction::Color(crate::gfx::color::Color::hex(0))).unwrap();
+        box_drag(&mut app, (400.0, 300.0), (100.0, 200.0));
+        assert_eq!(box_edit(&app).in_use_x, 200.0);
+        assert_eq!(offered(&app, BoxAction::Color(crate::gfx::color::Color::hex(0))), Some(black));
+        assert_eq!((box_edit(&app).step, box_edit(&app).picked.color), (Some(qbox::Step::Color), color));
+    }
+
+    #[test]
+    fn box_filament_list_scrolls_to_its_last_choice() {
+        // Every Bambu PLA fits the page.
+        let mut app = box_app("box-slot-edit-filament.json");
+        app.draw(Instant::now());
+        let wood = offered(&app, BoxAction::Filament("QFZ33".into())).expect("Bambu PLA Wood, the last");
+        assert!(wood.bottom() <= 468.0, "{wood:?}");
+        // With more than fit, the last one is reached by dragging the list up.
+        let db = app.state.filament_db.as_mut().unwrap();
+        for i in 0..30 {
+            db.push(crate::data::filaments::Filament {
+                id: format!("QFZ9{i:02}"),
+                name: format!("Bambu PLA Extra {i}"),
+                kind: "PLA".into(),
+                vendor: "Bambu".into(),
+            });
+        }
+        app.draw(Instant::now());
+        assert!(offered(&app, BoxAction::Filament("QFZ929".into())).is_none());
+        let picked = box_edit(&app).picked.clone();
+        box_drag(&mut app, (400.0, 400.0), (400.0, -2000.0));
+        let last = offered(&app, BoxAction::Filament("QFZ929".into())).expect("the last filament, scrolled to");
+        assert!(last.bottom() <= 472.0 && last.h == 48.0, "{last:?}");
+        assert!(box_edit(&app).list_y > 0.0);
+        assert_eq!(box_edit(&app).picked, picked, "a drag picks no filament");
+        // The chips scrolled under the label can't be tapped there.
+        assert!(app.hits.iter().all(|(r, a)| !matches!(a, Action::Box(BoxAction::Filament(_))) || r.y >= 86.0));
+        // A sideways drag on the list leaves it where it is.
+        let y = box_edit(&app).list_y;
+        box_drag(&mut app, (400.0, 300.0), (100.0, 300.0));
+        assert_eq!(box_edit(&app).list_y, y);
     }
 }

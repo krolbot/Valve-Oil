@@ -1,6 +1,6 @@
-//! The Box tab (mockups `box`, `box-slot-edit`, approved 2026-12-06, and `box-heat`, `box-heating`): each Box's slots
-//! and the selected slot's filament and actions, setting a slot's material, brand, and color, and the Box heater's
-//! Heat with its optional time. Everything does what VO UI's Box card does (`components/home-deck/BoxDeck.tsx`, `components/box/*`), with its
+//! The Box tab (mockups `box`, approved 2026-12-06, the `box-slot-edit` pages, and `box-heat`, `box-heating`): each
+//! Box's slots and the selected slot's filament and actions, setting a slot's filament and color from a summary with a
+//! page per choice, and the Box heater's Heat with its optional time. Everything does what VO UI's Box card does (`components/home-deck/BoxDeck.tsx`, `components/box/*`), with its
 //! commands and guards. Use QIDI Box, which every later print follows, sits in the top bar over the slots.
 //!
 //! The Box tab's own state (which Box, which slot, and a page over the slots) lives in [`BoxView`], part of the
@@ -49,12 +49,24 @@ pub enum Page {
     Heater(HeaterSetup),
 }
 
-/// A row of choices on the filament page that can open in full.
+/// A page of choices the filament page's summary opens. Picking one returns to the summary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Row {
+pub enum Step {
     Material,
     Brand,
     Filament,
+    Color,
+}
+
+impl Step {
+    pub fn name(self) -> &'static str {
+        match self {
+            Step::Material => "Material",
+            Step::Brand => "Brand",
+            Step::Filament => "Filament",
+            Step::Color => "Color",
+        }
+    }
 }
 
 /// What a touch on the Box tab asks for.
@@ -82,13 +94,17 @@ pub enum BoxAction {
     UseBox(bool),
     Back,
     // The filament page.
-    Material(String),
+    /// Open a page of choices from the summary.
+    Step(Step),
+    /// A material family, such as PLA, and its first type.
+    Family(String),
+    /// A type in the family, such as PLA-CF.
+    Type(String),
     Brand(String),
     Filament(String),
     Color(Color),
-    ColorPage,
-    More(Row),
-    MorePage,
+    /// Same as: another slot's filament and color.
+    SameAs(usize),
     Save,
     /// Save, then write the picked filament and color to the spool's tag.
     WriteTag,
@@ -150,18 +166,30 @@ pub fn unit(b: &BoxModel, v: &BoxView) -> usize {
     v.unit.or_else(|| v.selected.and_then(of)).or_else(|| b.base.loaded.and_then(of)).unwrap_or(1).clamp(1, count)
 }
 
+/// Whether the page shown draws under the frame: the filament page, whose strips scroll under the rail.
+pub fn under_frame(v: &BoxView) -> bool {
+    matches!(v.page, Page::Edit(_))
+}
+
 /// Draws the Box tab.
 pub fn draw(ui: &mut Ui<Action>, s: &State, v: &BoxView) {
     let b = model::derive(s);
     match &v.page {
-        Page::Edit(e) if b.slot(e.slot).is_some() => {
-            edit::draw(ui, s, &b, e);
-            if let Some(run) = &e.tag {
+        Page::Edit(e) if b.slot(e.slot).is_some() => edit::draw(ui, s, &b, e),
+        Page::Heater(h) if b.climate(h.number).is_some_and(|c| c.heater.is_some()) => heater::draw(ui, s, &b, h),
+        _ => slots::draw(ui, s, &b, v),
+    }
+}
+
+/// What the Box tab draws over the frame: a tag write's card over the filament page.
+pub fn over(ui: &mut Ui<Action>, s: &State, v: &BoxView) {
+    if let Page::Edit(e) = &v.page {
+        if let Some(run) = &e.tag {
+            let b = model::derive(s);
+            if b.slot(e.slot).is_some() {
                 tag::draw(ui, &s.printer, run, !b.busy && b.can_write_tag);
             }
         }
-        Page::Heater(h) if b.climate(h.number).is_some_and(|c| c.heater.is_some()) => heater::draw(ui, s, &b, h),
-        _ => slots::draw(ui, s, &b, v),
     }
 }
 
@@ -169,6 +197,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, v: &BoxView) {
 pub fn title(v: &BoxView, language: crate::data::i18n::Language) -> Option<String> {
     match &v.page {
         Page::Slots => None,
+        Page::Edit(Edit { slot, step: Some(step), .. }) => Some(format!(
+            "{} · {}",
+            crate::data::qbox::slot_label(*slot),
+            crate::data::i18n::text(language, step.name())
+        )),
         Page::Edit(e) if e.tag_only => Some(match language {
             crate::data::i18n::Language::English => {
                 format!("Write tag · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
@@ -356,7 +389,7 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
             }
         }
         BoxAction::Back => match &mut v.page {
-            Page::Edit(e) if e.more.is_some() => e.more = None,
+            Page::Edit(e) if e.step.is_some() => e.step = None,
             _ => v.page = Page::Slots,
         },
         BoxAction::Save => {
@@ -373,13 +406,13 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
                 return script.map(gcode).into_iter().collect();
             }
         }
-        a @ (BoxAction::Material(_)
+        a @ (BoxAction::Step(_)
+        | BoxAction::Family(_)
+        | BoxAction::Type(_)
         | BoxAction::Brand(_)
         | BoxAction::Filament(_)
         | BoxAction::Color(_)
-        | BoxAction::ColorPage
-        | BoxAction::More(_)
-        | BoxAction::MorePage) => {
+        | BoxAction::SameAs(_)) => {
             if let Page::Edit(e) = &mut v.page {
                 if !b.busy {
                     e.apply(s, &b, a);
@@ -417,8 +450,35 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
     Vec::new()
 }
 
-/// Picks the filament page's choices from a fixture: `{"page": "edit", "slot": 1, "color": "#rrggbb"}` or
-/// `{"page": "heater", "box": 1, "temp": 45, "hours": 4}` (`"hours": "never"` for Never).
+/// A finger went down at (x, y): on the filament page, the strip or list it landed in is where a drag scrolls.
+pub fn press(view: &mut View, s: &State, x: f32, y: f32) {
+    if view.tab != Tab::Box || view.dialog.is_some() {
+        return;
+    }
+    if let Page::Edit(e) = &mut view.qbox.page {
+        let b = model::derive(s);
+        e.press(s, &b, x, y);
+    }
+}
+
+/// A finger dragged from `from` to `to`: scrolls the strip or list the press landed in. Returns whether it moved.
+pub fn drag(view: &mut View, ui: &Ui<Action>, s: &State, from: (f32, f32), to: (f32, f32)) -> bool {
+    if view.tab != Tab::Box || view.dialog.is_some() {
+        return false;
+    }
+    match &mut view.qbox.page {
+        Page::Edit(e) => {
+            let b = model::derive(s);
+            e.drag(ui, s, &b, from, to)
+        }
+        _ => false,
+    }
+}
+
+/// Picks the filament page's choices from a fixture: `{"page": "edit", "slot": 1, "color": "#rrggbb"}`, with
+/// `"filament"` (an ID), `"step"` (`"material"`, `"brand"`, `"filament"`, or `"color"`), and the scroll offsets
+/// `"same_as_x"`, `"in_use_x"`, and `"list_y"` when given, or `{"page": "heater", "box": 1, "temp": 45, "hours": 4}`
+/// (`"hours": "never"` for Never).
 pub fn view_from_json(v: &Value, s: &State) -> BoxView {
     let mut view = BoxView {
         unit: v["unit"].as_u64().map(|n| n as usize),
@@ -438,6 +498,19 @@ pub fn view_from_json(v: &Value, s: &State) -> BoxView {
                 if let Some(c) = v["color"].as_str().and_then(Color::parse) {
                     e.picked.color = Some(c);
                 }
+                if let Some(id) = v["filament"].as_str() {
+                    e.picked.filament = Some(id.to_string());
+                }
+                e.step = match v["step"].as_str() {
+                    Some("material") => Some(Step::Material),
+                    Some("brand") => Some(Step::Brand),
+                    Some("filament") => Some(Step::Filament),
+                    Some("color") => Some(Step::Color),
+                    _ => None,
+                };
+                e.same_as_x = v["same_as_x"].as_f64().unwrap_or(0.0) as f32;
+                e.in_use_x = v["in_use_x"].as_f64().unwrap_or(0.0) as f32;
+                e.list_y = v["list_y"].as_f64().unwrap_or(0.0) as f32;
                 let name = edit::picked_name(s, &b, &e);
                 let color = e.picked.color.unwrap_or(Color::WHITE);
                 e.tag = tag::from_fixture(&v["tag"], i, name, color);
