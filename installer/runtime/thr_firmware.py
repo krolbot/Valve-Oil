@@ -33,9 +33,7 @@ class ThrPrinterNotReady(ThrFirmwareError):
     pass
 
 
-# Covers QIDI's start-up commands after a Klipper restart. Its Box RFID read, the longest of them (about 30 s for each
-# slot with filament whose tag it can't read), doesn't run during an install (startup_rfid_skip.py) unless the printer's
-# Klipper still has an earlier release's vo_box_rfid.
+# Covers QIDI's start-up commands after a Klipper restart.
 READY_TIMEOUT_SECONDS = 240
 
 
@@ -82,16 +80,6 @@ def check_thr_printer_ready(paths, *, urlopen=urllib.request.urlopen, subject="T
         raise ThrPrinterNotReady("Could not verify idle/ready state and all heater targets for " + subject + ".") from exc
 
 
-def _startup_rfid_read_running(paths, urlopen) -> bool:
-    """Whether vo_box_rfid reports QIDI's start-up Box RFID read running."""
-    url = urllib.parse.urlunsplit(urllib.parse.urlsplit(paths.moonraker_url)._replace(query="vo_box_rfid=init_read"))
-    try:
-        with urlopen(url, timeout=5) as response:
-            return json.load(response)["result"]["status"]["vo_box_rfid"]["init_read"] is True
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
-
-
 def wait_for_thr_printer_ready(paths, *, urlopen, sleep, clock, reporter=None, subject="THR firmware"):
     deadline = clock() + READY_TIMEOUT_SECONDS
     said = set()
@@ -101,14 +89,9 @@ def wait_for_thr_printer_ready(paths, *, urlopen, sleep, clock, reporter=None, s
         except ThrPrinterNotReady:
             if clock() >= deadline:
                 raise
-            if reporter is not None:
-                if "rfid" not in said and _startup_rfid_read_running(paths, urlopen):
-                    said.update(("rfid", "waiting"))
-                    reporter.line("Klipper is running QIDI's start-up Box RFID read, about 30 s for each slot with "
-                                  "filament whose tag it can't read; waiting for it to finish before " + subject + ".")
-                elif "waiting" not in said:
-                    said.add("waiting")
-                    reporter.line("Waiting for Klipper to be ready before " + subject + " (up to 4 minutes)...")
+            if reporter is not None and "waiting" not in said:
+                said.add("waiting")
+                reporter.line("Waiting for Klipper to be ready before " + subject + " (up to 4 minutes)...")
             sleep(1)
 
 

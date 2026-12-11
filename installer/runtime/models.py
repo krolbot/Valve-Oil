@@ -81,6 +81,31 @@ class PatchVariantSpec:
 
 
 @dataclass(frozen=True)
+class LinePatchVariantSpec:
+    firmwares: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class LinePatchSpec:
+    id: str
+    file: str
+    section: str
+    line: str
+    variants: tuple[LinePatchVariantSpec, ...]
+    after: str | None = None
+
+    @property
+    def option(self) -> str:
+        if self.after is not None:
+            return f"__line_after__:{self.after}=>{self.line}"
+        return f"__line__:{self.line}"
+
+    @property
+    def target_tuple(self) -> tuple[str, str, str]:
+        return (self.file, self.section, self.option)
+
+
+@dataclass(frozen=True)
 class SectionPatchVariantSpec:
     firmwares: tuple[str, ...]
     expected_normalized_sha256: str
@@ -330,6 +355,7 @@ class InstallSpec:
 @dataclass(frozen=True)
 class PatchSetSpec:
     set_options: tuple[PatchSpec, ...]
+    delete_lines: tuple[LinePatchSpec, ...]
     delete_sections: tuple[SectionPatchSpec, ...]
 
 

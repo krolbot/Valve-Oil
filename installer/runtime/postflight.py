@@ -86,6 +86,8 @@ def verify_install_postflight(
                         current = SECTION_DELETED
                     else:
                         raise
+            elif result.option.startswith(("__line__:", "__line_after__:")):
+                current = klipper_cfg.line_value(text, result.section, result.expected)
             else:
                 current = klipper_cfg.option_value(
                     text, result.section, result.option, absent_ok=expects_absent(result)
@@ -166,6 +168,8 @@ def verify_uninstall_postflight(
             text = klipper_cfg.read_text(path)
             if result.option == "__section__":
                 current = klipper_cfg.resolve_unique_section(text, result.section).text
+            elif result.option.startswith(("__line__:", "__line_after__:")):
+                current = klipper_cfg.line_value(text, result.section, result.expected)
             else:
                 current = klipper_cfg.option_value(
                     text, result.section, result.option, absent_ok=expects_absent(result)

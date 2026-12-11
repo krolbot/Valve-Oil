@@ -143,7 +143,7 @@ LEGACY_MANUAL_QIDICLIENT_RESTARTED = "qidi-client.service restarted after stock 
 LEGACY_MANUAL_QIDICLIENT_RESTART_FAILED = "Could not restart qidi-client.service after stock config reset."
 ENABLE_QIDI_BOX_ENABLED = "QIDI Box support enabled in saved_variables.cfg."
 SAVED_VARIABLES_CHANGED_SINCE_INSTALL = "Settings the last install saved in Klipper have changed since then, on the touchscreen, in a macro, or by Klipper; they were left as they are."
-SAVED_VARIABLE_WAITING_FOR_KLIPPER = "Klipper is still running its start-up commands, such as QIDI's Box check and RFID read; waiting for it to save Valve Oil's settings (up to 10 minutes)."
+SAVED_VARIABLE_WAITING_FOR_KLIPPER = "Klipper is still running its start-up commands, such as QIDI's Box check; waiting for it to save Valve Oil's settings (up to 10 minutes)."
 FILAMENT_RETENTION_DEFAULT_ENABLED = "End-of-print QIDI Box filament retention enabled in saved_variables.cfg."
 PROBE_OFFSET_RESET = ("WARNING: The probe's Z offset was {old:.3f} mm and is now QIDI's {stock:.3f} mm, so prints come out "
                       "{shift:.3f} mm {direction} the bed than before. Set the Z offset only with the print Z offset from now "

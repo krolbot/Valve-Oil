@@ -1,6 +1,7 @@
-// Ported from the Valve Oil Fluidd fork, src/util/__tests__/vo-status.spec.ts at qidi@6405679. Unchanged but for the vitest imports
-// (the fork's tests use globals), and the klipper block's, Check now's, and the touchscreen's tests at the end, which the
-// fork doesn't have.
+// Ported from the Valve Oil Fluidd fork, src/util/__tests__/vo-status.spec.ts at qidi@6405679. The shared parser cases
+// stay in step through openspec/contracts/client-parity; the Klipper, Check now, and touchscreen cases below are
+// intentional Valve Oil UI extensions.
+import { readFileSync } from 'node:fs'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   parseVoCheckNowAnswer,
@@ -19,6 +20,10 @@ import {
   voStatusView,
   voSupportBundle
 } from '../vo-status'
+
+const statusCorpus = JSON.parse(
+  readFileSync(new URL('../../../../openspec/contracts/client-parity/status-v1.json', import.meta.url), 'utf8'),
+) as { cases: { id: string; input: unknown; expected: Record<string, unknown> | null }[] }
 
 const issue = 'https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml&board=box1'
 
@@ -125,6 +130,12 @@ describe('voStatusApiBase', () => {
 })
 
 describe('parseVoStatus', () => {
+  it.each(statusCorpus.cases)('matches client parity case $id', ({ input, expected }) => {
+    const actual = parseVoStatus(input)
+    if (expected == null) expect(actual).toBeNull()
+    else expect(actual).toMatchObject(expected)
+  })
+
   const install = {
     state: 'running',
     origin: 'usb',

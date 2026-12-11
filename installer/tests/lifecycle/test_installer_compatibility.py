@@ -77,11 +77,11 @@ class InstallerCompatibilityTests(unittest.TestCase):
             json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
         self.assertEqual(self.envelope.schema_version, 2)
-        self.assertEqual(len(self.envelope.allowed_patch_targets), 40)
+        self.assertEqual(len(self.envelope.allowed_patch_targets), 42)
         self.assertEqual(len(self.envelope.source_patches), 29)
         self.assertEqual(
             digest,
-            "bb87377ead2d663d69438319a0e9962070ccf7ba90eb7d2cbb83cac5aea7e80a",
+            "ac0597032f5fff646301cacae5b77a63545af5443c3367e5c3fdb1d52c4a7456",
         )
 
     def test_json_twins_are_read_only_for_the_yaml_they_were_made_from(self) -> None:

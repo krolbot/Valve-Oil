@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterAll, describe, it, expect, vi } from 'vitest'
 import {
   clampJog,
@@ -13,6 +14,22 @@ import {
   moveGcode,
   zEnds,
 } from './gcode'
+
+type MotionCase =
+  | { id: string; kind: 'move'; movement: Partial<Record<'X' | 'Y' | 'Z', number>>; rate: number; absolute: boolean; client_macro: string | null; expected: string }
+  | { id: string; kind: 'extrude'; amount: number; rate: number; client_macro: string | null; expected: string }
+const motionCorpus = JSON.parse(
+  readFileSync(new URL('../../../../openspec/contracts/client-parity/motion-v1.json', import.meta.url), 'utf8'),
+) as { cases: MotionCase[] }
+
+describe('client parity motion corpus', () => {
+  it.each(motionCorpus.cases)('$id', (test) => {
+    const actual = test.kind === 'move'
+      ? moveGcode(test.movement, test.rate, test.absolute, test.client_macro)
+      : extrudeGcode(test.amount, test.rate, test.client_macro)
+    expect(actual).toBe(test.expected)
+  })
+})
 
 // Ported from Fluidd's gcode-command-builder.spec.ts and gcode-macro-params.spec.ts.
 describe('gcodeCommandBuilder', () => {

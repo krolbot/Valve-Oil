@@ -962,10 +962,13 @@ def _collect_install_patch_results(
             text, patch.section, patch.option, absent_ok=patches.expects_absent(patch)
         )
         results.append(
-            patches.classify_install_patch(
-                current, patch, detected_firmware, prior_state
-            )
+            patches.classify_install_patch(current, patch, detected_firmware, prior_state)
         )
+    for patch in _active_install_line_patches(manifest, detected_firmware):
+        path = paths.printer_data_root / patch.file
+        text = klipper_cfg.read_text(path)
+        current = klipper_cfg.line_value(text, patch.section, patch.line)
+        results.append(patches.classify_install_line_delete(current, patch, detected_firmware))
     for patch in _active_install_section_patches(manifest, detected_firmware):
         path = paths.printer_data_root / patch.file
         text = klipper_cfg.read_text(path)
@@ -995,6 +998,8 @@ def _build_install_file_changes(*, paths: RuntimePaths, manifest: Manifest, patc
         text = file_plan.text(path)
         if result.option == "__section__":
             file_plan.replace_text(path, klipper_cfg.delete_section(text, result.section))
+        elif result.option.startswith(("__line__:", "__line_after__:")):
+            file_plan.replace_text(path, klipper_cfg.delete_line(text, result.section, result.expected))
         else:
             file_plan.replace_text(
                 path,
@@ -1055,6 +1060,11 @@ def _active_install_patches(manifest: Manifest, detected_firmware: str):
     active = set(active_patch_entries(manifest, detected_firmware))
     return tuple(patch for patch in manifest.patches.set_options if patch in active)
 
+
+
+def _active_install_line_patches(manifest: Manifest, detected_firmware: str):
+    active = set(active_patch_entries(manifest, detected_firmware))
+    return tuple(patch for patch in manifest.patches.delete_lines if patch in active)
 
 
 def _active_install_section_patches(manifest: Manifest, detected_firmware: str):
@@ -1139,7 +1149,11 @@ def _install_counters_template(
     manifest: Manifest, detected_firmware: str | None = None
 ) -> dict[str, list[int]]:
     if detected_firmware is None:
-        patch_count = len(manifest.patches.set_options) + len(manifest.patches.delete_sections)
+        patch_count = (
+            len(manifest.patches.set_options)
+            + len(manifest.patches.delete_lines)
+            + len(manifest.patches.delete_sections)
+        )
     else:
         patch_count = len(active_patch_entries(manifest, detected_firmware))
     return {

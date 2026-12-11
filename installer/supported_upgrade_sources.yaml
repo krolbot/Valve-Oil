@@ -120,6 +120,12 @@ allowed_patch_targets:
 - file: config/crowsnest.conf
   section: cam 1
   option: custom_flags
+- file: config/klipper-macros-qd/globals.cfg
+  section: delayed_gcode INIT_GLOBALS
+  option: __line__:INIT_RFID_READ
+- file: config/klipper-macros-qd/globals.cfg
+  section: delayed_gcode INIT_GLOBALS
+  option: __line_after__:INIT_BOX_STATE=>INIT_RFID_READ
 source_patches:
 - id: qidi_homing
   destination: klippy/extras/homing.py

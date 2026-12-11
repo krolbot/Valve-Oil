@@ -348,23 +348,24 @@ function LedStrip({ count, light, effect, progress, animate, mini }: { count: nu
 /** Effects whose preview is the same at every moment: solid, off, and the status light filling with a print's progress. */
 const isStill = (effect: string, progress: number | null) => effect === 'solid' || effect === 'off' || (effect === 'status' && progress != null)
 
-// One animation frame loop for every strip on the page, rather than one each.
+// One 15 Hz clock for every animated strip on the visible page, rather than one frame loop each.
 const drawers = new Set<(time: number) => void>()
-let frame = 0
+const FRAME_MS = 1000 / 15
+let frame: ReturnType<typeof setTimeout> | undefined
 
 function addFrame(draw: (time: number) => void) {
   drawers.add(draw)
-  if (!frame) frame = requestAnimationFrame(tick)
+  if (!frame) frame = setTimeout(tick, FRAME_MS)
   return () => {
     drawers.delete(draw)
     if (!drawers.size && frame) {
-      cancelAnimationFrame(frame)
-      frame = 0
+      clearTimeout(frame)
+      frame = undefined
     }
   }
 }
 
-function tick(time: number) {
-  for (const draw of drawers) draw(time)
-  frame = drawers.size ? requestAnimationFrame(tick) : 0
+function tick() {
+  for (const draw of drawers) draw(performance.now())
+  frame = drawers.size ? setTimeout(tick, FRAME_MS) : undefined
 }

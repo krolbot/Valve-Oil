@@ -123,13 +123,8 @@ pub fn status_file() -> Object {
     }
 }
 
-/// The API's status: the status file, with what can change between checks read live.
-pub fn status_body(jobs: &Jobs, checks: &CheckNow) -> Value {
-    status_and_live(jobs, checks).0
-}
-
-/// The status, and the printer's state it was made from.
-pub fn status_and_live(jobs: &Jobs, checks: &CheckNow) -> (Value, Live) {
+/// The API's status with the supplied printer state.
+pub fn status_body(jobs: &Jobs, checks: &CheckNow, live: Live) -> Value {
     let data = status_file();
     let release = record(data.get("release"));
     let installed = installed_release().or_else(|| text(release.get("installed")));
@@ -140,7 +135,6 @@ pub fn status_and_live(jobs: &Jobs, checks: &CheckNow) -> (Value, Live) {
     let update_settings = UpdateSettings::read();
     let (installed_build, available_build, source_checked) = settings::update_builds(installed.as_deref());
     let outside = !update_settings.in_window();
-    let live = live::live_printer();
     let run_busy = jobs.busy() || run_active(&record(data.get("run")));
     // Read once for the whole answer.
     let locked = installer_lock_held();
@@ -260,6 +254,13 @@ pub fn status_and_live(jobs: &Jobs, checks: &CheckNow) -> (Value, Live) {
     let mut body = Value::Object(body);
     let url = support::issue_url(&body);
     body["support"] = json!({ "issue_url": url });
+    body
+}
+
+/// The status and the fresh printer state a mutating action is decided from.
+pub fn status_and_live(jobs: &Jobs, checks: &CheckNow) -> (Value, Live) {
+    let live = live::live_printer();
+    let body = status_body(jobs, checks, live.clone());
     (body, live)
 }
 

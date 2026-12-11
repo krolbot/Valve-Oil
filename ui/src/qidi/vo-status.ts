@@ -1,5 +1,5 @@
 // Ported from the Valve Oil Fluidd fork (GPL-3.0), src/util/vo-status.ts at
-// github.com/thelegendtubaguy/fluidd qidi@6405679. Unchanged from the fork; keep it in step. Valve Oil UI passes its
+// github.com/thelegendtubaguy/fluidd qidi@96b7980ebc9eff7bad6c6599fd92869a50088231. Unchanged from the fork; keep it in step. Valve Oil UI passes its
 // Moonraker's origin as apiUrl, and no token, as it has no Moonraker login.
 //
 // Client for Valve Oil's status service (vo-status), which the nginx serving Fluidd on the printer exposes at

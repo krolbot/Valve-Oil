@@ -6,6 +6,16 @@ use crate::gfx::color::Color;
 use serde_json::Value;
 use std::collections::HashMap;
 
+#[cfg(test)]
+thread_local! {
+    static DERIVE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn derive_calls() -> usize {
+    DERIVE_CALLS.get()
+}
+
 pub const EXTERNAL_SLOT: usize = 16;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -239,6 +249,8 @@ pub fn box_count(p: &Printer) -> usize {
 
 /// The Box as VO UI shows it, from Klipper's status and, on firmware before 01.01.07.01, QIDI's filament list.
 pub fn derive(p: &Printer, list: Option<&FilamentList>) -> BoxState {
+    #[cfg(test)]
+    DERIVE_CALLS.set(DERIVE_CALLS.get() + 1);
     let box_count = box_count(p);
     let indexes = (0..box_count * 4).chain(std::iter::once(EXTERNAL_SLOT));
     let slots: Vec<Slot> = indexes

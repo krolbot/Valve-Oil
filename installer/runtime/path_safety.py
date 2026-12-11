@@ -109,6 +109,7 @@ def _manifest_runtime_targets(*, paths: RuntimePaths, manifest: Manifest) -> set
     targets.update(paths.printer_data_root / spec.file for spec in manifest.preflight.required_lines)
     targets.update(paths.printer_data_root / spec.file for spec in manifest.postflight.verify_lines)
     targets.update(paths.printer_data_root / patch.file for patch in manifest.patches.set_options)
+    targets.update(paths.printer_data_root / patch.file for patch in manifest.patches.delete_lines)
     targets.update(paths.printer_data_root / patch.file for patch in manifest.patches.delete_sections)
     for patch in manifest.install.source_patches:
         ensure_external_path_has_no_symlink_components(

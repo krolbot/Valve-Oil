@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "relative-x",
+      "kind": "move",
+      "movement": { "X": 10 },
+      "rate": 130,
+      "absolute": false,
+      "client_macro": null,
+      "expected": "SAVE_GCODE_STATE NAME=_ui_movement\nG91\nG1 X10 F7800\nRESTORE_GCODE_STATE NAME=_ui_movement"
+    },
+    {
+      "id": "fractional-z",
+      "kind": "move",
+      "movement": { "Z": -0.05 },
+      "rate": 10,
+      "absolute": false,
+      "client_macro": null,
+      "expected": "SAVE_GCODE_STATE NAME=_ui_movement\nG91\nG1 Z-0.05 F600\nRESTORE_GCODE_STATE NAME=_ui_movement"
+    },
+    {
+      "id": "tiny-absolute-is-plain",
+      "kind": "move",
+      "movement": { "X": 0.0000001 },
+      "rate": 130,
+      "absolute": true,
+      "client_macro": "_CLIENT_LINEAR_MOVE",
+      "expected": "_CLIENT_LINEAR_MOVE X=0 F=7800 ABSOLUTE=1"
+    },
+    {
+      "id": "boundary-position",
+      "kind": "move",
+      "movement": { "Z": 332 },
+      "rate": 10,
+      "absolute": true,
+      "client_macro": "_CLIENT_LINEAR_MOVE",
+      "expected": "_CLIENT_LINEAR_MOVE Z=332 F=600 ABSOLUTE=1"
+    },
+    {
+      "id": "extrude",
+      "kind": "extrude",
+      "amount": 25,
+      "rate": 5,
+      "client_macro": null,
+      "expected": "SAVE_GCODE_STATE NAME=_ui_retract\nM83\nG1 E25 F300\nRESTORE_GCODE_STATE NAME=_ui_retract"
+    },
+    {
+      "id": "fractional-retract",
+      "kind": "extrude",
+      "amount": -0.5,
+      "rate": 0.5,
+      "client_macro": "_CLIENT_LINEAR_MOVE",
+      "expected": "_CLIENT_LINEAR_MOVE E=-0.5 F=30"
+    },
+    {
+      "id": "tiny-extrude-is-plain",
+      "kind": "extrude",
+      "amount": 0.0000001,
+      "rate": 5,
+      "client_macro": null,
+      "expected": "SAVE_GCODE_STATE NAME=_ui_retract\nM83\nG1 E0 F300\nRESTORE_GCODE_STATE NAME=_ui_retract"
+    }
+  ]
+}

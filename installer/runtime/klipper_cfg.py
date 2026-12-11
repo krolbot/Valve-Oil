@@ -182,6 +182,66 @@ def _add_option(text: str, section_name: str, option_name: str, value: str) -> s
 
 
 
+def line_value(text: str, section_name: str, line: str) -> str:
+    lines = _parsed(text)[0]
+    section = resolve_unique_section(text, section_name)
+    matches = [
+        index
+        for index in range(section.header_index + 1, section.end_index)
+        if lines[index].strip() == line
+    ]
+    if not matches:
+        return OPTION_ABSENT
+    if len(matches) > 1:
+        raise TargetResolutionError("ambiguous")
+    return line
+
+
+def delete_line(text: str, section_name: str, line: str) -> str:
+    if line_value(text, section_name, line) == OPTION_ABSENT:
+        return text
+    lines = text.splitlines(keepends=True)
+    section = resolve_unique_section(text, section_name)
+    index = next(
+        index
+        for index in range(section.header_index + 1, section.end_index)
+        if lines[index].strip() == line
+    )
+    del lines[index]
+    return "".join(lines)
+
+
+def add_line(text: str, section_name: str, line: str, *, after: str | None = None) -> str:
+    if line_value(text, section_name, line) != OPTION_ABSENT:
+        return text
+    lines = list(_parsed(text)[0])
+    section = resolve_unique_section(text, section_name)
+    if after is not None:
+        anchors = [
+            index
+            for index in range(section.header_index + 1, section.end_index)
+            if lines[index].strip() == after
+        ]
+        if len(anchors) != 1:
+            raise TargetResolutionError("missing" if not anchors else "ambiguous")
+        index = anchors[0] + 1
+        stripped = lines[anchors[0]].lstrip()
+        indent = lines[anchors[0]][: len(lines[anchors[0]]) - len(stripped)]
+    else:
+        index = section.header_index + 1
+        indent = ""
+        for line_index in range(section.header_index + 1, section.end_index):
+            stripped = lines[line_index].lstrip()
+            if stripped and not stripped.startswith(COMMENT_PREFIXES):
+                index = line_index + 1
+                indent = lines[line_index][: len(lines[line_index]) - len(stripped)]
+    newline = "\r\n" if "\r\n" in text else "\n"
+    if index > 0 and not lines[index - 1].endswith("\n"):
+        lines[index - 1] += newline
+    lines.insert(index, f"{indent}{line}{newline}")
+    return "".join(lines)
+
+
 def delete_section(text: str, section_name: str) -> str:
     lines = text.splitlines(keepends=True)
     resolved = resolve_unique_section(text, section_name)

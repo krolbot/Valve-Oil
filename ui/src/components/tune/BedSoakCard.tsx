@@ -3,7 +3,7 @@ import { ArrowLeft, Flame, Square } from 'lucide-react'
 import { Card, Segmented, Spinner, confirm } from '../ui'
 import { attempt } from '../toast'
 import { client, printer, useObject } from '../../state/printer'
-import { BED_SOAK_FOLDER, BED_SOAK_ROOT, parseBedSoakFilename, parseBedSoakRun, type BedSoakRun, type BedSoakTemp, type VoBedSoakState } from '../../qidi/vo-bed-soak'
+import { BED_SOAK_FOLDER, BED_SOAK_ROOT, parseBedSoakFilename, parseBedSoakRun, wantedBedSoakRunPaths, type BedSoakRun, type BedSoakTemp, type VoBedSoakState } from '../../qidi/vo-bed-soak'
 import { BedSoakSetup } from './BedSoakSetup'
 import { BedSoakRunView, chamberTemp } from './BedSoakRun'
 import { BedSoakPastRuns, type BedSoakRunEntry } from './BedSoakPastRuns'
@@ -13,6 +13,7 @@ import { folders, useFolder } from './tune-dirs'
 
 export type CachedRun = { modified: number; run: BedSoakRun | null }
 export type ListedRun = { filename: string; modified: number }
+const RUN_BATCH = 4
 
 /**
  * Parsed runs by path, with the listed modification time of the copy read. They're kept for the page's life, so going
@@ -35,6 +36,11 @@ export function runsToRead(files: ListedRun[], kept: ReadonlyMap<string, CachedR
 export function pruneRuns(kept: Map<string, CachedRun>, files: ListedRun[], liveFile: string | null) {
   const listed = new Set(files.map((f) => `${BED_SOAK_FOLDER}/${f.filename}`))
   for (const path of [...kept.keys()]) if (path !== liveFile && !listed.has(path)) kept.delete(path)
+}
+
+/** Reads the archive without making one request per saved run at once. */
+export async function loadRunBatches(files: ListedRun[], load: (file: ListedRun) => Promise<void>): Promise<void> {
+  for (let i = 0; i < files.length; i += RUN_BATCH) await Promise.all(files.slice(i, i + RUN_BATCH).map(load))
 }
 
 /**
@@ -99,13 +105,16 @@ export function BedSoakCard() {
     refreshList()
   }, [refreshList, status.file])
 
-  // Read new and changed run files
+  // Read only the newest run for each setup target until Past runs asks for the archive. The live run is read by the
+  // status effect below, including before Moonraker lists it.
   const liveFile = running ? status.file || null : null
+  const wantedPaths = useMemo(() => new Set(wantedBedSoakRunPaths(files, tab === 'past', liveFile || '')), [files, tab, liveFile])
   useEffect(() => {
     if (listed == null) return
     pruneRuns(soakRuns, files, liveFile)
-    for (const f of runsToRead(files, soakRuns, liveFile)) loadRun(`${BED_SOAK_FOLDER}/${f.filename}`, f.modified, false)
-  }, [listed, files, liveFile, loadRun])
+    const wanted = files.filter((f) => wantedPaths.has(`${BED_SOAK_FOLDER}/${f.filename}`))
+    void loadRunBatches(runsToRead(wanted, soakRuns, liveFile), (f) => loadRun(`${BED_SOAK_FOLDER}/${f.filename}`, f.modified, false))
+  }, [listed, files, liveFile, wantedPaths, loadRun])
 
   const entries: BedSoakRunEntry[] = useMemo(
     () =>

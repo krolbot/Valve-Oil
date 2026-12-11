@@ -387,6 +387,28 @@ mod tests {
     }
 
     #[test]
+    fn move_and_extrude_match_client_parity_corpus() {
+        let corpus: Value =
+            serde_json::from_str(include_str!("../../../../../openspec/contracts/client-parity/motion-v1.json"))
+                .unwrap();
+        for case in corpus["cases"].as_array().unwrap() {
+            let macro_name = case["client_macro"].as_str();
+            let actual = if case["kind"] == "move" {
+                let movement: Vec<(char, f64)> = case["movement"]
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .map(|(axis, value)| (axis.chars().next().unwrap(), value.as_f64().unwrap()))
+                    .collect();
+                move_gcode(&movement, case["rate"].as_f64().unwrap(), case["absolute"].as_bool().unwrap(), macro_name)
+            } else {
+                extrude_gcode(case["amount"].as_f64().unwrap(), case["rate"].as_f64().unwrap(), macro_name)
+            };
+            assert_eq!(actual, case["expected"].as_str().unwrap(), "{}", case["id"]);
+        }
+    }
+
+    #[test]
     fn move_gcode_cases() {
         let wrap = |g: &str, line: &str| {
             format!("SAVE_GCODE_STATE NAME=_ui_movement\n{g}\n{line}\nRESTORE_GCODE_STATE NAME=_ui_movement")

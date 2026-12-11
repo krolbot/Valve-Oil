@@ -380,8 +380,13 @@ fn reload_groups(slots: &[Slot]) -> HashMap<usize, ReloadGroup> {
 
 /// Whether a filament list was read: the firmware database (`Some(empty)` when it lists none) and QIDI's list.
 pub fn derive(s: &State) -> BoxModel {
+    let base = qbox::derive(&s.printer, s.filament_list.as_ref());
+    derive_with_base(s, base)
+}
+
+/// Derives the full Box model from the base state an owner has already built.
+pub fn derive_with_base(s: &State, base: BoxState) -> BoxModel {
     let p = &s.printer;
-    let base = qbox::derive(p, s.filament_list.as_ref());
     let ready = p.klippy == Klippy::Ready;
     let has_controller = p.status.contains_key("multi_color_controller") || p.has("multi_color_controller");
     let print_state = match p.text("print_stats", "state") {

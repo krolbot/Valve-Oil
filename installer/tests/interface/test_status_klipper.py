@@ -223,6 +223,7 @@ class Klipper(StatusCase):
                 "extruder": {"target": 0.0}, "heater_bed": {"target": 0.0}}
         # No socket either: unknown.
         self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), ["printer_state_unknown"])
+        time.sleep(self.time_scale * 1.1)
         klipper_heaters = False
         for status, state, expected in (
             (idle, "ready", []),
@@ -233,18 +234,39 @@ class Klipper(StatusCase):
             with self.subTest(status=status, state=state):
                 klipper = FakeKlipper(self.printer.path(KLIPPY_SOCKET), status, state)
                 try:
-                    body = self.status()
-                    self.assertEqual(self.codes(body["update_now"]["blocked_by"]), expected)
+                    if expected == []:
+                        barrier = threading.Barrier(4)
+                        results = []
+
+                        def get_status() -> None:
+                            barrier.wait()
+                            results.append(self.status())
+
+                        workers = [threading.Thread(target=get_status) for _ in range(3)]
+                        for worker in workers:
+                            worker.start()
+                        barrier.wait()
+                        for worker in workers:
+                            worker.join(10)
+                            self.assertFalse(worker.is_alive())
+                        self.assertEqual([self.codes(body["update_now"]["blocked_by"]) for body in results],
+                                         [expected] * 3)
+                        body = results[0]
+                    else:
+                        body = self.status()
+                        self.assertEqual(self.codes(body["update_now"]["blocked_by"]), expected)
                     self.assertEqual(body["uninstall"]["allowed"], expected in ([], ["klipper_not_ready"]))
-                    self.assertTrue(klipper.requests)
+                    queries = [request for request in klipper.requests if request["method"] == "objects/query"]
+                    self.assertEqual(len(queries), 2 if status and not klipper_heaters else 1)
                     # The print state, with the heaters an earlier answer listed.
-                    query = next(request for request in klipper.requests if request["method"] == "objects/query")
+                    query = queries[0]
                     heaters = {"extruder": None, "heater_bed": None} if klipper_heaters else {}
                     self.assertEqual(query, {"id": 1, "method": "objects/query", "params": {"objects": {
                         "print_stats": None, "virtual_sdcard": None, "webhooks": None, "heaters": None, **heaters}}})
                     klipper_heaters = klipper_heaters or bool(status)
                 finally:
                     klipper.close()
+                time.sleep(self.time_scale * 1.1)
         # What Moonraker answers, even an error, stands.
         klipper = FakeKlipper(self.printer.path(KLIPPY_SOCKET), idle)
         self.addCleanup(klipper.close)
