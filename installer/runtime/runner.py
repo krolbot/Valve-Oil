@@ -393,7 +393,7 @@ def run_install(
             block_qidi_updates=block_qidi_updates,
             run=run,
         )
-        reporter.line(boot_logo.dry_run_line())
+        reporter.line(boot_logo.dry_run_line(env))
         reporter.debug(event="install.complete", dry_run=True, backup_label=plan.backup_label)
         return result
 

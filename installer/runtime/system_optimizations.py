@@ -59,6 +59,7 @@ from . import zram_swap
 from . import sshd_limits
 from . import printer_disruption
 from . import boot_screen
+from . import update_screen
 from . import login_banner
 from . import touchscreen
 from . import vo_screen_service
@@ -1125,6 +1126,12 @@ def maybe_emit_system_dry_run(
                 zram_swap.CURRENT: f"  - {operation_id}: already current",
                 zram_swap.FOREIGN: f"  - would preserve existing {zram_swap.DESTINATION}",
             }[state])
+            continue
+        if operation_id == "qidiclient_static_gifs" and _system_root_allowed(paths=paths, environ=environ) and (
+                unsupported := _unsupported_screen(_system_root(environ))):
+            # Images an earlier install applied stay as they are, with their restoration.
+            if operation_id not in ((prior_ledger or {}).get("restore_preimages") or {}):
+                reporter.line(f"  - {operation_id}: QIDI's images would stay, since {unsupported}")
             continue
         if operation_id in GUARDED_FILE_PATCHES and _system_root_allowed(paths=paths, environ=environ):
             guarded = GUARDED_FILE_PATCHES[operation_id]
@@ -2677,6 +2684,23 @@ def apply_system_optimizations(
                     )
                 )
                 continue
+            if operation_id == "qidiclient_static_gifs" and (unsupported := _unsupported_screen(root)):
+                if operation_id in restore_preimages:
+                    continue  # images an earlier install applied stay as they are, with their restoration
+                reporter.line(f"QIDI's touchscreen images were left as they are: {unsupported}.")
+                actions.append(
+                    _action_record(
+                        operation_id=operation_id,
+                        status="unsupported",
+                        started_at=started_at,
+                        preimage=None,
+                        desired=_desired(operation_id, spec),
+                        postflight={"path": spec.qidiclient_static_gifs.destination},
+                        source=source,
+                        reconciled=False,
+                    )
+                )
+                continue
             # The probe's answer is the decision's below; nothing is written between them.
             probed_needs_apply: bool | None = None
             if guarded is not None and guarded.skip_unrecognized:
@@ -3745,6 +3769,10 @@ def _patched_moonraker_metadata_text(text: str) -> str:
         text = text.replace(old, new, 1)
     return text
 
+
+
+def _unsupported_screen(root: Path) -> str | None:
+    return update_screen.unsupported_reason(str(_map_path(root, update_screen.FRAMEBUFFER)))
 
 
 def _capture_gifs_preimage(*, paths: RuntimePaths, spec: SystemOptimizationsSpec, root: Path) -> dict[str, Any]:
