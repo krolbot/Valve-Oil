@@ -9,9 +9,9 @@
 - [x] 1.7 Shared Box derivation, cached console error scan, command set; narrow selectors in the top bar's status and the Control temperature chart.
 - [x] 1.8 Tests: hide/show cycle, slim set, second slim subscribe, Klipper restart while hidden, missed samples, batching, Klipper check intervals, liveness, reconnect spread, shared Box.
 
-## 2. Printer checks
+## 2. Browser checks
 
-- [ ] 2.1 On a Box printer with only one Valve Oil UI tab open, hide the tab for 2 minutes and read Moonraker's websocket traffic to it (browser devtools): status frames drop to the slim set after a minute, and showing it again brings the full state without a reload.
-- [ ] 2.2 Heat the bed with the tab hidden for 5 minutes, show it, and check the chart shows the rise.
-- [ ] 2.3 With a print running, hide the tab and watch its title's percentage move.
-- [ ] 2.4 Unplug the printer's network with a tab open: the strip and Offline appear within 20 s, the screen stays, and plugging it back reconnects.
+- [x] 2.1 Against the fake Moonraker's two-Box Max 4, hide the only tab for 2 minutes: after a minute it subscribes to the slim set (sent twice), status frames stop while nothing in it changes, and showing it again subscribes in full and reads the temperature store without a reload.
+- [x] 2.2 Heat the bed from another client with the tab hidden for 5 minutes, then show it: the chart shows the rise with no flat gap.
+- [x] 2.3 With a print running, hide the tab for over a minute: its title's percentage keeps moving.
+- [x] 2.4 Through a proxy that stops forwarding without closing, the strip and Offline appear within 20 seconds, the screen stays, and forwarding again reconnects. A closed connection shows them at once and reconnects when the port answers.

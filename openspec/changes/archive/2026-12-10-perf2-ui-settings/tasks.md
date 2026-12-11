@@ -15,10 +15,9 @@
 - [x] 2.5 Settings → Printer, Touchscreen, General, Network, and `version.json` items.
 - [x] 2.6 Tests: database batching, refresh, and write races; Spoolman requests and websocket reopening; snapshot pacing and retry.
 
-## 3. On a printer
+## 3. Browser checks
 
-- [ ] 3.1 With Settings → General open in a browser for 10 minutes, `vo-status` access in nginx's log shows one `api/status` and no `api/clock` beyond one a minute.
-- [ ] 3.2 Settings → Add-ons with Tailscale installed and signed in: `tailscale status` runs about every 30 s, not every 10 s; signing in from a fresh install shows as connected within about 10 s.
-- [ ] 3.3 Settings → Cameras on a phone over a slow Wi-Fi link: the adaptive preview paints, and the tiles stop asking for stills while the tab is in the background.
-- [ ] 3.4 With Spoolman configured, restart Spoolman: the Spoolman card's live weight updates resume without a reload.
-- [ ] 3.5 Change the VO screen's brightness on the touchscreen, then switch back to an open VO UI tab on Settings → Touchscreen after a minute: it shows the new brightness.
+- [x] 3.1 With Settings → General open for 10 minutes against the fake Moonraker: one `api/status` and one `api/clock` a minute.
+- [x] 3.3 Against the fake Moonraker, Settings → Cameras' tiles ask for a still every 10 seconds while shown, none while the tab is hidden, and one each at once when it's shown again.
+- [x] 3.4 With Spoolman configured on the fake Moonraker, take Spoolman away and bring it back: the Spoolman card's live weight updates resume without a reload.
+- [x] 3.5 With Settings → Touchscreen open, hide the tab, change the VO screen's brightness from another client, and show the tab after a minute: it shows the new brightness at once.

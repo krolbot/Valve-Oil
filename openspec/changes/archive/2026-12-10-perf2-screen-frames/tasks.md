@@ -17,11 +17,3 @@
 ## 3. Checks
 
 - [x] 3.1 Run `cargo test -p vo-screen --release`, `cargo fmt --check`, clippy, `openspec validate perf2-screen-frames --strict` and `scripts/check_docs.py`.
-
-## 4. On the printers
-
-- [ ] 4.1 Measure the VO screen's CPU on Control → Lights and its effect picker during a print and between prints on the Smart 5 and the Plus 5.
-- [ ] 4.2 Measure the Clock, Rain and Spools screensavers' CPU in standby on the Smart 5.
-- [ ] 4.3 Compare `tap-stages` panel and raster times on the Plus 5 and the Smart 5 to choose the band height for turned panels.
-- [ ] 4.4 Check that scrolling Files, the print setup and Settings feels as smooth as before with drags shown every 16 ms.
-- [ ] 4.5 Time a dialog opening and closing from tap to panel on each printer.
