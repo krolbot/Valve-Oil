@@ -14,6 +14,7 @@
 //!   "twelve_hour": false,
 //!   "presets": [{"name": "PLA", "values": {"extruder": {"value": 220, "type": "heater", "active": true}}}],
 //!   "history": {"jobs": [{"filename": "a.gcode", "status": "completed", "end_time": 0, "metadata": {}}]},
+//!   "recorded_layer": 32,
 //!   "metadata": {"a.gcode": {"estimated_time": 9000, "thumbnails": []}},
 //!   "thumbnails": {"a.gcode": "thumbs/a.png"},
 //!   "spoolman": true,
@@ -91,6 +92,10 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     s.twelve_hour = v["twelve_hour"].as_bool().unwrap_or(false);
     s.presets = crate::data::control::Preset::list(&v["presets"]);
     s.last_job = PastJob::from_history(&v["history"]);
+    // `recorded_layer`: QIDI's `print_state.current_layer` for the newest job, which offers its power-loss resume.
+    if let (Some(job), Some(layer)) = (&s.last_job, v["recorded_layer"].as_i64()) {
+        s.power_loss.layer = Some((job.job_id.clone(), Some(layer)));
+    }
     if let Some(meta) = v["metadata"].as_object() {
         for (name, m) in meta {
             s.meta.insert(name.clone(), FileMeta::parse(name, m));
@@ -140,6 +145,8 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     let dialog = match v["view"]["dialog"].as_str() {
         Some("estop") => Some(Dialog::Estop),
         Some("cancel") => Some(Dialog::Cancel),
+        Some("resume_print") => Some(Dialog::ResumePrint),
+        Some("discard_print") => Some(Dialog::DiscardPrint),
         _ => None,
     };
     let (files, setup) = files_fixture(&mut s, v, dir);

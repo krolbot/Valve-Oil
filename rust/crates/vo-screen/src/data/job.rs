@@ -220,6 +220,8 @@ impl FileMeta {
 /// A print in Moonraker's history.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PastJob {
+    /// Moonraker's job ID, for the power-loss resume's Discard.
+    pub job_id: String,
     pub filename: String,
     /// Moonraker's status: completed, cancelled, error, klippy_shutdown, interrupted, ...
     pub status: String,
@@ -242,6 +244,7 @@ impl PastJob {
             .map(|m| FileMeta::parse(&filename, m))
             .unwrap_or_else(|| FileMeta { filename: filename.clone(), ..FileMeta::default() });
         Some(PastJob {
+            job_id: job.get("job_id").and_then(Value::as_str).unwrap_or("").to_string(),
             status: job.get("status").and_then(Value::as_str).unwrap_or("").to_string(),
             end_time: job.get("end_time").and_then(Value::as_f64),
             print_duration: job.get("print_duration").and_then(Value::as_f64).unwrap_or(0.0),

@@ -6,6 +6,7 @@
 //! nothing changing, the loop sleeps until the next second's temperature sample.
 
 mod pace;
+mod power_loss;
 mod print_flow;
 mod probe;
 mod probe_notice;
@@ -114,6 +115,12 @@ enum Req {
     Saver(saver::SaverReq),
     /// The probe Z offset notice's "I understand".
     ProbeNotice,
+    /// The power-loss resume's recorded layer, for the newest job.
+    RecordedLayer(String),
+    /// The power-loss resume's Resume, for the job.
+    PowerLossResume(String),
+    /// The power-loss resume's Discard, for the job.
+    PowerLossDiscard(String),
     /// Moonraker timelapse settings.
     Timelapse,
     /// A timelapse setting saved from the Timelapse page.
@@ -875,6 +882,7 @@ impl App {
             Action::Klipper(a) => self.klipper_act(a),
             Action::Settings(a) => self.settings_act(a),
             Action::ProbeNotice(a) => self.probe_notice_act(a),
+            Action::PowerLoss(a) => self.power_loss_act(a),
         }
     }
 
@@ -1016,6 +1024,7 @@ impl App {
     /// Requests in flight are lost with the connection: the marks that stop each being asked twice go with them.
     fn forget_requests(&mut self) {
         self.loading.retain(|k| !k.starts_with("meta:") && k != "box-settings");
+        self.state.power_loss.sending = false;
         self.saver_requests_lost();
     }
 
@@ -1219,6 +1228,9 @@ impl App {
             Req::Print(why) => self.print_reply(why),
             Req::Move => self.move_done(),
             Req::ProbeNotice => self.probe_notice_answered(None),
+            Req::RecordedLayer(job) => self.power_loss_layer(job, Some(&v)),
+            Req::PowerLossResume(job) => self.power_loss_resumed(job, None),
+            Req::PowerLossDiscard(job) => self.power_loss_discarded(job, Ok(&v)),
             Req::BoxSettings => {
                 self.loading.remove("box-settings");
                 qbox::take_settings(&mut self.state, &v);
@@ -1240,6 +1252,7 @@ impl App {
     /// The last print, for Home and the screensavers.
     fn last_job(&mut self, job: Option<PastJob>) {
         self.state.last_job = job;
+        self.power_loss_check();
         self.keep_job_files();
         if let Some(job) = self.state.last_job.clone() {
             self.load_thumbnail(&job.filename, &job.meta);
@@ -1314,6 +1327,12 @@ impl App {
                 self.note(format_args!("refused: {message}"));
                 self.print_reply(why);
             }
+            Req::RecordedLayer(job) => self.power_loss_layer(job, None),
+            Req::PowerLossResume(job) => {
+                self.note(format_args!("refused: {message}"));
+                self.power_loss_resumed(job, Some(message));
+            }
+            Req::PowerLossDiscard(job) => self.power_loss_discarded(job, Err(message)),
             _ => self.note(format_args!("request failed ({code}): {message}")),
         }
     }

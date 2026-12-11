@@ -40,6 +40,26 @@ pub fn print(action: &'static str) -> Call {
     Call::new(method, Value::Null)
 }
 
+/// The power-loss resume's recorded layer (`state/power-loss.ts` `usePowerLossOffer`): QIDI's Moonraker's settings
+/// table, `server.database.config.select`.
+pub fn recorded_layer() -> Call {
+    use super::power_loss::{RECORDED_LAYER_KEY, RECORDED_LAYER_SECTION};
+    Call::new("server.database.config.select", json!({"section": RECORDED_LAYER_SECTION, "key": RECORDED_LAYER_KEY}))
+}
+
+/// The power-loss resume's Resume (`state/power-loss.ts` `resumePowerLoss`): `client.print('power_off_print')`.
+pub fn power_off_print() -> Call {
+    Call::new("printer.print.power_off_print", Value::Null)
+}
+
+/// The power-loss resume's Discard (`state/power-loss.ts` `discardPowerLoss`): the job marked cancelled.
+pub fn discard_job(job_id: &str) -> Call {
+    Call::new(
+        "server.history.update.one_job_id",
+        json!({"job_id": job_id, "update_fields": "status", "update_value": "cancelled"}),
+    )
+}
+
 /// The probe Z offset notice's "I understand": Valve Oil's `VO_PROBE_OFFSET_ACKNOWLEDGE`, as VO UI and Fluidd send it.
 pub fn probe_offset_acknowledge() -> Call {
     Call::gcode(crate::screens::probe_notice::ACKNOWLEDGE.into())
@@ -212,6 +232,22 @@ mod tests {
         );
         assert_eq!(print_start("a.gcode").params, json!({"filename": "a.gcode"}));
         assert_eq!(print_start("a.gcode").method, "printer.print.start");
+    }
+
+    #[test]
+    fn power_loss_resume_matches_vo_ui() {
+        assert_eq!(
+            recorded_layer(),
+            Call::new("server.database.config.select", json!({"section": "print_state", "key": "current_layer"}))
+        );
+        assert_eq!(power_off_print(), Call::new("printer.print.power_off_print", Value::Null));
+        assert_eq!(
+            discard_job("0000A3"),
+            Call::new(
+                "server.history.update.one_job_id",
+                json!({"job_id": "0000A3", "update_fields": "status", "update_value": "cancelled"})
+            )
+        );
     }
 
     #[test]

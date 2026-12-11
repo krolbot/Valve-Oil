@@ -129,6 +129,19 @@ pub fn text(language: Language, source: &str) -> &str {
         "Keep going" => "Продолжить",
         "Stop" => "Стоп",
         "Keep printing" => "Продолжить печать",
+        // The power-loss resume, as VO UI's `home.power_loss` words it.
+        "Print interrupted" => "Печать прервана",
+        "Resume print" => "Продолжить печать",
+        "Discard" => "Не продолжать",
+        "Resume this print?" => "Продолжить эту печать?",
+        "Discard this print?" => "Не продолжать эту печать?",
+        "Load filament first" => "Сначала загрузите филамент",
+        "Check that the part is still on the bed and nothing is in the way of the toolhead." => {
+            "Проверьте, что деталь всё ещё на столе и ничто не мешает печатающей головке."
+        }
+        "The printer can't resume this print now. Wait until Klipper is ready and no print is running or paused." => {
+            "Принтер не может продолжить эту печать сейчас. Дождитесь, когда Klipper будет готов и ни одна печать не будет идти или стоять на паузе."
+        }
         "Cancel print" => "Отменить печать",
         "Leave out" => "Исключить",
         "Keep it" => "Оставить",
