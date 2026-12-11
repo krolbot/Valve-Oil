@@ -11,7 +11,9 @@ modelled NTAG and MIFARE Classic tags (QIDI's reader routines stubbed at their
 entry points), and QIDI's tag read, its card poll, and those handlers run
 with QIDI's reader routines against FM17550 readers modelled at register
 level: unchanged while the reader answers; with a reader silent from any
-frame, every wait in a task loop pass ends 200 ms after the watchdog reload.
+frame, every wait in a task loop pass ends 200 ms after the watchdog reload;
+and QIDI's tag read answers no tag with cleared data when its login or block
+read fails after a good read, where stock repeats the earlier tag's data.
 QIDI's auto-feed runs in emulation from both images (command handlers and the
 timer dispatch): a feed is unchanged with the slot motor idle; behind a step
 Klipper queued seconds ahead, stock piles up move slots and patched waits; a
@@ -649,24 +651,26 @@ def check_reader_wait(stock: bytes, patched: bytes) -> None:
         stamp, = struct.unpack("<I", uc.mem_read(KICK_STAMP, 4))
         require(uc.mem_read(0x40003000, 4) == struct.pack("<I", 0xAAAA) and uc.reg_read(UC_ARM_REG_R2) == 0x12345678
                 and (stamp == 0x12345678) == recorded, "task loop watchdog reload")
-    # The patched image without its wait limit: the two reader wait sites put back to stock.
+    # The patched image without its wait limit: the two reader wait sites put back to stock (QIDI's tag read keeps
+    # its status fix, checked in check_read_card).
     unbounded = bytearray(patched)
     for site in READER_WAIT_SITES:
         offset = site - BASE
         require(patched[offset:offset + 4] != stock[offset:offset + 4], f"reader wait site {site:#x} not patched")
         unbounded[offset:offset + 4] = stock[offset:offset + 4]
     unbounded = bytes(unbounded)
-    # A reader that answers: the same frames and replies as without the limit (and as stock, for QIDI's own
-    # commands), also when the task loop pass starts 100 ms after the reload.
+    # A reader that answers: the same frames and replies as without the limit, and for QIDI's own commands the same
+    # reader traffic as stock, also when the task loop pass starts 100 ms after the reload.
     for name, qidi, kind, steps in READER_PATHS:
         for before in (0, PERIODIC_WAKE):
             runs = []
             for image in (stock, unbounded, patched) if qidi else (unbounded, patched):
                 box, done = run_path(image, kind, steps, before=before)
                 runs.append((done, box.sent, box.chips[0].writes, box.clock, box.chips[0].frames))
-            require(all(run == runs[-1] for run in runs) and runs[-1][0],
-                    f"{name}: patched differs with a reader that answers")
-            status = {"fm17550_read_card_cb, MIFARE Classic": 1, "fm17550_read_card_cb, no tag": 0}.get(name)
+            require(runs[-2] == runs[-1] and runs[-1][0], f"{name}: patched differs with a reader that answers")
+            require(runs[0][0] and runs[0][2:] == runs[-1][2:], f"{name}: reader traffic differs from stock")
+            status = {"fm17550_read_card_cb, MIFARE Classic": 1, "fm17550_read_card_cb, NTAG": 0,
+                      "fm17550_read_card_cb, no tag": 0}.get(name)
             require(status is None or runs[-1][1][-1][:3] == (READ_CARD_ENCODER, 0, status), f"{name}: status")
             require(not name.startswith("fm17550_select") or [sent[2] for sent in runs[-1][1]] == [1] * len(runs[-1][1]),
                     f"{name}: tag not read")
@@ -693,6 +697,42 @@ def check_reader_wait(stock: bytes, patched: bytes) -> None:
             f"silent readers: a task loop pass took {box.elapsed() / CLOCK_FREQ * 1000:.1f} ms")
     print("rfid: reader commands unchanged while the reader answers; silent at any frame, every wait in a task loop "
           "pass ends 200 ms after the watchdog reload OK")
+
+
+def check_read_card(stock: bytes, patched: bytes) -> None:
+    """QIDI's tag read answers status 1 only with block 4 as read; a failed login or read answers no tag."""
+    block = bytes(range(0x41, 0x51))
+
+    def classic():
+        tag = Tag("classic")
+        tag.memory[64:80] = block
+        return tag
+
+    def answer(box):
+        encoder, oid, status, data = box.sent[-1]
+        require(encoder == READ_CARD_ENCODER and oid == 0 and len(data) == 16, "tag read response shape")
+        return status, data
+
+    for image in (stock, patched):
+        box = ReaderBox(image, [Fm17550(classic())])
+        require(box.read_card() and answer(box) == (1, block), "MIFARE Classic tag read")
+    # After a good read: a tag that refuses QIDI's login (NTAG), or a reader silent from the login, the read, or
+    # the halt. Stock answers status 1 with the earlier tag's block; patched answers no tag with cleared data.
+    for name, later, stock_answer, patched_answer in (
+            ("refused login", lambda: Fm17550(Tag("ntag")), (1, block), (0, bytes(16))),
+            ("silent from the login", lambda: Fm17550(classic(), silent_from=9), None, (0, bytes(16))),
+            ("silent from the block read", lambda: Fm17550(classic(), silent_from=10), None, (0, bytes(16))),
+            ("silent from the halt", lambda: Fm17550(classic(), silent_from=11), None, (1, block))):
+        for image, expected in ((stock, stock_answer), (patched, patched_answer)):
+            box = ReaderBox(image, [Fm17550(classic())])
+            require(box.read_card(), "first tag read")
+            chip = later()  # a new tag in the field of the same reader, frames counted on from the first read
+            chip.frames, box.by_spi[SPI], box.chips = 6, chip, [chip]
+            box.kick()
+            done = box.read_card()
+            require((answer(box) if done else None) == expected,
+                    f"tag read, {name}: {answer(box) if done else 'no answer'}, expected {expected}")
+    print("rfid: QIDI's tag read answers no tag with cleared data when its login or block read fails OK")
 
 
 # ---- auto-feed emulation ----------------------------------------------------
@@ -1191,6 +1231,7 @@ def main() -> int:
         patched = check_image(stock, manifest)
         check_rfid(patched)
         check_reader_wait(stock, patched)
+        check_read_card(stock, patched)
         check_autofeed(stock, patched)
         if args.bootloader_backup:
             boot = args.bootloader_backup.read_bytes()

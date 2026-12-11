@@ -95,3 +95,30 @@ __attribute__((naked, used)) void fm_wait_check(void)
         "movt r3, #0x0800\n"
         "bx r3\n");
 }
+
+// QIDI's fm17550_read_card_cb sets status 1 (obj+0xf6) once the select
+// succeeds, then authenticates and reads block 4 into its data (obj+0xe6,
+// the 16 bytes before the status) without checking either. A tag that
+// refused the login, or a reader that stopped answering, left status 1 with
+// whatever an earlier read had left in the data, which QIDI's host takes for
+// the tag's filament. read_card_block replaces "bl fm_read_block"
+// (0x0800fb9c) there: when the login or the read fails it clears the data and
+// the status, so the read answers no tag, as when the select fails.
+__attribute__((naked, used)) void read_card_block(void)
+{
+    __asm volatile(
+        "push {r0, r1, r2, lr}\n"
+        "movw r3, #0xfb9d\n"
+        "movt r3, #0x0800\n"
+        "blx r3\n"
+        "pop {r1, r2}\n"
+        "cbz r0, 2f\n"
+        "movs r0, #0\n"
+        "movs r3, #17\n"
+        "1:\n"
+        "subs r3, #1\n"
+        "strb r0, [r2, r3]\n"
+        "bne 1b\n"
+        "2:\n"
+        "pop {r3, pc}\n");
+}

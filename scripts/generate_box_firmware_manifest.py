@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate firmware/max4-box-valve-oil-v4.json from QIDI's stock Box image.
+"""Regenerate firmware/max4-box-valve-oil-v5.json from QIDI's stock Box image.
 
 Maintainer tool. It compiles firmware/box-rfid/*.c for the Box's Cortex-M4,
 places the code in handler bodies QIDI's host software never calls,
@@ -23,15 +23,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIR = ROOT / "firmware/box-rfid"
-OUTPUT = ROOT / "firmware/max4-box-valve-oil-v4.json"
+OUTPUT = ROOT / "firmware/max4-box-valve-oil-v5.json"
 
 BASE = 0x08008000
 STOCK_SIZE = 39392
 STOCK_SHA256 = "dcf6bb191d77fb2d70e2cdabce7b24f277d4eb143ed28fe55c9ce19f1531cd12"
 STOCK_VERSION = "02.03.01.21"
-PATCHED_VERSION = "02.03.01.21-valve-oil.4"
-PATCH_ID = "max4-box-valve-oil-v4"
-SUPERSEDED = [{"patch_id": "max4-box-valve-oil-v3", "version": "02.03.01.21-valve-oil.3",
+PATCHED_VERSION = "02.03.01.21-valve-oil.5"
+PATCH_ID = "max4-box-valve-oil-v5"
+SUPERSEDED = [{"patch_id": "max4-box-valve-oil-v5", "version": "02.03.01.21-valve-oil.4",
+               "sha256": "1b753f3a29818ee3b49ba3377d99a65250719227594f5ee55845f71117bb46eb"},
+              {"patch_id": "max4-box-valve-oil-v3", "version": "02.03.01.21-valve-oil.3",
                "sha256": "5d69b4ccdde889e3febba74fa59081a90967afa91c985fb273d77691b688ac93"},
               {"patch_id": "max4-box-valve-oil-v2", "version": "02.03.01.21-valve-oil.2",
                "sha256": "5bd0e8aad0e94df409eb4aced6c5b875f4276a1283dd56a1fb383d504c944b65"},
@@ -69,6 +71,12 @@ READER_WAIT = [
      "after it reloads the watchdog, which also records it"),
     (0x0800AA58, "9df80c40", "fm_wait_check", "ldrb.w r4, [sp, #0xc], the reader wait's load of ComIrqReg, which ends "
      "the wait once 200 ms have passed since the watchdog reload"),
+]
+# QIDI's tag read reported status 1 with stale data when its block 4 login or read failed: (address, original
+# instruction, helper symbol compiled with transceive.c, what it replaces).
+READ_CARD = [
+    (0x0800B1E4, "04f0dafc", "read_card_block", "fm17550_read_card_cb's call of its block 4 login and read, so a "
+     "failed login or read answers no tag with cleared data"),
 ]
 # QIDI's auto-feed (MCB) and move allocation, pointed at helpers compiled with feed.c and rearm.c:
 # (address, original instruction(s), "bl" or "b.w", helper symbol, what it replaces).
@@ -230,11 +238,12 @@ def build_manifest(stock: bytes, workdir: Path) -> dict:
                                    f"{symbol} ({len(code)} bytes from firmware/box-rfid/{source}, zero-filled) "
                                    f"in place of {old}."))
 
-    for address, original, helper, what in READER_WAIT:
+    for label, address, original, helper, what in ([("Reader wait", *site) for site in READER_WAIT]
+                                                   + [("Tag read", *site) for site in READ_CARD]):
         if helper not in helpers:
             raise ValueError(f"{helper} is not compiled into a handler body")
         patch = patch_entry(stock, address, thumb_bl(address, helpers[helper]),
-                            f"Reader wait: {what} -> bl {helper} ({helpers[helper]:#010x}).")
+                            f"{label}: {what} -> bl {helper} ({helpers[helper]:#010x}).")
         if patch["before"] != original:
             raise ValueError(f"unexpected instruction at {address:#x}")
         patches.append(patch)
