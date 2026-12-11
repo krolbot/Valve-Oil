@@ -326,3 +326,24 @@ class Q2BoxNamesTest(unittest.TestCase):
         (stock,) = klipper_chelper.BUILDS
         self.assertEqual(klipper_chelper.stock_sha256(Q2["sha256"]["c_helper.so"]), stock)
 
+    def test_touchscreen_app_patch_has_the_q2_builds(self) -> None:
+        from installer.runtime import qidiclient_firmware_popup as popup
+        self.assertEqual(Q2_APPS[0][0], Q2["sha256"]["qidiclient"])
+        for stock, size, count, agent, box_count, (detector, mcu_id), forms in Q2_APPS:
+            with self.subTest(stock=stock):
+                build = popup.BUILDS[stock]
+                self.assertEqual(build.size, size)
+                self.assertIn(size, popup.reviewed_sizes())
+                self.assertEqual(len(build.sites), count)
+                self.assertEqual([(site.offset, site.duty) for site in build.sites if site.duty in ("agent", "box_count")],
+                                 [(box_count, "box_count"), (agent, "agent")])
+                self.assertEqual((build.detector.offset, build.detector.patched), (detector, popup.DETECTOR_UNCHANGED))
+                self.assertEqual([(site.offset, site.original, site.patched) for site in build.sites
+                                  if site.duty == "mcu_id_cfg"],
+                                 [(mcu_id, bytes.fromhex("ff030dd1"), bytes.fromhex("c0035fd6"))])
+                self.assertEqual(build.forms(), forms)
+                for form in build.forms():
+                    self.assertEqual(popup.stock_sha256(form), stock)
+
+if __name__ == "__main__":
+    unittest.main()

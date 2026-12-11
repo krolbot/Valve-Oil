@@ -57,7 +57,8 @@ RETURN_FALSE = bytes.fromhex("00008052c0035fd6")  # mov w0, #0; ret
 # true writes box.cfg and restarts Klipper: at startup without checking for a print, and on a hotplug 4 s after the
 # last event, after saving box_count. Its last result tracks the moments a Box board reset drops the Boxes off USB, so
 # the Boxes coming back count as a change and restart Klipper for an unchanged file. Returning false leaves detection,
-# the Boxes' versions and notices, and MCU_ID.cfg to the app, and box.cfg to Valve Oil's Box monitor (box_config.py).
+# the Boxes' versions and notices, and MCU_ID.cfg to the app, and box.cfg to Valve Oil's Box monitor (box_config.py),
+# which writes each printer's own layout, the Q2's buffer_pin in [box_extras] included.
 DETECTOR_CHANGED = bytes.fromhex("34008052")  # mov w20, #1
 DETECTOR_UNCHANGED = bytes.fromhex("14008052")  # mov w20, #0
 # QIDI's phone app reaches the printer's camera and files through Peergine's P2P library, linked into the app. QIDI
@@ -134,7 +135,7 @@ JSON_OBJECT, JSON_STRING, MAP_NODE_VALUE = 1, 3, 0x40
 # account screen shows LAN Only Mode. Each site below names its duty; the analysis behind every site is in
 # openspec/observations/qidi-platform.md (Touchscreen app duties):
 #   print_state         the print-state writer power-loss resume reads: return at entry
-#   mcu_id_cfg          rewriting MCU_ID.cfg, and on the Max 4 and Plus 5 deleting printer-*.cfg in the same function
+#   mcu_id_cfg          rewriting MCU_ID.cfg, and on the Max 4, Plus 5 and Q2 deleting printer-*.cfg in the same function
 #   printer_cfg_backups deleting printer-*.cfg (Smart 5, a separate call)
 #   klipper_restart     the device monitor's heaters-off Klipper restart (Smart 5; elsewhere only the detector reached it)
 #   box_count           saving box_count
@@ -149,7 +150,7 @@ JSON_OBJECT, JSON_STRING, MAP_NODE_VALUE = 1, 3, 0x40
 #   update_check        the background online update checks
 #   p2p                 starting QIDI's P2P remote access
 #   ssdp, mkswifi       LAN discovery announcements and replies
-#   ntpdate             running ntpdate on Wi-Fi connect (not installed on these printers)
+#   ntpdate             running ntpdate on Wi-Fi connect (not installed on the Max 4, Plus 5 and Smart 5)
 #   usb                 mounting and unmounting USB drives: the app instead takes a drive already mounted at
 #                       gcodes/USB as ready when udev reports it, and Valve Oil's mounter mounts it and repeats the event
 CHUNK = 1 << 20
@@ -613,6 +614,96 @@ BUILDS = {
                               # one took over the app's duties without the P2P sites.
                               "5f00200ad708916bfaa939be5e746d43e39e852db6cf19b2178956f0af94afb6",
                               "02b2659da7c0e98a62147c09ba2a8c55a87b42a7e460ef2540c2af066568bd28"),
+    ),
+    # QIDI Q2 firmware 01.01.03.02. The same app generation as Max 4 01.01.07.01 and Plus 5 01.01.02.01: one shared show
+    # and clear check, needUpdate at #0x70, and the Box and external-spool parsers label a slot by its name's first word.
+    # The earlier forms patched only the popup checks and the needUpdate store, then every site but the Box detector and
+    # MCU_ID.cfg upkeep; updates finish them.
+    "c222bb9c77df6fe714e974f915834841be96c291bb75d44cd6f4d371e174f423": Build(
+        model="QD_Q2",
+        size=91597520,
+        sites=_sites(0x227078, 0x227220, 0x2C7CB0, 0x31B950, 0x263F50, 0x231F38,
+                     _p2p_sites(0x4732AC, 0x473144, 0x42E04C, 0x558B044), takeover=(
+        (0x2C51E0, "fd7bb4a9", "c0035fd6", "print_state"),
+        (0x25D0F0, "ff030dd1", "c0035fd6", "mcu_id_cfg"),
+        (0x25CAD0, "fd7bb8a9", "c0035fd6", "box_count"),
+        (0x21D098, "b27f0194", "1f2003d5", "ai_pause"),
+        (0x555D200, "6167656e74000000", "646973706c617900", "agent"),
+        (0x2D5240, "ff430dd1", "c0035fd6", "error_list_push"),
+        (0x19B8D0, "ff830bd1", "c0035fd6", "device_report"),
+        (0x1C9574, "fd7baaa9", "c0035fd6", "device_report"),
+        (0x2EF5DC, "e80316aae50315aae40313aae3430391e20318aae1630291e00314aa060080521595fd97", "c0420091c00200f9df0600f9df4200391f2003d51f2003d51f2003d51f2003d51f2003d5", "device_report"),
+        (0x2DE0AC, "1f1c007257940290f7c20791f9079f1a", "191c0072a0a1ff5457940290f7c20791", "device_report"),
+        (0x1C4C48, "66af0314", "c0035fd6", "update_check"),
+        (0x14427C, "d9b10514", "c0035fd6", "update_check"),
+        (0x1B8BCC, "85df0314", "c0035fd6", "update_check"),
+        (0x2B32E0, "003f0294", "1f2003d5", "p2p"),
+        (0x2FB5A4, "01fcdf08", "c0035fd6", "ssdp"),
+        (0x2FEB00, "ff0309d1", "c0035fd6", "mkswifi"),
+        (0x33B580, "a879ff97", "1f2003d5", "ntpdate"),
+        (0x260D20, "a8f9ff97", "00008052", "usb"),
+        (0x260D6C, "e1031aaa", "01630191", "usb"),
+        (0x260D78, "83fdff97", "92f9ff97", "usb"),
+        (0x260D80, "400d0054", "80030054", "usb"),
+        (0x260E60, "80000054", "04000014", "usb"),
+        (0x260FDC, "f9f8ff97", "00008052", "usb"),
+        (0x2611F4, "e1830291", "61620191", "usb"),
+        (0x2611F8, "63fcff97", "72f8ff97", "usb"),
+        (0x261210, "600b0054", "20040054", "usb"),
+        ))
+        + _type_match_sites(TypeMatch(
+            padding=0x49E90, padding_end=0x4A000, type_key=0x5C29B0, get_string=0x2E57A0, assign=0x48630,
+            dispose=0x49060, box_skip=0x2CB388, box_lookup=0x2B2B70, external_skip=0x2C9520, external_lookup=0x2E1A70,
+            external_info=26, dereference=0x2E17B0)),
+        patched_sha256="f818c211b773b45a0af35fdc6e64930a0df68aaa9fb8f890c416ff80671b842b",
+        blocked_sha256="c166fc703dbd1dabea0a7ccffefd1b54fbe9ab690a466edabfa5a701aed64a65",
+        other_patched_sha256=("efc4f97012ce2ce1f90d54cf7bfec616907a7f48e33fe892b51aa90712bcee76",
+                              "3e1dc9e620365413dd792a0ec57c87b1de14f3b728b9bb99806b8355e041fbc3"),
+        other_blocked_sha256=("555dfab27edcb6767c8d617334a9c61f0114cf8660435fb1624d146a9d103a4f",
+                              "fb26ca73c08987af176b09a7bce27f5bb5ba3514877e50fdc4acf39e5aa11acb"),
+    ),
+    # QIDI Q2 firmware 01.01.03.04. The same app generation as Plus 5 01.01.02.02 and Max 4 01.01.07.02; it reads
+    # filament_type into the slot label itself, so it has no filament-type sites. The earlier forms left the Box detector
+    # and MCU_ID.cfg upkeep QIDI's; updates finish them.
+    "17f28862359a06855fee1f3e542b335663e162d799153f9086f4c1cc366582d0": Build(
+        model="QD_Q2",
+        size=91630936,
+        # The show checks of the buffer, online update, and MCU and THR popups, then the closed-loop board's.
+        sites=_sites((0x22A060, 0x22A530, 0x22A694), 0x229EC0, 0x2CBC50, 0x320250, 0x267310, 0x234828,
+                     _p2p_sites(0x47855C, 0x4783F4, 0x4332FC, 0x5591644),
+                     store=(STORE_NEED_UPDATE_PLUS5_0202, STORE_ZERO_PLUS5_0202), takeover=(
+        (0x2C9170, "fd7bb4a9", "c0035fd6", "print_state"),
+        (0x2604B0, "ff030dd1", "c0035fd6", "mcu_id_cfg"),
+        (0x25FE90, "fd7bb8a9", "c0035fd6", "box_count"),
+        (0x21F9C8, "62820194", "1f2003d5", "ai_pause"),
+        (0x5563048, "6167656e74000000", "646973706c617900", "agent"),
+        (0x2D8AA0, "ff430dd1", "c0035fd6", "error_list_push"),
+        (0x19DEB0, "ff830bd1", "c0035fd6", "device_report"),
+        (0x1CBBA4, "fd7baaa9", "c0035fd6", "device_report"),
+        (0x2F2A7C, "e80316aae50315aae40313aae3430391e20318aae1630291e00314aa06008052dd94fd97", "c0420091c00200f9df0600f9df4200391f2003d51f2003d51f2003d51f2003d51f2003d5", "device_report"),
+        (0x2E1A30, "1f1c0072579402f0f7821f91f9079f1a", "191c007280a1ff54579402f0f7821f91", "device_report"),
+        (0x1C7278, "e2b60314", "c0035fd6", "update_check"),
+        (0x14578C, "9dbd0514", "c0035fd6", "update_check"),
+        (0x1BB1CC, "0de70314", "c0035fd6", "update_check"),
+        (0x2B725C, "05430294", "1f2003d5", "p2p"),
+        (0x2FEA44, "01fcdf08", "c0035fd6", "ssdp"),
+        (0x301FA0, "ff0309d1", "c0035fd6", "mkswifi"),
+        (0x340500, "0878ff97", "1f2003d5", "ntpdate"),
+        (0x2640E0, "a8f9ff97", "00008052", "usb"),
+        (0x26412C, "e1031aaa", "01630191", "usb"),
+        (0x264138, "83fdff97", "92f9ff97", "usb"),
+        (0x264140, "400d0054", "80030054", "usb"),
+        (0x264220, "80000054", "04000014", "usb"),
+        (0x26439C, "f9f8ff97", "00008052", "usb"),
+        (0x2645B4, "e1830291", "61620191", "usb"),
+        (0x2645B8, "63fcff97", "72f8ff97", "usb"),
+        (0x2645D0, "600b0054", "20040054", "usb"),
+        ))
+        + (Site(0x229D9C, SHOW_IF_LENGTHS_DIFFER, SHOW_IF_LONGER),),
+        patched_sha256="dc787fa9790b87f188b4b8b099f63cb4c1767e2e52ac41e81f00557333585f10",
+        blocked_sha256="fad4eebaba89592547018a1a72fa922d5cfbd02ad410a43bed8cf315f9696c6e",
+        other_patched_sha256=("26158702b9d0f597bafa5b420f644ff4452841a7283c9205e6878556afe81696",),
+        other_blocked_sha256=("188bd9aebb92c67968feac5c9fb7c0e90406f932aa7c8d3c35a78cc61c57b912",),
     ),
 }
 

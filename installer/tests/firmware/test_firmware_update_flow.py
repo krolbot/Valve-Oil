@@ -780,6 +780,31 @@ class FirmwareUpdateTests(unittest.TestCase):
                                             run=lambda *args, **kwargs: self.fail("nothing runs"))
         self.assertEqual(str(raised.exception), "The THR will be updated after the QIDI firmware update to 01.01.03.04.")
 
+    def test_box_cfg_is_written_for_the_boards_in_the_printers_layout(self):
+        # Valve Oil writes the layout the printer's own app writes, the Q2's with buffer_pin in [box_extras].
+        monitor = box_config.monitor()
+        for printer, soc_file, extras in (("Max 4", "QD_MAX4_SOC_01.01.07.01_Release_NA", monitor.EXTRAS_TEMPLATE),
+                                          ("Q2", "QD_Q2_SOC_01.01.03.02.deb", monitor.Q2_EXTRAS_TEMPLATE)):
+            with self.subTest(printer):
+                root = temp_path("box-cfg-root-")
+                config = root / "printer_data/config"
+                config.mkdir(parents=True)
+                (config / "box.cfg").write_bytes(QIDI_BOX_CFG)
+                manifest = root / "firmware_manifest.json"
+                manifest.write_text(json.dumps({"SOC": {"version": "1", "file": soc_file}}), encoding="utf-8")
+                by_id = root / "by-id"
+                by_id.mkdir()
+                box = by_id / "usb-Klipper_QIDI_BOX_V2_1.2.1_B0X1-if00"
+                box.write_text("")
+                output = io.StringIO()
+                ctx = SimpleNamespace(paths=SimpleNamespace(printer_data_root=root / "printer_data",
+                                                            firmware_manifest_path=manifest),
+                                      reporter=create_reporter(output, prefer_plain=True))
+                with patch.object(firmware_update, "SERIAL_BY_ID", by_id):
+                    firmware_update._write_box_config(ctx)
+                self.assertEqual((config / "box.cfg").read_bytes(), monitor.generate([str(box)], extras).encode())
+                self.assertIn("box.cfg lists the 1 USB Box connected.", output.getvalue())
+
     def test_the_chosen_app_stops_for_the_update_and_comes_back_after_it(self):
         # With the VO screen installed, the app chosen is the one the update stops before drawing its screen, and the
         # one it starts when it ends; the other isn't started, though the new firmware's package may start or restart
